@@ -389,6 +389,42 @@ export function removeRepository(
   return tab === undefined ? s : closeTab(s, tab.id)
 }
 
+/**
+ * Points the tab of `fromRepositoryId` at `toRepositoryId`, keeping the tab id,
+ * its place in the strip, its pane and the focus. This is for a repository that
+ * becomes another one: a finished clone, a switched or recovered worktree.
+ *
+ * When `toRepositoryId` already has a tab the repository would get a second
+ * one, so the `from` tab is closed instead (`closeTab` rules) and, if it was
+ * shown in the active pane, the `to` tab is shown there (`showTabInActivePane`,
+ * which focuses the pane that already shows it). Unknown `fromRepositoryId` and
+ * `from === to` return the same state.
+ */
+export function replaceRepository(
+  s: IWorkspaceState,
+  fromRepositoryId: number,
+  toRepositoryId: number
+): IWorkspaceState {
+  const from = findTabByRepository(s, fromRepositoryId)
+  if (from === undefined || fromRepositoryId === toRepositoryId) {
+    return s
+  }
+
+  const to = findTabByRepository(s, toRepositoryId)
+  if (to === undefined) {
+    return {
+      ...s,
+      tabs: s.tabs.map(tab =>
+        tab === from ? { ...tab, repositoryId: toRepositoryId } : tab
+      ),
+    }
+  }
+
+  const wasInActivePane = findPaneShowing(s, from.id)?.id === s.activePaneId
+  const closed = closeTab(s, from.id)
+  return wasInActivePane ? showTabInActivePane(closed, to.id) : closed
+}
+
 /** The repository ids of the tabs shown in the panes, in pane order. */
 export function visibleRepositoryIds(
   s: IWorkspaceState

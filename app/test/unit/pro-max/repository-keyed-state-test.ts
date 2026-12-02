@@ -5,6 +5,7 @@ import {
   isRepositoryIdKeyedStorageKey,
   resetRepositoryKeyedStateAfterImport,
 } from '../../../src/lib/pro-max/repository-keyed-state'
+import { workspaceStorageKey } from '../../../src/lib/workspace/window-slot'
 
 /** The part of Storage that the helper may use, backed by a Map. */
 class FakeStorage implements Pick<Storage, 'length' | 'key' | 'removeItem'> {
@@ -51,6 +52,9 @@ const prefixFamilyKeys = [
   'repository/12/ignoreExistingUpstreamRemote',
   'commitGraph-hidden-branch-refs-a1b2c3d4',
   'commitGraph-collapsed-branch-groups-a1b2c3d4',
+  // The saved workspace of a window slot stores repository ids as its value.
+  'promax.workspace.0',
+  'promax.workspace.3',
 ]
 
 // Accounts, preferences and settings that are not keyed by a repository.
@@ -72,6 +76,8 @@ const unrelatedKeys = [
   'commit-mode-default',
   'automatic-commit-push-all',
   'tags-to-push-',
+  'promax.workspace',
+  'promax.workspaces.0',
 ]
 
 describe('clearRepositoryIdKeyedState', () => {
@@ -138,6 +144,16 @@ describe('clearRepositoryIdKeyedState', () => {
     }
     for (const key of unrelatedKeys) {
       assert.strictEqual(isRepositoryIdKeyedStorageKey(key), false, key)
+    }
+  })
+
+  it('treats the storage key of every window slot as repository-id keyed', () => {
+    for (let slot = 0; slot < 100; slot++) {
+      assert.strictEqual(
+        isRepositoryIdKeyedStorageKey(workspaceStorageKey(slot)),
+        true,
+        workspaceStorageKey(slot)
+      )
     }
   })
 })

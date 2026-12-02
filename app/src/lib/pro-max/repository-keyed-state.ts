@@ -12,6 +12,8 @@
 // key that embeds or stores a repository id (or a repository hash, which
 // includes the id). Add to it when a new per-repository key is introduced.
 
+import { WorkspaceStorageKeyPrefix } from '../workspace/window-slot'
+
 /** Keys that hold repository ids (or state tied to the database contents). */
 const FixedKeys: ReadonlySet<string> = new Set([
   // Ids of the pinned repositories (stores/repository-pinning.ts).
@@ -50,12 +52,19 @@ const HashKeyPrefixes: ReadonlyArray<string> = [
   'commitGraph-collapsed-branch-groups-',
 ]
 
+/** Keys whose value stores repository ids: `<prefix><anything>`. */
+const ValueKeyPrefixes: ReadonlyArray<string> = [
+  // workspace/window-slot.ts: the tabs and panes of each window slot.
+  WorkspaceStorageKeyPrefix,
+]
+
 /** Whether a Local Storage key embeds or stores a repository id. */
 export function isRepositoryIdKeyedStorageKey(key: string): boolean {
   return (
     FixedKeys.has(key) ||
     IdKeyPatterns.some(pattern => pattern.test(key)) ||
-    HashKeyPrefixes.some(prefix => key.startsWith(prefix))
+    HashKeyPrefixes.some(prefix => key.startsWith(prefix)) ||
+    ValueKeyPrefixes.some(prefix => key.startsWith(prefix))
   )
 }
 

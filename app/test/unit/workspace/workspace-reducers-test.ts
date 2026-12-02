@@ -16,6 +16,7 @@ import {
   openRepository,
   removeRepository,
   reorderTab,
+  replaceRepository,
   resizePanes,
   showTabInActivePane,
   splitTab,
@@ -25,52 +26,7 @@ import {
   deserializeWorkspace,
   serializeWorkspace,
 } from '../../../src/lib/workspace/workspace-persistence'
-
-/**
- * The invariants of the brief, plus the structural ones that follow from the
- * shape of the state. Called after every reducer call in this file.
- */
-function assertInvariants(s: IWorkspaceState) {
-  const unique = (values: ReadonlyArray<unknown>) =>
-    new Set(values).size === values.length
-
-  const tabIds = s.tabs.map(t => t.id)
-  assert.ok(unique(tabIds), 'tab ids are unique')
-  assert.ok(
-    unique(s.tabs.map(t => t.repositoryId)),
-    'a repository has at most one tab'
-  )
-  assert.ok(unique(s.panes.map(p => p.id)), 'pane ids are unique')
-  assert.ok(unique(s.panes.map(p => p.tabId)), 'a tab is in at most one pane')
-  for (const pane of s.panes) {
-    assert.ok(tabIds.includes(pane.tabId), 'a pane shows an existing tab')
-  }
-
-  assert.ok(s.panes.length <= MaxPanes, 'at most MaxPanes panes')
-  assert.strictEqual(
-    s.panes.length === 0,
-    s.tabs.length === 0,
-    'panes exist exactly when tabs exist'
-  )
-
-  assert.strictEqual(s.paneWidths.length, s.panes.length, 'one width per pane')
-  for (const width of s.paneWidths) {
-    assert.ok(Number.isFinite(width) && width > 0, `width ${width} is positive`)
-  }
-  if (s.panes.length > 0) {
-    const sum = s.paneWidths.reduce((a, b) => a + b, 0)
-    assert.ok(Math.abs(sum - 1) <= 1e-9, `widths sum to 1 (got ${sum})`)
-  }
-
-  if (s.panes.length === 0) {
-    assert.strictEqual(s.activePaneId, null)
-  } else {
-    assert.ok(
-      s.panes.some(p => p.id === s.activePaneId),
-      'the active pane is a pane'
-    )
-  }
-}
+import { assertInvariants } from '../../helpers/workspace-invariants'
 
 function deepFreeze<T>(value: T): T {
   if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
@@ -830,6 +786,148 @@ describe('removeRepository', () => {
   })
 })
 
+describe('replaceRepository', () => {
+  it('replaceRepository keeps the tab id, position, pane and focus', () => {
+    const newId = idFactory('t')
+    const opened = ok(openRepository(emptyWorkspace, 1, 'tab', newId))
+    const s = ok(openRepository(opened, 2, 'split', newId))
+    assert.strictEqual(s.panes.length, 2)
+
+    const next = ok(replaceRepository(s, 1, 9))
+
+    assert.strictEqual(next.tabs[0].id, s.tabs[0].id)
+    assert.strictEqual(next.tabs[0].repositoryId, 9)
+    assert.deepStrictEqual(next.tabs[1], s.tabs[1])
+    assert.deepStrictEqual(next.panes, s.panes)
+    assert.strictEqual(next.activePaneId, s.activePaneId)
+    assert.deepStrictEqual(next.paneWidths, s.paneWidths)
+    assert.deepStrictEqual(visibleRepositoryIds(next), [9, 2])
+    assert.strictEqual(activeRepositoryId(next), 2)
+  })
+
+  it('replaceRepository swaps a hidden tab where it stands in the strip', () => {
+    const s = ws(
+      ['A', 'B', 'C'],
+      [
+        ['p1', 'A'],
+        ['p2', 'C'],
+      ],
+      { active: 'p2' }
+    )
+
+    const next = ok(replaceRepository(s, 2, 9))
+
+    assert.deepStrictEqual(next.tabs, [
+      { id: 'A', repositoryId: 1 },
+      { id: 'B', repositoryId: 9 },
+      { id: 'C', repositoryId: 3 },
+    ])
+    assert.deepStrictEqual(next.panes, s.panes)
+    assert.strictEqual(next.activePaneId, 'p2')
+  })
+
+  it('replaceRepository closes the old tab when the new repository already has a tab', () => {
+    // Tab 1 is visible and active, tab 2 is hidden.
+    const s = ws(['A', 'B'], [['p1', 'A']])
+
+    const next = ok(replaceRepository(s, 1, 2))
+
+    assert.ok(!next.tabs.some(t => t.repositoryId === 1))
+    assert.strictEqual(next.tabs.filter(t => t.repositoryId === 2).length, 1)
+    assert.deepStrictEqual(tabIdsOf(next), ['B'])
+    assert.deepStrictEqual(paneIdsOf(next), ['p1'])
+    assert.strictEqual(activeRepositoryId(next), 2)
+  })
+
+  it('replaceRepository shows the existing hidden tab in the active pane even when closing picked another one', () => {
+    // Closing A would move p1 to B (the first free tab to its right), but the
+    // repository it is replaced by is C.
+    const s = ws(['A', 'B', 'C'], [['p1', 'A']])
+
+    const next = ok(replaceRepository(s, 1, 3))
+
+    assert.deepStrictEqual(tabIdsOf(next), ['B', 'C'])
+    assert.deepStrictEqual(paneTabIdsOf(next), ['C'])
+    assert.strictEqual(activeRepositoryId(next), 3)
+  })
+
+  it('replaceRepository focuses the existing pane when the new repository is visible elsewhere', () => {
+    // A is active in p1; B is shown in p2; C is hidden. Closing A moves p1 to
+    // C, and the focus then goes to the pane that shows B.
+    const s = ws(
+      ['A', 'B', 'C'],
+      [
+        ['p1', 'A'],
+        ['p2', 'B'],
+      ],
+      { active: 'p1' }
+    )
+
+    const next = ok(replaceRepository(s, 1, 2))
+
+    assert.deepStrictEqual(tabIdsOf(next), ['B', 'C'])
+    assert.deepStrictEqual(paneIdsOf(next), ['p1', 'p2'])
+    assert.deepStrictEqual(paneTabIdsOf(next), ['C', 'B'])
+    assert.strictEqual(next.activePaneId, 'p2')
+    assert.strictEqual(activeRepositoryId(next), 2)
+  })
+
+  it('replaceRepository closes the pane of the old tab when no other tab is free and focuses the existing pane', () => {
+    const s = ws(
+      ['A', 'B'],
+      [
+        ['p1', 'A'],
+        ['p2', 'B'],
+      ],
+      { active: 'p1' }
+    )
+
+    const next = ok(replaceRepository(s, 1, 2))
+
+    assert.deepStrictEqual(tabIdsOf(next), ['B'])
+    assert.deepStrictEqual(paneIdsOf(next), ['p2'])
+    assert.strictEqual(next.activePaneId, 'p2')
+    assertClose(next.paneWidths, [1])
+  })
+
+  it('replaceRepository leaves the focus alone when the old tab was not in the active pane', () => {
+    const s = ws(
+      ['A', 'B', 'C'],
+      [
+        ['p1', 'A'],
+        ['p2', 'B'],
+      ],
+      { active: 'p2' }
+    )
+
+    const next = ok(replaceRepository(s, 1, 3))
+
+    // p1 moved to the tab that closing A picked (B is shown, so C); the
+    // active pane is still the one that shows B.
+    assert.deepStrictEqual(tabIdsOf(next), ['B', 'C'])
+    assert.deepStrictEqual(paneTabIdsOf(next), ['C', 'B'])
+    assert.strictEqual(next.activePaneId, 'p2')
+    assert.strictEqual(activeRepositoryId(next), 2)
+  })
+
+  it('replaceRepository returns the same state for an unknown repository or onto itself', () => {
+    const s = ws(
+      ['A', 'B'],
+      [
+        ['p1', 'A'],
+        ['p2', 'B'],
+      ]
+    )
+
+    assert.strictEqual(replaceRepository(s, 99, 1), s)
+    assert.strictEqual(replaceRepository(s, 99, 100), s)
+    assert.strictEqual(replaceRepository(s, 1, 1), s)
+    assert.strictEqual(replaceRepository(s, 2, 2), s)
+    assert.strictEqual(replaceRepository(emptyWorkspace, 1, 2), emptyWorkspace)
+    assert.strictEqual(replaceRepository(emptyWorkspace, 1, 1), emptyWorkspace)
+  })
+})
+
 describe('visibleRepositoryIds and activeRepositoryId', () => {
   const s = ws(
     ['A', 'B', 'C', 'D'],
@@ -1030,5 +1128,88 @@ describe('random operation sequences', () => {
     }
     assert.ok(sawThreePanes)
     assert.ok(sawEmptyAgain)
+  })
+
+  it('replaceRepository keeps every invariant after every step (500 sequences)', () => {
+    // Counts the paths taken, so that a generator that never reaches one of
+    // them cannot make the test pass for nothing.
+    const reached = { inPlace: 0, intoHidden: 0, intoVisible: 0, none: 0 }
+
+    for (let run = 0; run < 500; run++) {
+      const random = mulberry32(run + 1)
+      const newId = idFactory(`r${run}-`)
+      const trail: string[] = []
+      let s: IWorkspaceState = emptyWorkspace
+
+      try {
+        const steps = 5 + Math.floor(random() * 40)
+        for (let i = 0; i < steps; i++) {
+          const [afterStep, operation] = step(s, random, newId)
+          trail.push(operation)
+          s = ok(afterStep)
+
+          // The steps use the repositories 1..8: 9 never has a tab.
+          const from = 1 + Math.floor(random() * 9)
+          const to = 1 + Math.floor(random() * 9)
+          trail.push(`replace(${from}, ${to})`)
+
+          const before = JSON.stringify(s)
+          const next = ok(replaceRepository(s, from, to))
+          assert.strictEqual(
+            JSON.stringify(s),
+            before,
+            'the input is untouched'
+          )
+
+          const fromTab = s.tabs.find(t => t.repositoryId === from)
+          const toTab = s.tabs.find(t => t.repositoryId === to)
+
+          if (fromTab === undefined || from === to) {
+            reached.none++
+            assert.strictEqual(next, s)
+          } else if (toTab === undefined) {
+            reached.inPlace++
+            assert.deepStrictEqual(
+              next.tabs,
+              s.tabs.map(t => (t === fromTab ? { ...t, repositoryId: to } : t))
+            )
+            assert.deepStrictEqual(next.panes, s.panes)
+            assert.strictEqual(next.activePaneId, s.activePaneId)
+            assert.deepStrictEqual(next.paneWidths, s.paneWidths)
+          } else {
+            if (s.panes.some(p => p.tabId === toTab.id)) {
+              reached.intoVisible++
+            } else {
+              reached.intoHidden++
+            }
+            assert.ok(!next.tabs.some(t => t.repositoryId === from))
+            assert.strictEqual(
+              next.tabs.filter(t => t.repositoryId === to).length,
+              1
+            )
+            assert.strictEqual(next.tabs.length, s.tabs.length - 1)
+            assert.ok(next.tabs.some(t => t.id === toTab.id))
+            if (activeRepositoryId(s) === from) {
+              assert.strictEqual(
+                activeRepositoryId(next),
+                to,
+                'the active pane shows the repository it was replaced by'
+              )
+            }
+          }
+
+          s = next
+        }
+      } catch (e) {
+        throw new Error(
+          `run ${run} after [${trail.join(', ')}]: ${(e as Error).message}`
+        )
+      }
+    }
+
+    assert.ok(reached.none > 0, `reached ${JSON.stringify(reached)}`)
+    assert.ok(reached.inPlace > 0, `reached ${JSON.stringify(reached)}`)
+    assert.ok(reached.intoHidden > 0, `reached ${JSON.stringify(reached)}`)
+    assert.ok(reached.intoVisible > 0, `reached ${JSON.stringify(reached)}`)
   })
 })
