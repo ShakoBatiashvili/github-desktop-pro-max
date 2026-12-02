@@ -36,17 +36,23 @@
 #                 database) is reduced to the registrations that mention the two legacy
 #                 URL schemes, with volatile fields (addresses, dates) removed, and
 #                 the user's default-handler choices for them from the Launch Services
-#                 preferences. The text taken before and after must be identical.
+#                 preferences. The text taken before and after must be identical. A
+#                 snapshot with 0 registrations is INCONCLUSIVE, never a pass.
 #   (c) netlog    fails if the net-log is missing or empty, or if any line of it names
 #                 the update host or the Plus domain; reports every host that was
-#                 contacted and the User-Agent token(s) that were sent.
+#                 contacted and the User-Agent token(s) that were sent. "No request to
+#                 <host>" is a PASS only if at least one request was recorded; a log
+#                 without any request is INCONCLUSIVE.
 #   (d) together  needs the real app running: skipped with a note when it is not. Records
 #                 the real app's processes and requires the same ones after the launch.
 #   (e) keychain  ATTRIBUTE ONLY. `security dump-keychain` without -d, -g or -w never
 #                 yields a secret; only the service name and the modification date of
-#                 items whose service starts with "GitHub Desktop" are kept. A new,
-#                 modified or removed item whose service does not start with
-#                 "GitHub Desktop Pro Max" fails the check. Account names are not kept.
+#                 generic password items whose service contains "github" or the Plus
+#                 fork's name (in any case) are kept. A new, modified or removed such
+#                 item whose service does not start with "GitHub Desktop Pro Max"
+#                 fails the check. Account names are not kept. A listing in which no
+#                 item at all was parsed is INCONCLUSIVE; a NOTE is printed when no
+#                 item starting "GitHub Desktop" was parsed.
 #   (f) profile   only when the real GitHub Desktop is not running (otherwise it prints
 #                 "skipped: GitHub Desktop running"): a fingerprint of METADATA ONLY, the
 #                 sha256 of the sorted output of
@@ -54,8 +60,19 @@
 #                 File contents are never read and nothing is ever written under the
 #                 profile directory (a snapshot directory inside it is refused).
 #
-# Every subcommand prints what it did and exits 1 if a check failed (0 otherwise,
-# skips included), or 2 on a usage or environment error.
+# Every subcommand prints what it did and ends with a RESULT line. Exit status:
+#   0  no check failed (skips included)
+#   1  a check failed
+#   2  usage or environment error
+#   3  INCONCLUSIVE: nothing failed, but a result was empty, so nothing was proven
+#      (a snapshot without a single registration for the legacy schemes, a keychain
+#      listing without a single parsed item, a net-log without a single request).
+#      An empty parse usually means that a parser does not match this machine's
+#      output; two empty snapshots are "identical" and prove nothing. A failure
+#      takes precedence over an inconclusive result (exit 1).
+# PROMAX_ALLOW_EMPTY=1 turns an inconclusive result into a loud NOTE (and exit 0),
+# for a machine without the real app. The RESULT line then says that empty results
+# were accepted and that this is not a verified pass.
 #
 # The legacy names this script has to look for are written in pieces on
 # purpose: the repository's preflight forbids them in tracked source outside the
@@ -88,6 +105,8 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 repo_root="$(cd "$script_dir/../.." && pwd -P)"
 
 failures=0
+inconclusives=0
+overrides=0
 
 # --- output ---------------------------------------------------------------------
 
@@ -99,9 +118,44 @@ fail() {
   printf 'FAIL  %s\n' "$*"
   failures=$((failures + 1))
 }
+# A result that is empty, so that it proves nothing. Never a PASS; see the header
+# for the exit status and for the one override.
+inconclusive() {
+  if [ "${PROMAX_ALLOW_EMPTY:-}" = "1" ]; then
+    printf 'NOTE  OVERRIDE (PROMAX_ALLOW_EMPTY=1): %s\n' "$*"
+    printf 'NOTE  OVERRIDE (PROMAX_ALLOW_EMPTY=1): this empty result is ACCEPTED, NOT VERIFIED, and says nothing about coexistence\n'
+    overrides=$((overrides + 1))
+  else
+    printf 'INCONCLUSIVE  %s\n' "$*"
+    inconclusives=$((inconclusives + 1))
+  fi
+}
 die() {
   printf 'verify-coexistence: %s\n' "$*" >&2
   exit 2
+}
+
+# Prints the RESULT line for what was counted so far and exits with the status
+# the header describes.
+finish() {
+  if [ "$failures" -gt 0 ]; then
+    if [ "$inconclusives" -gt 0 ]; then
+      info "RESULT: FAILED: $failures check(s) failed, and $inconclusives more were inconclusive (exit 1)"
+    else
+      info "RESULT: FAILED: $failures check(s) failed (exit 1)"
+    fi
+    exit 1
+  fi
+  if [ "$inconclusives" -gt 0 ]; then
+    info "RESULT: INCONCLUSIVE: $inconclusives check(s) could not be decided because their result was empty. Nothing failed, but nothing was proven: do not record this as a pass (exit 3)"
+    exit 3
+  fi
+  if [ "$overrides" -gt 0 ]; then
+    info "RESULT: no check failed, BUT $overrides empty result(s) were accepted by PROMAX_ALLOW_EMPTY=1 and prove nothing: this is not a verified pass (exit 0)"
+    exit 0
+  fi
+  info "RESULT: no check failed (exit 0)"
+  exit 0
 }
 
 usage() {
@@ -336,7 +390,13 @@ cmd_lsregister_snapshot() {
     fail "(b) cannot read the Launch Services database ($lsregister_bin)"
     return
   fi
-  pass "(b) wrote $out ($(grep -c '^registration:' "$out" || true) registration(s), $(grep -c '^handler choice:' "$out" || true) handler line(s))"
+  local registrations
+  registrations="$(grep -c '^registration:' "$out" || true)"
+  if [ "$registrations" -eq 0 ]; then
+    inconclusive "(b) the snapshot $out holds 0 registrations for the two legacy URL schemes: either no app registers them (is the real GitHub Desktop installed?) or the lsregister parser does not match this machine's output. Two empty snapshots would compare as identical and prove nothing"
+    return
+  fi
+  pass "(b) wrote $out ($registrations registration(s), $(grep -c '^handler choice:' "$out" || true) handler line(s))"
 }
 
 cmd_lsregister_compare() {
@@ -352,10 +412,10 @@ cmd_lsregister_compare() {
   fi
   if diff -u "$before" "$after" >"$dir/lsregister.diff"; then
     rm -f "$dir/lsregister.diff"
-    if [ -s "$before" ] && grep -q '^registration:' "$before"; then
+    if grep -q '^registration:' "$before"; then
       pass "(b) the registrations and handler choices for the two legacy URL schemes are identical before and after"
     else
-      pass "(b) identical before and after, but no app is registered for the two legacy URL schemes at all (is the real GitHub Desktop installed?)"
+      inconclusive "(b) identical before and after, but both hold 0 registrations for the two legacy URL schemes (is the real GitHub Desktop installed, and does the lsregister parser match this machine's output?): nothing was compared"
     fi
   else
     fail "(b) the registrations for the legacy URL schemes changed; see $dir/lsregister.diff"
@@ -390,14 +450,20 @@ cmd_netlog() {
     return
   fi
 
+  # How many requests were recorded: "no request to X" means nothing without any.
+  local requests
+  requests="$({ grep -a -o -E '"url":"[A-Za-z]+://[^/"]+' "$file" || true; } | wc -l | tr -d ' ')"
+
   local host count
   for host in "$update_host" "$plus_domain"; do
     count="$(grep -a -c -i -F -- "$host" "$file" || true)"
     if [ "${count:-0}" -gt 0 ]; then
       fail "(c) $count net-log line(s) mention $host"
       show_host_matches "$host" "$file"
+    elif [ "$requests" -gt 0 ]; then
+      pass "(c) no request to $host ($requests request(s) recorded)"
     else
-      pass "(c) no request to $host"
+      note "(c) $host is not mentioned anywhere in the net-log, but no request was recorded either"
     fi
   done
 
@@ -408,7 +474,7 @@ cmd_netlog() {
   if [ -n "$hosts" ]; then
     printf '%s\n' "$hosts" | sed 's/^/        /'
   else
-    note "(c) the net-log has no request URLs at all"
+    inconclusive "(c) the net-log records no request at all, so a launch that reached the network was not observed and nothing was shown about the update host or the Plus domain. Capture a net-log of a launch that makes requests (the app's own sign-in or API calls), or accept the empty log on purpose"
   fi
 
   local agents tokens
@@ -438,10 +504,15 @@ cmd_netlog() {
 
 # Reads `security dump-keychain` (attributes only: no -d, -g or -w) on stdin and
 # prints `service|modification date` for every generic password item whose service
-# starts with GitHub Desktop. The account name, the creation date and everything
-# else in the item are dropped on the floor, and nothing else is printed.
+# contains `github` or the name of the Plus fork, in any case (so the real app's
+# items, the fork's and a tool's such as a GitHub CLI token are all seen,
+# whatever they are called). The account name, the creation date and everything else in the item are
+# dropped on the floor, and nothing else is printed. If a file name is given,
+# the number of items of every class that were parsed is written there, so that
+# an empty parse can be told from a keychain without a match.
 normalize_keychain_dump() {
-  awk -v prefix="$legacy_keychain_prefix" '
+  local count_file="${1:-}"
+  awk -v count_file="$count_file" -v needle_one="github" -v needle_two="desktop"" plus" '
     function blobvalue(text, tag,   v) {
       v = text
       sub("^[ \t]*\"" tag "\"<[a-z]+>=", "", v)
@@ -451,8 +522,12 @@ normalize_keychain_dump() {
       sub(/"$/, "", v)
       return v
     }
-    function flush() {
-      if (class == "genp" && index(service, prefix) == 1) print service "|" modified
+    function flush(   lower) {
+      if (class != "") total++
+      lower = tolower(service)
+      if (class == "genp" && (index(lower, needle_one) > 0 || index(lower, needle_two) > 0)) {
+        print service "|" modified
+      }
       class = ""; service = ""; modified = ""
     }
     /^keychain:/ { flush(); next }
@@ -464,12 +539,16 @@ normalize_keychain_dump() {
     }
     /^[ \t]*"svce"<[a-z]+>=/ { service = blobvalue($0, "svce"); next }
     /^[ \t]*"mdat"<[a-z]+>=/ { modified = blobvalue($0, "mdat"); next }
-    END { flush() }
+    END {
+      flush()
+      if (count_file != "") print total + 0 > count_file
+    }
   ' | LC_ALL=C sort -u
 }
 
+# The `|| return 1` matters: inside `if ! take_keychain_extract`, errexit is off.
 take_keychain_extract() {
-  security dump-keychain | normalize_keychain_dump
+  security dump-keychain | normalize_keychain_dump "$1" || return 1
 }
 
 # Reads two files of `service|date` lines (sorted) and prints the lines of the
@@ -487,13 +566,23 @@ cmd_keychain_snapshot() {
   local dir
   prepare_snapshot_dir "$1"
   dir="$snapshot_dir"
-  info "(e) recording service names and modification dates (attributes only) of the keychain items whose service starts with \"$legacy_keychain_prefix\""
-  local out="$dir/keychain.before.txt"
-  if ! take_keychain_extract >"$out"; then
+  info "(e) recording service names and modification dates (attributes only) of the keychain items whose service contains github or the Plus fork's name, in any case"
+  local out="$dir/keychain.before.txt" count_file="$dir/keychain.before.count"
+  if ! take_keychain_extract "$count_file" >"$out"; then
     fail "(e) cannot list the keychain items with: security dump-keychain"
     return
   fi
-  pass "(e) wrote $out ($(wc -l <"$out" | tr -d ' ') item(s))"
+  local parsed matching
+  parsed="$(cat "$count_file" 2>/dev/null || echo 0)"
+  matching="$(wc -l <"$out" | tr -d ' ')"
+  if [ "$parsed" -eq 0 ]; then
+    inconclusive "(e) 0 keychain items were parsed at all: the listing is empty or the parser does not match this machine's \`security dump-keychain\` output, so nothing was recorded in $out"
+    return
+  fi
+  pass "(e) wrote $out ($matching matching item(s) of $parsed parsed)"
+  if ! grep -q "^$legacy_keychain_prefix" "$out"; then
+    note "(e) no item whose service starts with \"$legacy_keychain_prefix\" was parsed, so nothing of the real app's was observed (is it signed in? does the parser match?)"
+  fi
 }
 
 cmd_keychain_compare() {
@@ -501,22 +590,30 @@ cmd_keychain_compare() {
   existing_snapshot_dir "$1"
   dir="$snapshot_dir"
   local before="$dir/keychain.before.txt" after="$dir/keychain.after.txt"
-  [ -f "$before" ] || die "no keychain snapshot in $dir (run: snapshot $dir)"
+  local before_count="$dir/keychain.before.count" after_count="$dir/keychain.after.count"
+  [ -f "$before" ] && [ -f "$before_count" ] || die "no keychain snapshot in $dir (run: snapshot $dir)"
   info "(e) listing the keychain items again (attributes only) and comparing with $before"
-  if ! take_keychain_extract >"$after"; then
+  if ! take_keychain_extract "$after_count" >"$after"; then
     fail "(e) cannot list the keychain items with: security dump-keychain"
     return
   fi
 
-  local violations created
+  local violations created parsed_before parsed_after
+  parsed_before="$(cat "$before_count")"
+  parsed_after="$(cat "$after_count" 2>/dev/null || echo 0)"
   violations="$(keychain_violations "$before" "$after")"
   created="$(LC_ALL=C comm -13 "$before" "$after" | awk -v ok="$promax_keychain_prefix" 'index($0, ok) == 1' || true)"
 
   if [ -n "$violations" ]; then
-    fail "(e) an item whose service does not start with \"$promax_keychain_prefix\" was created, modified or removed:"
+    fail "(e) an item whose service contains github or the Plus fork's name, and does not start with \"$promax_keychain_prefix\", was created, modified or removed:"
     printf '%s\n' "$violations" | sed 's/^/        /'
+  elif [ "$parsed_before" -eq 0 ] || [ "$parsed_after" -eq 0 ]; then
+    inconclusive "(e) no difference found, but $parsed_before keychain item(s) were parsed before and $parsed_after after: an empty listing proves nothing"
   else
-    pass "(e) no item with a service starting \"$legacy_keychain_prefix\" other than \"$promax_keychain_prefix\" was created, modified or removed"
+    pass "(e) no item whose service contains github or the Plus fork's name, other than \"$promax_keychain_prefix\" ones, was created, modified or removed ($parsed_before items parsed before, $parsed_after after)"
+  fi
+  if ! grep -q "^$legacy_keychain_prefix" "$before"; then
+    note "(e) no item whose service starts with \"$legacy_keychain_prefix\" was parsed, so nothing of the real app's was observed (is it signed in? does the parser match?)"
   fi
   if [ -n "$created" ]; then
     note "(e) new or modified \"$promax_keychain_prefix\" item(s) (service|modified):"
@@ -730,11 +827,7 @@ main() {
       ;;
   esac
 
-  if [ "$failures" -gt 0 ]; then
-    info "RESULT: $failures check(s) failed"
-    exit 1
-  fi
-  info "RESULT: no check failed"
+  finish
 }
 
 # Sourcing the file only defines the functions (their tests source it); running

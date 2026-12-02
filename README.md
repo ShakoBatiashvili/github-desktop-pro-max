@@ -98,10 +98,14 @@ it, Phase 1 changed:
 > - `script/pro-max/verify-coexistence.sh` checks the result against the real machine (URL scheme
 >   registrations, net-log, keychain item attributes, running processes, and the metadata of GitHub
 >   Desktop's profile while it is closed). It reads only, and it must be run from your own shell.
+>   A result that is empty (no registration for the legacy schemes, no keychain item parsed, no
+>   request in the net-log) is reported as INCONCLUSIVE with exit status 3, never as a pass;
+>   `PROMAX_ALLOW_EMPTY=1` accepts it with a loud note, for a machine without the real app.
 >
-> **The wrapper and the verifier are written and checked statically only (shell syntax, and their
-> parsing against made-up data). Neither has been run against the real machine, and no launch has
-> been made through the wrapper.** Task 11's live part does that; until it reports, launch nothing.
+> **The wrapper and the verifier are written and unit-tested only (shell syntax, and their parsers
+> and verdicts against made-up data, in `app/test/unit/pro-max/shell-tools-test.ts`). Neither has
+> been run against the real machine, and no launch has been made through the wrapper.** Task 11's
+> live part does that; until it reports, launch nothing.
 
 Static checks that never start the app:
 

@@ -9,7 +9,8 @@
 # What it does, in this order:
 #   1. Runs `npm run preflight` from the repository root and refuses to go on
 #      (exit 1) if it fails.
-#   2. Creates a fresh temporary directory <tmp> with mktemp -d.
+#   2. Checks that ${TMPDIR:-/tmp} is not inside the real Application Support (see
+#      5), then creates a fresh temporary directory <tmp> with mktemp -d there.
 #   3. Copies the fake profile in script/pro-max/fixtures/github-desktop-profile
 #      to <tmp>/github-desktop-profile.
 #   4. Exports HOME=<tmp>/home, XDG_CONFIG_HOME=<tmp>/xdg and
@@ -69,6 +70,15 @@ inside_protected() {
   return 1
 }
 
+# Refuses (exit 1) if the directory $1, described by $2, is inside a protected root.
+refuse_if_protected() {
+  local physical
+  physical="$(cd "$1" && pwd -P)" || die "cannot resolve $2: $1"
+  if inside_protected "$physical"; then
+    die "refusing to run: $2 ($physical) is inside the real Application Support directory"
+  fi
+}
+
 tmp_root=""
 
 cleanup() {
@@ -125,8 +135,12 @@ main() {
     protected_roots+=("$(cd "$HOME" && pwd -P)/Library/Application Support")
   fi
 
-  # 2. The temporary directory.
-  tmp_root="$(mktemp -d "${TMPDIR:-/tmp}/promax-isolated.XXXXXX")"
+  # 2. The temporary directory. Where it will be created is checked first: a
+  # TMPDIR inside the real Application Support must not even get a directory.
+  local tmp_base="${TMPDIR:-/tmp}"
+  [ -d "$tmp_base" ] || die "TMPDIR is not a directory: $tmp_base"
+  refuse_if_protected "$tmp_base" "the directory for the temporary files (TMPDIR)"
+  tmp_root="$(mktemp -d "$tmp_base/promax-isolated.XXXXXX")"
   tmp_root="$(cd "$tmp_root" && pwd -P)"
   trap cleanup EXIT
   trap 'exit 130' INT
@@ -141,7 +155,7 @@ main() {
   local isolated_xdg="$tmp_root/xdg"
   local isolated_import_source="$tmp_root/github-desktop-profile"
 
-  # 5. The guard.
+  # 5. The guard, for everything that was derived from <tmp>.
   for path in "$tmp_root" "$isolated_home" "$isolated_xdg" "$isolated_import_source"; do
     physical="$(cd "$path" && pwd -P)"
     if inside_protected "$physical"; then
