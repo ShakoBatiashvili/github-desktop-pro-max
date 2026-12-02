@@ -14,6 +14,7 @@
     "test": "node script/test.mjs",
     "test:unit": "node script/test.mjs",
     "test:setup": "ts-node -P script/tsconfig.json script/test-setup.ts",
+    "preflight": "ts-node -P script/tsconfig.json script/pro-max/preflight.ts",
     "test:docker": "./script/testing-docker/run.sh",
     "test:e2e": "npm run test:e2e:packaged --",
     "test:e2e:packaged": "npm run test:e2e:build:packaged && npm run test:e2e:run:packaged --",
