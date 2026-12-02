@@ -260,15 +260,15 @@ async function packageApp() {
       identityValidation: !useAdHocSigning,
     },
     osxNotarize,
+    // These schemes mirror AllProtocols in app/src/lib/pro-max/protocols.ts
+    // (this script cannot import app code); a unit test keeps them in sync.
+    // Development and production builds register the same two schemes.
     protocols: [
       {
         name: getBundleID(),
         schemes: [
-          !isDevelopmentBuild
-            ? 'x-github-desktop-auth'
-            : 'x-github-desktop-dev-auth',
-          'x-github-client',
-          'github-mac',
+          'x-github-desktop-pro-max-client',
+          'x-github-desktop-pro-max-auth',
         ],
       },
     ],

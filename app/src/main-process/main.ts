@@ -20,6 +20,7 @@ import { AppWindow } from './app-window'
 import { buildDefaultMenu, getAllMenuItems } from './menu'
 import { shellNeedsPatching, updateEnvironmentForProcess } from '../lib/shell'
 import { parseAppURL } from '../lib/parse-app-url'
+import { AllProtocols } from '../lib/pro-max/protocols'
 import {
   handleSquirrelEvent,
   installWindowsCLI,
@@ -137,18 +138,10 @@ function getExtraErrorContext(): Record<string, string> {
 /** Extra argument for the protocol launcher on Windows */
 const protocolLauncherArg = '--protocol-launcher'
 
-const possibleProtocols = new Set(['x-github-client'])
-if (__DEV_SECRETS__) {
-  possibleProtocols.add('x-github-desktop-dev-auth')
-} else {
-  possibleProtocols.add('x-github-desktop-auth')
-}
-// Also support Desktop Classic's protocols.
-if (__DARWIN__) {
-  possibleProtocols.add('github-mac')
-} else if (__WIN32__) {
-  possibleProtocols.add('github-windows')
-}
+// The only URL schemes this app registers, for development and production
+// builds alike. They differ from GitHub Desktop's own so both apps can be
+// installed side by side; never register (or unregister) any other scheme.
+const possibleProtocols = new Set<string>(AllProtocols)
 
 // On Windows, in order to get notifications properly working for dev builds,
 // we'll want to set the right App User Model ID from production builds.
@@ -405,9 +398,9 @@ async function handleCommandLineArguments(argv: string[]): Promise<boolean> {
 
   if (isWindowsProtocolLaunch || isLinuxProtocolLaunch) {
     // On Windows we'll end up getting called with something like
-    // `--protocol-launcher --allow-file-access-from-files x-github-client://..`
+    // `--protocol-launcher --allow-file-access-from-files x-github-desktop-pro-max-client://..`
     // which minimist naturally interprets as
-    // `--allow-file-access-from-files=x:/github-client`. This is due to
+    // `--allow-file-access-from-files=x:/github-desktop-pro-max-client`. This is due to
     // Chromium's hot take on parsing command line arguments, see:
     // https://github.com/electron/electron/issues/20322#issuecomment-534137321
     // So while we could add '--allow-file...' as a boolean we can't know for
