@@ -1,16 +1,13 @@
 import { join } from 'path'
 import { getSHA } from './git-info'
 import { getOAuthReplacements } from './oauth-env'
-import { getUpdatesURL, getChannel } from '../script/dist-info'
+import { getChannel } from '../script/dist-info'
 import { version, productName } from './package.json'
 
 const channel = getChannel()
 const repositoryRoot = join(__dirname, '..')
 
 const s = JSON.stringify
-
-const optionalStringReplacement = (value: string | undefined) =>
-  value === undefined || value.length === 0 ? 'undefined' : s(value)
 
 export function getReplacements() {
   const isDevBuild = channel === 'development'
@@ -28,13 +25,6 @@ export function getReplacements() {
     __APP_VERSION__: s(process.env.APP_VERSION ?? version),
     __DEV__: isDevBuild,
     __RELEASE_CHANNEL__: s(channel),
-    __UPDATES_URL__: s(process.env.DESKTOP_E2E_UPDATES_URL ?? getUpdatesURL()),
-    __ERROR_REPORTING_ENDPOINT__: optionalStringReplacement(
-      process.env.DESKTOP_ERROR_REPORTING_ENDPOINT
-    ),
-    __NON_FATAL_ERROR_REPORTING_ENDPOINT__: optionalStringReplacement(
-      process.env.DESKTOP_NON_FATAL_ERROR_REPORTING_ENDPOINT
-    ),
     __SHA__: s(getSHA()),
     'process.platform': s(process.platform),
     'process.env.NODE_ENV': s(process.env.NODE_ENV || 'development'),

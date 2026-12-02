@@ -1419,20 +1419,6 @@ export class Dispatcher {
   }
 
   /**
-   * Set the update banner's visibility
-   */
-  public setUpdateBannerVisibility(isVisible: boolean) {
-    return this.appStore._setUpdateBannerVisibility(isVisible)
-  }
-
-  /**
-   * Set the update show case visibility
-   */
-  public setUpdateShowCaseVisibility(isVisible: boolean) {
-    return this.appStore._setUpdateShowCaseVisibility(isVisible)
-  }
-
-  /**
    * Set the banner state for the application
    */
   public setBanner(state: Banner) {
@@ -1979,11 +1965,6 @@ export class Dispatcher {
   /** Report any stats if needed. */
   public reportStats(): Promise<void> {
     return this.appStore._reportStats()
-  }
-
-  /** Send the current stats without affecting the daily reporting schedule. */
-  public sendStats(): Promise<boolean> {
-    return this.appStore._sendStats()
   }
 
   /** Changes the URL for the remote that matches the given name  */
@@ -3670,10 +3651,6 @@ export class Dispatcher {
 
   public setHideWindowOnQuit(hideWindowOnQuit: boolean) {
     this.appStore._setHideWindowOnQuit(hideWindowOnQuit)
-  }
-
-  public setAutoInstallUpdates(autoInstallUpdates: boolean) {
-    this.appStore._setAutoInstallUpdates(autoInstallUpdates)
   }
 
   public setCommitSpellcheckEnabled(commitSpellcheckEnabled: boolean) {

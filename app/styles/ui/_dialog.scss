@@ -7,7 +7,6 @@
 @import 'dialogs/repository-settings';
 @import 'dialogs/repository-account';
 @import 'dialogs/manage-account-repositories';
-@import 'dialogs/release-notes';
 @import 'dialogs/usage-reporting';
 @import 'dialogs/stash-changes';
 @import 'dialogs/commit-conflicts-warning';
@@ -21,7 +20,6 @@
 @import 'dialogs/ci-check-run-rerun';
 @import 'dialogs/unreachable-commits';
 @import 'dialogs/open-pull-request';
-@import 'dialogs/installing-update';
 @import 'dialogs/test-notifications';
 @import 'dialogs/pull-request-comment-like';
 @import 'dialogs/unknown-authors';
@@ -511,23 +509,11 @@ dialog {
         padding-bottom: var(--spacing);
       }
     }
-
-    &#release-notes {
-      .dialog-content {
-        max-height: calc(100vh - 200px) !important;
-      }
-    }
   }
 
   @media (max-width: 600px) {
     min-width: calc(100% - var(--spacing-double)) !important;
     max-width: calc(100% - var(--spacing-double)) !important;
-
-    &#release-notes {
-      .container {
-        flex-direction: column;
-      }
-    }
   }
 
   &#preferences {

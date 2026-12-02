@@ -11,7 +11,6 @@ import {
   systemPreferences,
   nativeTheme,
   WebContents,
-  autoUpdater,
 } from 'electron'
 import * as Fs from 'fs'
 import * as Path from 'path'
@@ -21,11 +20,6 @@ import { buildDefaultMenu, getAllMenuItems } from './menu'
 import { shellNeedsPatching, updateEnvironmentForProcess } from '../lib/shell'
 import { parseAppURL } from '../lib/parse-app-url'
 import { AllProtocols } from '../lib/pro-max/protocols'
-import {
-  handleSquirrelEvent,
-  installWindowsCLI,
-  uninstallWindowsCLI,
-} from './squirrel-updater'
 import { fatalError } from '../lib/fatal-error'
 
 import { log as writeLog } from './log'
@@ -44,11 +38,7 @@ import { createAuthenticatedImageTokenResolver } from './authenticated-image-tok
 import { installAliveOriginFilter } from './alive-origin-filter'
 import { installSameOriginFilter } from './same-origin-filter'
 import * as ipcMain from './ipc-main'
-import * as ipcWebContents from './ipc-webcontents'
-import {
-  getArchitecture,
-  isAppRunningUnderARM64Translation,
-} from '../lib/get-architecture'
+import { getArchitecture } from '../lib/get-architecture'
 import { buildSpellCheckMenu } from './menu/build-spell-check-menu'
 import { getMainGUID, saveGUIDFile } from '../lib/get-main-guid'
 import {
@@ -165,22 +155,7 @@ process.on('uncaughtException', (error: Error) => {
   handleUncaughtException(error)
 })
 
-let handlingSquirrelEvent = false
-if (__WIN32__ && process.argv.length > 1) {
-  const arg = process.argv[1]
-  const promise = handleSquirrelEvent(arg)
-
-  if (promise) {
-    handlingSquirrelEvent = true
-    promise
-      .catch(e => log.error(`Failed handling Squirrel event: ${arg}`, e))
-      .then(() => app.quit())
-  }
-}
-
-if (!handlingSquirrelEvent) {
-  handleCommandLineArguments(process.argv)
-}
+handleCommandLineArguments(process.argv)
 
 initializeDesktopNotifications()
 app.on('before-quit', () => terminateDesktopNotifications())
@@ -306,36 +281,30 @@ function broadcastOAuthAction(action: ReturnType<typeof parseAppURL>) {
   }
 }
 
-let isDuplicateInstance = false
-// If we're handling a Squirrel event we don't want to enforce single instance.
-// We want to let the updated instance launch and do its work. It will then quit
-// once it's done.
-if (!handlingSquirrelEvent) {
-  const gotSingleInstanceLock = app.requestSingleInstanceLock()
-  isDuplicateInstance = !gotSingleInstanceLock
+const gotSingleInstanceLock = app.requestSingleInstanceLock()
+const isDuplicateInstance = !gotSingleInstanceLock
 
-  app.on('second-instance', async (event, args, workingDirectory) => {
-    const handledAction = await handleCommandLineArguments(args)
-    if (handledAction) {
-      return
-    }
-    const mainWindow = getTargetWindow()
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) {
-        mainWindow.restore()
-      }
-
-      if (!mainWindow.isVisible()) {
-        mainWindow.show()
-      }
-
-      mainWindow.focus()
-    }
-  })
-
-  if (isDuplicateInstance) {
-    app.quit()
+app.on('second-instance', async (event, args, workingDirectory) => {
+  const handledAction = await handleCommandLineArguments(args)
+  if (handledAction) {
+    return
   }
+  const mainWindow = getTargetWindow()
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) {
+      mainWindow.restore()
+    }
+
+    if (!mainWindow.isVisible()) {
+      mainWindow.show()
+    }
+
+    mainWindow.focus()
+  }
+})
+
+if (isDuplicateInstance) {
+  app.quit()
 }
 
 if (shellNeedsPatching(process)) {
@@ -508,7 +477,7 @@ if (process.env.GITHUB_DESKTOP_DISABLE_HARDWARE_ACCELERATION) {
 }
 
 app.on('ready', () => {
-  if (isDuplicateInstance || handlingSquirrelEvent) {
+  if (isDuplicateInstance) {
     return
   }
 
@@ -722,47 +691,6 @@ app.on('ready', () => {
     clipboard.writeText(text)
   )
 
-  // Each window checks for updates on its own schedule, but they share the
-  // same autoUpdater, which fails if Update.exe is already running with other
-  // arguments. Every window receives the outcome of the check in progress.
-  let isCheckingForUpdates = false
-  let isUpdateDownloaded = false
-  const onUpdateCheckFinished = () => {
-    isCheckingForUpdates = false
-  }
-  autoUpdater.on('error', onUpdateCheckFinished)
-  autoUpdater.on('update-not-available', onUpdateCheckFinished)
-  autoUpdater.on('update-downloaded', () => {
-    isCheckingForUpdates = false
-    isUpdateDownloaded = true
-  })
-
-  ipcMain.handle('check-for-updates', async (event, url) => {
-    // Checking again once an update is staged would make Squirrel report that
-    // no update is available (or download a second one), so windows opened
-    // later just learn about the pending update instead.
-    if (isUpdateDownloaded) {
-      ipcWebContents.send(event.sender, 'auto-updater-update-downloaded')
-      return undefined
-    }
-
-    const appWindow = getAppWindowFromWebContents(event.sender)
-    if (isCheckingForUpdates || appWindow === null) {
-      return undefined
-    }
-
-    isCheckingForUpdates = true
-    const error = await appWindow.checkForUpdates(url)
-    if (error !== undefined) {
-      isCheckingForUpdates = false
-    }
-    return error
-  })
-
-  ipcMain.on('quit-and-install-updates', event =>
-    getAppWindowFromWebContents(event.sender)?.quitAndInstallUpdate()
-  )
-
   ipcMain.on('restart-app', () => {
     app.relaunch()
     app.exit()
@@ -829,11 +757,6 @@ app.on('ready', () => {
   ipcMain.on('set-window-zoom-factor', (event, zoomFactor: number) =>
     getAppWindowFromWebContents(event.sender)?.setWindowZoomFactor(zoomFactor)
   )
-
-  if (__WIN32__) {
-    ipcMain.on('install-windows-cli', installWindowsCLI)
-    ipcMain.on('uninstall-windows-cli', uninstallWindowsCLI)
-  }
 
   /**
    * An event sent by the renderer asking for a copy of the current
@@ -902,14 +825,6 @@ app.on('ready', () => {
    * An event sent by the renderer asking for the executable path
    */
   ipcMain.handle('get-exec-path', async () => process.execPath)
-
-  /**
-   * An event sent by the renderer asking for whether the app is running under
-   * rosetta translation
-   */
-  ipcMain.handle('is-running-under-arm64-translation', async () =>
-    isAppRunningUnderARM64Translation(app)
-  )
 
   /**
    * An event sent by the renderer asking to move the app to the application

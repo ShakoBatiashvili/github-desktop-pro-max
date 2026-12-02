@@ -1,4 +1,3 @@
-import { ENABLE_TELEMETRY } from '../telemetry-flag'
 import { StatsDatabase, ILaunchStats, IDailyMeasures } from './stats-database'
 import { getVersion } from '../../ui/lib/app-proxy'
 import { hasShownWelcomeFlow } from '../welcome'
@@ -47,7 +46,6 @@ import { isInApplicationFolder } from '../../ui/main-process-proxy'
 import { getRendererGUID } from '../get-renderer-guid'
 import { ValidNotificationPullRequestReviewState } from '../valid-notification-pull-request-review'
 import { useExternalCredentialHelperKey } from '../trampoline/use-external-credential-helper'
-import { getUserAgent } from '../http'
 import { getHooksEnvEnabled } from '../hooks/config'
 import { parseModelKey } from '../copilot/byok'
 import { DefaultCopilotModel } from '../stores/copilot-store'
@@ -67,13 +65,6 @@ type PullRequestReviewStatFieldSuffix =
 
 type PullRequestReviewStatField =
   `pullRequestReview${PullRequestReviewStatFieldInfix}${PullRequestReviewStatFieldSuffix}`
-
-const StatsEndpoint =
-  'https://cafe.github.com/twirp/clientappsfe.observability.v1.TelemetryAPI/RecordEvents'
-
-/** The URL to the stats samples page. */
-export const SamplesURL =
-  'https://github.com/desktop/desktop/blob/development/docs/process/usage-data.md'
 
 const LastDailyStatsReportKey = 'last-daily-stats-report'
 
@@ -705,20 +696,14 @@ export function buildStatsPayload(body: StatsPayload): ITelemetryPayload {
   }
 }
 
-const defaultPostImplementationWithTelemetry = (body: StatsPayload) => {
-  return fetch(StatsEndpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'user-agent': getUserAgent(),
-    },
-    body: JSON.stringify(buildStatsPayload(body)),
-  })
-}
-
-const defaultPostImplementation = ENABLE_TELEMETRY
-  ? defaultPostImplementationWithTelemetry
-  : () => Promise.resolve(new Response(null, { status: 200 }))
+/**
+ * GitHub Desktop Pro Max never uploads usage data. The stats are only
+ * collected into the local database, so the default way of "posting" them
+ * does nothing and makes no request. A different implementation can still be
+ * injected, which is what the tests do.
+ */
+const defaultPostImplementation = (_body: StatsPayload) =>
+  Promise.resolve(new Response(null, { status: 200 }))
 
 /** The store for the app's stats. */
 export class StatsStore implements IStatsStore {

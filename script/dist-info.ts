@@ -84,15 +84,6 @@ export function getDistArchitecture(): 'arm64' | 'x64' {
   return 'x64'
 }
 
-export function getUpdatesURL() {
-  // Only Windows auto-updates, from the Desktop Plus feed (never upstream's).
-  // macOS builds are ad-hoc signed, so Squirrel.Mac can't apply updates.
-  if (process.platform !== 'win32') {
-    return ''
-  }
-  return `https://updates.desktop-plus.org/win/${getDistArchitecture()}/`
-}
-
 export function shouldMakeDelta() {
   // Only production and beta channels include deltas. Test releases aren't
   // necessarily sequential so deltas wouldn't make sense.

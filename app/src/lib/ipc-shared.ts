@@ -74,7 +74,6 @@ export type RequestChannels = {
     token: string
   ) => void
   'resolved-image-token': (requestId: number, token: string | null) => void
-  'quit-and-install-updates': () => void
   'restart-app': () => void
   'quit-app': () => void
   'open-repository-in-new-window': (path: string) => void
@@ -85,20 +84,12 @@ export type RequestChannels = {
   'unmaximize-window': () => void
   'close-window': () => void
   'set-title-bar-overlay-height': (height: number) => void
-  'auto-updater-error': (error: Error) => void
-  'auto-updater-checking-for-update': () => void
-  'auto-updater-update-available': () => void
-  'auto-updater-update-not-available': () => void
-  'auto-updater-update-downloaded': () => void
   'native-theme-updated': () => void
   'set-native-theme-source': (themeName: ThemeSource) => void
   'update-window-background-color': (color: string) => void
   'focus-window': () => void
   'notification-event': NotificationCallback<DesktopAliveEvent>
   'set-window-zoom-factor': (zoomFactor: number) => void
-  'show-installing-update': () => void
-  'install-windows-cli': () => void
-  'uninstall-windows-cli': () => void
 }
 
 /**
@@ -114,7 +105,6 @@ export type RequestResponseChannels = {
   'get-app-architecture': () => Promise<Architecture>
   'get-app-path': () => Promise<string>
   'get-exec-path': () => Promise<string>
-  'is-running-under-arm64-translation': () => Promise<boolean>
   'move-to-trash': (path: string) => Promise<void>
   'show-item-in-folder': (path: string) => Promise<void>
   'write-clipboard-text': (text: string) => Promise<void>
@@ -127,7 +117,6 @@ export type RequestResponseChannels = {
   'open-external': (path: string) => Promise<boolean>
   'is-in-application-folder': () => Promise<boolean | null>
   'move-to-applications-folder': () => Promise<void>
-  'check-for-updates': (url: string) => Promise<Error | undefined>
   'get-current-window-state': () => Promise<WindowState | undefined>
   'get-current-window-zoom-factor': () => Promise<number | undefined>
   'resolve-proxy': (url: string) => Promise<string>

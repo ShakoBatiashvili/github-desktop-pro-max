@@ -1,11 +1,4 @@
-import {
-  Menu,
-  app,
-  dialog,
-  BrowserWindow,
-  autoUpdater,
-  nativeTheme,
-} from 'electron'
+import { Menu, app, dialog, BrowserWindow, nativeTheme } from 'electron'
 import { shell } from '../lib/app-shell'
 import { Emitter, Disposable } from 'event-kit'
 import { encodePathAsUrl } from '../lib/path'
@@ -25,7 +18,6 @@ import * as ipcMain from './ipc-main'
 import * as ipcWebContents from './ipc-webcontents'
 import { installNotificationCallback } from './notifications'
 import { addTrustedIPCSender } from './trusted-ipc-sender'
-import { getUpdaterGUID } from '../lib/get-updater-guid'
 import { CLIAction } from '../lib/cli-action'
 
 export class AppWindow {
@@ -35,7 +27,6 @@ export class AppWindow {
 
   private _loadTime: number | null = null
   private _rendererReadyTime: number | null = null
-  private isDownloadingUpdate: boolean = false
 
   /**
    * The path of the repository currently selected in this window, as reported
@@ -51,7 +42,6 @@ export class AppWindow {
   // See https://github.com/desktop/desktop/pull/11162
   private shouldMaximizeOnShow = false
   private quitting = false
-  private quittingEvenIfUpdating = false
 
   /** Whether the window was created with a Window Controls Overlay */
   private hasTitleBarOverlay = false
@@ -131,28 +121,6 @@ export class AppWindow {
 
     this.window.on('close', e => {
       const hideInsteadOfClose = this.shouldHideWindowInsteadOfClose()
-      // On macOS, closing the window doesn't mean the app is quitting. If the
-      // app is updating, we will prevent the window from closing only when the
-      // app is also quitting.
-      // Closing a window other than the last one doesn't quit the app, so it
-      // can't interrupt the update.
-      if (
-        !hideInsteadOfClose &&
-        BrowserWindow.getAllWindows().length === 1 &&
-        !this.quittingEvenIfUpdating &&
-        this.isDownloadingUpdate
-      ) {
-        e.preventDefault()
-        ipcWebContents.send(this.window.webContents, 'show-installing-update')
-
-        // Make sure the window is visible, so the user can see why we're
-        // preventing the app from quitting. This is important on macOS, where
-        // the window could be hidden/closed when the user tries to quit.
-        // It could also happen on Windows if the user quits the app from the
-        // task bar while it's in the background.
-        this.show()
-        return
-      }
 
       // on macOS, when the user closes the window we really just hide it. This
       // lets us activate quickly and keep all our interesting logic in the
@@ -283,8 +251,6 @@ export class AppWindow {
     this.addCleanupTask(() =>
       nativeTheme.removeListener('updated', onNativeThemeUpdated)
     )
-
-    this.setupAutoUpdater()
   }
 
   /**
@@ -504,79 +470,6 @@ export class AppWindow {
     this.window.destroy()
   }
 
-  public setupAutoUpdater() {
-    const onAutoUpdaterError = (error: Error) => {
-      this.isDownloadingUpdate = false
-      ipcWebContents.send(this.window.webContents, 'auto-updater-error', error)
-    }
-    autoUpdater.on('error', onAutoUpdaterError)
-    this.addCleanupTask(() =>
-      autoUpdater.removeListener('error', onAutoUpdaterError)
-    )
-
-    const onCheckingForUpdate = () => {
-      this.isDownloadingUpdate = false
-      ipcWebContents.send(
-        this.window.webContents,
-        'auto-updater-checking-for-update'
-      )
-    }
-    autoUpdater.on('checking-for-update', onCheckingForUpdate)
-    this.addCleanupTask(() =>
-      autoUpdater.removeListener('checking-for-update', onCheckingForUpdate)
-    )
-
-    const onUpdateAvailable = () => {
-      this.isDownloadingUpdate = true
-      ipcWebContents.send(
-        this.window.webContents,
-        'auto-updater-update-available'
-      )
-    }
-    autoUpdater.on('update-available', onUpdateAvailable)
-    this.addCleanupTask(() =>
-      autoUpdater.removeListener('update-available', onUpdateAvailable)
-    )
-
-    const onUpdateNotAvailable = () => {
-      this.isDownloadingUpdate = false
-      ipcWebContents.send(
-        this.window.webContents,
-        'auto-updater-update-not-available'
-      )
-    }
-    autoUpdater.on('update-not-available', onUpdateNotAvailable)
-    this.addCleanupTask(() =>
-      autoUpdater.removeListener('update-not-available', onUpdateNotAvailable)
-    )
-
-    const onUpdateDownloaded = () => {
-      this.isDownloadingUpdate = false
-      ipcWebContents.send(
-        this.window.webContents,
-        'auto-updater-update-downloaded'
-      )
-    }
-    autoUpdater.on('update-downloaded', onUpdateDownloaded)
-    this.addCleanupTask(() =>
-      autoUpdater.removeListener('update-downloaded', onUpdateDownloaded)
-    )
-  }
-
-  public async checkForUpdates(url: string) {
-    try {
-      autoUpdater.setFeedURL({ url: await trySetUpdaterGuid(url) })
-      autoUpdater.checkForUpdates()
-    } catch (e) {
-      return e
-    }
-    return undefined
-  }
-
-  public quitAndInstallUpdate() {
-    autoUpdater.quitAndInstall()
-  }
-
   public minimizeWindow() {
     this.window.minimize()
   }
@@ -640,12 +533,10 @@ export class AppWindow {
 
   public markWillQuitEvenIfUpdating() {
     this.quitting = true
-    this.quittingEvenIfUpdating = true
   }
 
   public cancelQuitting() {
     this.quitting = false
-    this.quittingEvenIfUpdating = false
   }
 
   private addCleanupTask(task: () => void) {
@@ -661,19 +552,4 @@ export class AppWindow {
 
 export type AppWindowWithSelectedRepository = AppWindow & {
   selectedRepositoryPath: string
-}
-
-const trySetUpdaterGuid = async (url: string) => {
-  try {
-    const id = await getUpdaterGUID()
-    if (!id) {
-      return url
-    }
-
-    const parsed = new URL(url)
-    parsed.searchParams.set('guid', id)
-    return parsed.toString()
-  } catch {
-    return url
-  }
 }

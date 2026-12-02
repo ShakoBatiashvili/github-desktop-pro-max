@@ -192,7 +192,6 @@ import {
   updatePreferredAppMenuItemLabels,
   updateAccounts,
   setWindowZoomFactor,
-  onShowInstallingUpdate,
   sendWillQuitEvenIfUpdatingSync,
   quitApp,
   sendCancelQuittingSync,
@@ -408,7 +407,6 @@ import {
   setObject,
   getFloatNumber,
 } from '../local-storage'
-import { setAutoInstallUpdates } from '../auto-install-updates'
 import { ExternalEditorError, suggestedExternalEditor } from '../editors/shared'
 import {
   CopilotAppError,
@@ -837,8 +835,6 @@ export class AppStore extends TypedBaseStore<IAppState> {
   private windowState: WindowState | null = null
   private windowZoomFactor: number = 1
   private resizablePaneActive = false
-  private isUpdateAvailableBannerVisible: boolean = false
-  private isUpdateShowcaseVisible: boolean = false
 
   private askToMoveToApplicationsFolderSetting: boolean =
     askToMoveToApplicationsFolderDefault
@@ -1153,8 +1149,6 @@ export class AppStore extends TypedBaseStore<IAppState> {
     this.notificationsStore.onPullRequestCommentNotification(
       this.onPullRequestCommentNotification
     )
-
-    onShowInstallingUpdate(this.onShowInstallingUpdate)
   }
 
   private initializeWindowState = async () => {
@@ -1200,12 +1194,6 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }
 
     return zoomFactor
-  }
-
-  private onShowInstallingUpdate = () => {
-    this._showPopup({
-      type: PopupType.InstallingUpdate,
-    })
   }
 
   /** Figure out what step of the tutorial the user needs to do next */
@@ -1610,8 +1598,6 @@ export class AppStore extends TypedBaseStore<IAppState> {
       pullRequestFilesListWidth: this.pullRequestFileListWidth,
       appMenuState: this.appMenu ? this.appMenu.openMenus : [],
       highlightAccessKeys: this.highlightAccessKeys,
-      isUpdateAvailableBannerVisible: this.isUpdateAvailableBannerVisible,
-      isUpdateShowcaseVisible: this.isUpdateShowcaseVisible,
       currentBanner: this.currentBanner,
       askToMoveToApplicationsFolderSetting:
         this.askToMoveToApplicationsFolderSetting,
@@ -11040,18 +11026,6 @@ export class AppStore extends TypedBaseStore<IAppState> {
     this.emitUpdate()
   }
 
-  public _setUpdateBannerVisibility(visibility: boolean) {
-    this.isUpdateAvailableBannerVisible = visibility
-
-    this.emitUpdate()
-  }
-
-  public _setUpdateShowCaseVisibility(visibility: boolean) {
-    this.isUpdateShowcaseVisible = visibility
-
-    this.emitUpdate()
-  }
-
   public _setBanner(state: Banner) {
     this.currentBanner = state
     this.emitUpdate()
@@ -11074,11 +11048,6 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
   public _reportStats() {
     return this.statsStore.reportStats(this.accounts, this.repositories)
-  }
-
-  /** This shouldn't be called directly. See 'Dispatcher'. */
-  public _sendStats() {
-    return this.statsStore.sendStats(this.accounts, this.repositories)
   }
 
   public _recordLaunchStats(stats: ILaunchStats): Promise<void> {
@@ -12787,10 +12756,6 @@ export class AppStore extends TypedBaseStore<IAppState> {
     this.hideWindowOnQuit = hideWindowOnQuit
     this.emitUpdate()
     return updateMainProcessConfig({ hideWindowOnQuit })
-  }
-
-  public _setAutoInstallUpdates(autoInstallUpdates: boolean) {
-    setAutoInstallUpdates(autoInstallUpdates)
   }
 
   public async _resolveCurrentEditor() {
