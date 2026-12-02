@@ -18,6 +18,25 @@ export interface IPreflightRule {
    */
   readonly pattern: RegExp
   readonly description: string
+
+  /**
+   * Only files whose repository-relative path matches one of these globs (the
+   * allowlist's syntax) are scanned. Every file is scanned when it is not set.
+   */
+  readonly paths?: ReadonlyArray<string>
+
+  /**
+   * Match against the file with its comments blanked out (see
+   * {@link blankComments}), so a name that a comment merely mentions is not a
+   * hit. Line numbers are unaffected.
+   */
+  readonly ignoreComments?: boolean
+
+  /**
+   * The rule is about what a file says, not what it is called, so it is not
+   * applied to file and directory names (see {@link findForbiddenPaths}).
+   */
+  readonly contentOnly?: boolean
 }
 
 export interface IPreflightHit {
@@ -25,6 +44,13 @@ export interface IPreflightHit {
   readonly path: string
   /** 1-based line on which the match starts. */
   readonly line: number
+}
+
+/** A forbidden string in the name of a file or of one of its directories. */
+export interface IPreflightPathHit {
+  readonly rule: string
+  /** Repository-relative path using forward slashes. */
+  readonly path: string
 }
 
 export interface IPreflightFile {
@@ -73,6 +99,37 @@ const unknownUrlSchemePattern = new RegExp(
 const hardcodedCredentialPattern =
   /\bdevClient(?:Id|Secret)\w*\s*(?:(?::[^=;\n]+)?=|:)\s*['"`][^'"`\s]{8,}['"`]/
 
+// What may sit between the words of a name: any run of whitespace (line breaks
+// and indentation included), `_` and `-`, and the `//`, `*` or `#` that carries
+// a comment on to the next line, so `Desktop\n * Plus` in a wrapped doc comment
+// is the name too. A comment marker only counts as one when whitespace sits on
+// both sides of it, so `desktop*plus` and `desktop#plus` stay clean.
+const nameSeparator = '(?:[\\s_-]|(?<=\\s)(?:\\/\\/|\\*|#)(?=\\s))*'
+
+// The service names that GitHub Desktop stores its secrets under. A fork that
+// reuses them reads, overwrites and deletes the sign-ins of the real app.
+// Three shapes are reported, none of them inside a comment (and only below
+// app/src, see the rule):
+//   - a service name as such: a literal that starts `GitHub Desktop - ` or
+//     `GitHub Desktop Dev - `, in any kind of quotes;
+//   - the development name `GitHub Desktop Dev` as a literal of its own, which
+//     only exists to be picked by `__DEV__ ? ... : ...`;
+//   - the bare name `GitHub Desktop` given to the secure store (the first
+//     argument of keytar's calls) or to a variable named like a service, a
+//     keychain or the app's name. Other literals with the bare name, the
+//     importer's process and directory names for one, are fine.
+const secureStoreCalls =
+  '(?:setPassword|getPassword|deletePassword|findPassword|findCredentials)'
+
+const legacyKeychainNamePattern = new RegExp(
+  [
+    `['"\`]GitHub Desktop(?: Dev)? - `,
+    `['"]GitHub Desktop Dev['"]`,
+    `\\b${secureStoreCalls}\\s*\\(\\s*['"\`]GitHub Desktop['"\`]`,
+    `\\b[\\w$]*(?:[Ss]ervice|[Kk]eychain|[Kk]eyring|[Aa]ppName)[\\w$]*\\s*(?:(?::[^=;\\n]+)?=|:)\\s*(?:[^;\\n]*\\?\\s*)?['"\`]GitHub Desktop['"\`]`,
+  ].join('|')
+)
+
 export const defaultRules: ReadonlyArray<IPreflightRule> = [
   {
     id: 'legacy-url-scheme',
@@ -103,14 +160,18 @@ export const defaultRules: ReadonlyArray<IPreflightRule> = [
   {
     id: 'plus-name',
     // Every spelling of the product name: `Desktop Plus`, `GitHub Desktop Plus`,
-    // `desktop-plus`, `desktop_plus`, `DesktopPlus`, in any case.
-    pattern: /desktop[\s_-]?plus/i,
+    // `desktop-plus`, `desktop_plus`, `DesktopPlus`, in any case, and also with
+    // the words further apart: several spaces, or a line break (and whatever
+    // indents or comments the next line) between them. The pattern is matched
+    // against the whole file, so a wrapped name is found and reported on the
+    // line it starts on.
+    pattern: new RegExp(`desktop${nameSeparator}plus`, 'i'),
     description: 'Desktop Plus product, package or repository name',
   },
   {
     id: 'plus-author',
     // `polrivero` is covered by the optional separator.
-    pattern: /pol[\s_-]?rivero/i,
+    pattern: new RegExp(`pol${nameSeparator}rivero`, 'i'),
     description: "Desktop Plus's author handle or name",
   },
   {
@@ -119,12 +180,23 @@ export const defaultRules: ReadonlyArray<IPreflightRule> = [
     description: `URL scheme registration other than ${allowedUrlSchemes.join(
       ' and '
     )}`,
+    contentOnly: true,
   },
   {
     id: 'hardcoded-oauth-credential',
     pattern: hardcodedCredentialPattern,
     description:
       'OAuth client ID or secret hardcoded in a devClientId*/devClientSecret* variable; credentials belong in .env.local',
+    contentOnly: true,
+  },
+  {
+    id: 'legacy-keychain-name',
+    pattern: legacyKeychainNamePattern,
+    description:
+      "GitHub Desktop's own keychain service name; build service names from getKeychainAppName() so the apps never share secrets",
+    paths: ['app/src/**'],
+    ignoreComments: true,
+    contentOnly: true,
   },
 ]
 
@@ -179,6 +251,102 @@ function lineAt(lineStarts: ReadonlyArray<number>, offset: number) {
 }
 
 /**
+ * Replaces every comment in JavaScript or TypeScript source with spaces, so
+ * that offsets and line breaks stay where they were. Comment markers inside
+ * string and template literals are left alone, and so are the parts of a
+ * template literal that are text; the `${...}` expressions in one are code.
+ *
+ * This is a scanner, not a parser: a regular expression literal that contains
+ * a quote or a comment marker can confuse it. It only ever blanks text, so the
+ * worst that can happen is that a match is missed, never that one is invented.
+ */
+export function blankComments(content: string): string {
+  const out = content.split('')
+  const length = content.length
+
+  const blank = (from: number, to: number) => {
+    for (let i = from; i < to; i++) {
+      if (out[i] !== '\n' && out[i] !== '\r') {
+        out[i] = ' '
+      }
+    }
+  }
+
+  // One entry per `${` that is still open: the depth of `{` inside it.
+  const openExpressions: number[] = []
+  let inTemplate = false
+  let i = 0
+
+  while (i < length) {
+    const c = content[i]
+
+    if (inTemplate) {
+      if (c === '\\') {
+        i += 2
+      } else if (c === '`') {
+        inTemplate = false
+        i++
+      } else if (c === '$' && content[i + 1] === '{') {
+        openExpressions.push(0)
+        inTemplate = false
+        i += 2
+      } else {
+        i++
+      }
+      continue
+    }
+
+    const next = content[i + 1]
+
+    if (c === '/' && next === '/') {
+      let end = content.indexOf('\n', i)
+      end = end === -1 ? length : end
+      blank(i, end)
+      i = end
+    } else if (c === '/' && next === '*') {
+      const close = content.indexOf('*/', i + 2)
+      const end = close === -1 ? length : close + 2
+      blank(i, end)
+      i = end
+    } else if (c === "'" || c === '"') {
+      // These cannot span lines, so a stray quote (an apostrophe in JSX text)
+      // stops at the end of its line.
+      i++
+      while (i < length && content[i] !== c && content[i] !== '\n') {
+        i += content[i] === '\\' ? 2 : 1
+      }
+      i++
+    } else if (c === '`') {
+      inTemplate = true
+      i++
+    } else if (c === '{' && openExpressions.length > 0) {
+      openExpressions[openExpressions.length - 1]++
+      i++
+    } else if (c === '}' && openExpressions.length > 0) {
+      if (openExpressions[openExpressions.length - 1] === 0) {
+        openExpressions.pop()
+        inTemplate = true
+      } else {
+        openExpressions[openExpressions.length - 1]--
+      }
+      i++
+    } else {
+      i++
+    }
+  }
+
+  return out.join('')
+}
+
+/** Whether a rule is limited to some paths, and this is not one of them. */
+function isOutOfScope(
+  scopes: ReadonlyArray<RegExp> | undefined,
+  path: string
+): boolean {
+  return scopes !== undefined && !scopes.some(scope => scope.test(path))
+}
+
+/**
  * Finds every place in `files` where one of the `rules` matches, skipping
  * allowlisted paths. A rule is reported at most once per line. Hits are sorted
  * by path, then line, then rule id.
@@ -191,6 +359,8 @@ export function findForbiddenStrings(
   const compiled = rules.map(r => ({
     id: r.id,
     pattern: withGlobalFlag(r.pattern),
+    scopes: r.paths?.map(globToRegExp),
+    ignoreComments: r.ignoreComments === true,
   }))
   const hits: IPreflightHit[] = []
 
@@ -200,9 +370,20 @@ export function findForbiddenStrings(
     }
 
     let lineStarts: ReadonlyArray<number> | undefined
-    for (const { id, pattern } of compiled) {
+    let withoutComments: string | undefined
+    for (const { id, pattern, scopes, ignoreComments } of compiled) {
+      if (isOutOfScope(scopes, path)) {
+        continue
+      }
+
+      let text = content
+      if (ignoreComments) {
+        withoutComments ??= blankComments(content)
+        text = withoutComments
+      }
+
       const seen = new Set<number>()
-      for (const match of content.matchAll(pattern)) {
+      for (const match of text.matchAll(pattern)) {
         lineStarts ??= getLineStarts(content)
         const line = lineAt(lineStarts, match.index ?? 0)
         if (!seen.has(line)) {
@@ -218,4 +399,36 @@ export function findForbiddenStrings(
     (a, b) =>
       compare(a.path, b.path) || a.line - b.line || compare(a.rule, b.rule)
   )
+}
+
+/**
+ * Applies the rules to the paths themselves, so that a file or a directory
+ * named after what the rules forbid (`desktop-plus-cli.sh`,
+ * `desktop-plus-logo.ts`) is found even when its content is clean, binary or
+ * not read at all. Rules marked `contentOnly` are left out. A rule is reported
+ * at most once per path, hits are sorted by path and then rule id.
+ *
+ * The allowlist is not consulted: it exists for files that may *say* the
+ * forbidden strings (documentation, the rules themselves), and nothing may be
+ * *named* after them.
+ */
+export function findForbiddenPaths(
+  paths: ReadonlyArray<string>,
+  rules: ReadonlyArray<IPreflightRule>
+): ReadonlyArray<IPreflightPathHit> {
+  const compiled = rules
+    .filter(r => r.contentOnly !== true)
+    .map(r => ({ id: r.id, pattern: withGlobalFlag(r.pattern) }))
+  const hits: IPreflightPathHit[] = []
+
+  for (const path of paths) {
+    for (const { id, pattern } of compiled) {
+      if (path.match(pattern) !== null) {
+        hits.push({ rule: id, path })
+      }
+    }
+  }
+
+  const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+  return hits.sort((a, b) => compare(a.path, b.path) || compare(a.rule, b.rule))
 }

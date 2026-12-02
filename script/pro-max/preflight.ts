@@ -6,8 +6,11 @@
  * keychain items. The rules themselves live in preflight-rules.ts.
  *
  * Scans every tracked file (skipping binaries and lockfiles) and any built
- * Info.plist under dist/. Prints `path:line rule-id` for each hit and exits 1
- * when there is at least one.
+ * Info.plist under dist/, and applies the rules to the name of every tracked
+ * path as well (binaries and lockfiles included), so a file or directory
+ * named after something forbidden is found even if nothing inside it is. Prints
+ * `path:line rule-id` for each content hit and `path:path rule-id` for each
+ * hit in a name, and exits 1 when there is at least one.
  */
 
 import { execFile } from 'child_process'
@@ -18,6 +21,7 @@ import { promisify } from 'util'
 import allowlist from './preflight-allowlist.json'
 import {
   defaultRules,
+  findForbiddenPaths,
   findForbiddenStrings,
   IPreflightFile,
 } from './preflight-rules'
@@ -102,8 +106,9 @@ async function findInfoPlists(directory: string): Promise<string[]> {
 
 async function main() {
   const files: IPreflightFile[] = []
+  const trackedPaths = await listTrackedFiles()
 
-  for (const path of await listTrackedFiles()) {
+  for (const path of trackedPaths) {
     if (lockfileNames.has(basename(path))) {
       continue
     }
@@ -128,28 +133,36 @@ async function main() {
     }
   }
 
-  const hits = findForbiddenStrings(files, defaultRules, allowlist)
+  const contentHits = findForbiddenStrings(files, defaultRules, allowlist)
+  // Every tracked path, whatever its content: a binary or a lockfile can be
+  // named after what is forbidden too.
+  const pathHits = findForbiddenPaths(trackedPaths, defaultRules)
 
-  for (const hit of hits) {
+  for (const hit of contentHits) {
     console.log(`${hit.path}:${hit.line} ${hit.rule}`)
+  }
+  for (const hit of pathHits) {
+    console.log(`${hit.path}:path ${hit.rule}`)
   }
   for (const path of unscannable) {
     console.error(`${path}: binary Info.plist cannot be scanned`)
   }
 
-  const scanned = `${trackedCount} tracked file(s), ${plistPaths.length} built Info.plist file(s)`
-  if (hits.length === 0 && unscannable.length === 0) {
+  const scanned = `${trackedCount} tracked file(s) and ${trackedPaths.length} path name(s), ${plistPaths.length} built Info.plist file(s)`
+  const hitRules = [...contentHits, ...pathHits].map(h => h.rule)
+  if (hitRules.length === 0 && unscannable.length === 0) {
     console.log(`preflight: OK (scanned ${scanned})`)
     return
   }
 
-  if (hits.length > 0) {
-    const fileCount = new Set(hits.map(h => h.path)).size
+  if (hitRules.length > 0) {
+    const fileCount = new Set([...contentHits, ...pathHits].map(h => h.path))
+      .size
     console.log(
-      `\npreflight: ${hits.length} hit(s) in ${fileCount} file(s) (scanned ${scanned})`
+      `\npreflight: ${hitRules.length} hit(s) in ${fileCount} file(s) (scanned ${scanned})`
     )
     for (const rule of defaultRules) {
-      const count = hits.filter(h => h.rule === rule.id).length
+      const count = hitRules.filter(id => id === rule.id).length
       if (count > 0) {
         console.log(`  ${rule.id}: ${count}  (${rule.description})`)
       }

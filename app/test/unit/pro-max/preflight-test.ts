@@ -1,7 +1,9 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert'
 import {
+  blankComments,
   defaultRules,
+  findForbiddenPaths,
   findForbiddenStrings,
   IPreflightRule,
 } from '../../../../script/pro-max/preflight-rules'
@@ -247,6 +249,389 @@ describe('preflight', () => {
         ].join('\n')
 
         assert.deepStrictEqual(scan('app/src/clean.ts', clean), [])
+      })
+    })
+
+    describe('Desktop Plus names wrapped across lines or spaced out', () => {
+      const wrapped: ReadonlyArray<[string, string]> = [
+        ['two spaces', 'Desktop  Plus'],
+        ['a tab', 'Desktop\tPlus'],
+        ['a CRLF line break', 'Desktop\r\nPlus'],
+        ['an indented line break', 'Desktop\n    Plus'],
+        ['a blank line', 'Desktop\n\nPlus'],
+        ['a wrapped block comment', 'Desktop\n * Plus'],
+        ['a wrapped line comment', 'Desktop\n// Plus'],
+        ['a wrapped hash comment', 'Desktop\n  # Plus'],
+        ['a spaced hyphen', 'Desktop - Plus'],
+        ['a hyphen and a line break', 'desktop-\n  plus'],
+        ['mixed case', 'GitHub DESKTOP\n   pLuS'],
+      ]
+
+      for (const [what, spelling] of wrapped) {
+        it(`flags a name separated by ${what}`, () => {
+          assert.ok(
+            ruleIds('app/src/x.ts', `// ${spelling}`).includes('plus-name'),
+            JSON.stringify(spelling)
+          )
+        })
+      }
+
+      it('reports the first line of a wrapped name, once', () => {
+        const content = [
+          'const a = 1',
+          '// the Desktop',
+          '//   Plus fork',
+          '',
+        ].join('\n')
+        assert.deepStrictEqual(scan('app/src/x.ts', content), [
+          { rule: 'plus-name', path: 'app/src/x.ts', line: 2 },
+        ])
+      })
+
+      it('reports the first line of a wrapped name in a CRLF file', () => {
+        const content = 'one\r\ntwo Desktop\r\n  Plus\r\nfour\r\n'
+        assert.deepStrictEqual(scan('app/src/x.ts', content), [
+          { rule: 'plus-name', path: 'app/src/x.ts', line: 2 },
+        ])
+      })
+
+      it('flags the author name wrapped across lines', () => {
+        for (const spelling of [
+          'Pol\n  Rivero',
+          'pol\n * rivero',
+          'Pol  Rivero',
+        ]) {
+          assert.deepStrictEqual(
+            ruleIds('app/src/x.ts', `// by ${spelling}`),
+            ['plus-author'],
+            JSON.stringify(spelling)
+          )
+        }
+      })
+
+      it('does not flag unrelated words that sit on neighbouring lines', () => {
+        const clean = [
+          'the desktop,',
+          'plus a laptop',
+          "'desktop'",
+          "'plus'",
+          'desktop* plus',
+          'Pol,',
+          'Rivero',
+        ].join('\n')
+
+        assert.deepStrictEqual(scan('app/src/clean.ts', clean), [])
+      })
+    })
+
+    describe('legacy-keychain-name', () => {
+      const sshStorage = 'app/src/lib/ssh/ssh-credential-storage.ts'
+
+      const flagged: ReadonlyArray<string> = [
+        "const key = 'GitHub Desktop - SSH key passphrases'",
+        'const key = "GitHub Desktop - SSH key passphrases"',
+        'const key = `GitHub Desktop - SSH key passphrases`',
+        'const key = `GitHub Desktop - ${endpoint} - ${login}`',
+        "const key = 'GitHub Desktop Dev - Copilot BYOK provider'",
+        "const appName = __DEV__ ? 'GitHub Desktop Dev' : 'GitHub Desktop'",
+        'const appName = __DEV__ ? "GitHub Desktop Dev" : "GitHub Desktop"',
+        "const service = 'GitHub Desktop Dev'",
+        "keytar.getPassword('GitHub Desktop', login)",
+        "keytar.setPassword('GitHub Desktop', login, value)",
+        'keytar.deletePassword("GitHub Desktop", login)',
+        'keytar.findPassword(`GitHub Desktop`)',
+        "keytar.findCredentials('GitHub Desktop')",
+        "getPassword(\n  'GitHub Desktop',\n  login\n)",
+        "const appName = 'GitHub Desktop'",
+        "const keychainName: string = 'GitHub Desktop'",
+        "const config = { service: 'GitHub Desktop' }",
+        "const url = 'https://example.com'; const app = 'GitHub Desktop Dev'",
+      ]
+
+      for (const code of flagged) {
+        it(`flags ${JSON.stringify(code)}`, () => {
+          assert.deepStrictEqual(
+            ruleIds(sshStorage, code),
+            ['legacy-keychain-name'],
+            code
+          )
+        })
+      }
+
+      it('reports the line of the literal', () => {
+        const hits = scan(
+          sshStorage,
+          [
+            "import { x } from 'y'",
+            '',
+            'const appName =',
+            "  __DEV__ ? 'GitHub Desktop Dev' : 'GitHub Desktop'",
+          ].join('\n')
+        )
+
+        assert.deepStrictEqual(hits, [
+          { rule: 'legacy-keychain-name', path: sshStorage, line: 4 },
+        ])
+      })
+
+      // The comment that keychain.ts really has, copied verbatim.
+      const keychainComment = [
+        '/**',
+        ' * Names under which GitHub Desktop Pro Max stores secrets in the OS keychain.',
+        ' *',
+        ' * They are deliberately different from the service names of GitHub Desktop',
+        ' * (`GitHub Desktop`, `GitHub Desktop Dev`) and of the fork this app grew from,',
+        ' * so that the apps can share a machine without one reading, overwriting or',
+        " * deleting the other's saved sign-ins, SSH passphrases or API keys. Every",
+        ' * keychain service name in the app must start with {@link getKeychainAppName}.',
+        ' */',
+        "export const KeychainServicePrefix = 'GitHub Desktop Pro Max'",
+      ].join('\n')
+
+      const notFlagged: ReadonlyArray<[string, string]> = [
+        ['the comment in lib/pro-max/keychain.ts', keychainComment],
+        // The importer's own constants, copied verbatim from profile-import.ts.
+        [
+          'the importer process name',
+          "const SourceAppProcessName = 'GitHub Desktop'",
+        ],
+        [
+          'the importer directory name',
+          "const SourceAppDirectoryName = 'GitHub Desktop'",
+        ],
+        ['a user-facing message', "message: 'GitHub Desktop is running.',"],
+        ['JSX text', '<p>GitHub Desktop will plan your changes</p>'],
+        ['a line comment', "// the old name was 'GitHub Desktop Dev'"],
+        ['a trailing comment', "const a = 1 // 'GitHub Desktop Dev'"],
+        [
+          'a block comment',
+          "/* keytar.getPassword('GitHub Desktop', x)\n * 'GitHub Desktop - y' */",
+        ],
+        [
+          'a quoted name in a comment',
+          '// "GitHub Desktop - SSH key passphrases"',
+        ],
+        ['the Pro Max prefix', "const k = 'GitHub Desktop Pro Max - SSH'"],
+        ['the Pro Max dev prefix', "const k = 'GitHub Desktop Pro Max Dev'"],
+        [
+          'keys built from the prefix function',
+          'return `${getKeychainAppName()} - ${endpoint} - ${login}`',
+        ],
+        [
+          'a Pro Max service passed to the keychain',
+          "keytar.getPassword('GitHub Desktop Pro Max', login)",
+        ],
+      ]
+
+      for (const [what, code] of notFlagged) {
+        it(`does not flag ${what}`, () => {
+          assert.deepStrictEqual(ruleIds(sshStorage, code), [], code)
+        })
+      }
+
+      it('only applies below app/src', () => {
+        const code =
+          "const appName = __DEV__ ? 'GitHub Desktop Dev' : 'GitHub Desktop'"
+
+        for (const path of [
+          'script/build.ts',
+          'app/test/e2e/e2e-fixtures.ts',
+          'app/test/helpers/keychain.ts',
+          'app/package.json',
+          'docs/technical/keychain.md',
+        ]) {
+          assert.deepStrictEqual(ruleIds(path, code), [], path)
+        }
+        assert.deepStrictEqual(ruleIds('app/src/main.ts', code), [
+          'legacy-keychain-name',
+        ])
+      })
+
+      it('does not apply to the allowlisted unit tests of the app', () => {
+        assert.deepStrictEqual(
+          ruleIds(
+            'app/test/unit/pro-max/keychain-test.ts',
+            "assert.notEqual(name, 'GitHub Desktop Dev')"
+          ),
+          []
+        )
+      })
+    })
+
+    describe('blankComments', () => {
+      it('blanks line and block comments, keeping offsets and line breaks', () => {
+        const code = [
+          'const a = 1 // one',
+          '/* two',
+          '   three */ const b = 2',
+          '/** four */',
+          'const c = 3',
+        ].join('\n')
+
+        const blanked = blankComments(code)
+
+        assert.equal(blanked.length, code.length)
+        assert.equal(blanked.split('\n').length, code.split('\n').length)
+        assert.equal(
+          blanked.replace(/[ \t]+$/gm, ''),
+          [
+            'const a = 1',
+            '',
+            '            const b = 2',
+            '',
+            'const c = 3',
+          ].join('\n')
+        )
+      })
+
+      it('keeps comment markers that are inside string literals', () => {
+        const code = [
+          "const url = 'https://example.com/*not-a-comment*/'",
+          'const q = "a // b"',
+          'const t = `c /* d */ ${e} // f`',
+          "const escaped = 'it\\'s // still a string'",
+        ].join('\n')
+
+        assert.equal(blankComments(code), code)
+      })
+
+      it('blanks comments inside template expressions but not the template text', () => {
+        const code = 'const t = `x // y ${ /* z */ a } // w`'
+        const blanked = blankComments(code)
+
+        assert.ok(blanked.includes('x // y'))
+        assert.ok(blanked.includes('// w'))
+        assert.ok(!blanked.includes('z'))
+      })
+
+      it('handles nested braces and nested templates in a template expression', () => {
+        const code = 'const t = `${ { a: `b // c` }.a } d` // e'
+        const blanked = blankComments(code)
+
+        assert.ok(blanked.includes('b // c'))
+        assert.ok(!blanked.includes('// e'))
+      })
+
+      it('does not let a stray quote in text leak past the end of the line', () => {
+        const code = ["<p>Don't do it</p>", '// GitHub Desktop Dev'].join('\n')
+
+        assert.ok(!blankComments(code).includes('GitHub'))
+      })
+
+      it('leaves an unterminated comment blank to the end of the file', () => {
+        assert.equal(blankComments('a /* b').trim(), 'a')
+      })
+    })
+
+    describe('findForbiddenPaths', () => {
+      it('applies the name rules to file and directory names', () => {
+        const hits = findForbiddenPaths(
+          [
+            'app/src/ok.ts',
+            'script/desktop-plus-cli.sh',
+            'app/src/ui/desktop-plus-logo.ts',
+            'app/static/Desktop Plus/icon.png',
+            'app/src/pol-rivero/notes.txt',
+            'app/src/x-github-client/handler.ts',
+            'app/src/github-mac.ts',
+            'app/static/central.github.com.json',
+            'app/src/desktop-plus.org.ts',
+            'app/src/com.github.GitHubClient.plist',
+          ],
+          defaultRules
+        )
+
+        assert.deepStrictEqual(
+          hits.map(h => `${h.path} ${h.rule}`),
+          [
+            'app/src/com.github.GitHubClient.plist legacy-bundle-id',
+            'app/src/desktop-plus.org.ts plus-domain',
+            'app/src/desktop-plus.org.ts plus-name',
+            'app/src/github-mac.ts legacy-url-scheme',
+            'app/src/pol-rivero/notes.txt plus-author',
+            'app/src/ui/desktop-plus-logo.ts plus-name',
+            'app/src/x-github-client/handler.ts legacy-url-scheme',
+            'app/static/Desktop Plus/icon.png plus-name',
+            'app/static/central.github.com.json central-github',
+            'script/desktop-plus-cli.sh plus-name',
+          ]
+        )
+      })
+
+      it('reports a rule once per path even if it matches twice', () => {
+        const hits = findForbiddenPaths(
+          ['desktop-plus/desktop-plus-logo.ts'],
+          defaultRules
+        )
+        assert.deepStrictEqual(hits, [
+          { rule: 'plus-name', path: 'desktop-plus/desktop-plus-logo.ts' },
+        ])
+      })
+
+      it('matches in any case and with any separator', () => {
+        for (const path of [
+          'a/DesktopPlus.ts',
+          'a/DESKTOP_PLUS.ts',
+          'a/Desktop  Plus/b.ts',
+          'Desktop Plus.md',
+        ]) {
+          assert.deepStrictEqual(
+            findForbiddenPaths([path], defaultRules).map(h => h.rule),
+            ['plus-name'],
+            path
+          )
+        }
+      })
+
+      it('does not apply to paths that only look similar', () => {
+        assert.deepStrictEqual(
+          findForbiddenPaths(
+            [
+              'app/src/lib/pro-max/keychain.ts',
+              'app/static/logos/prod/icon-512.png',
+              'script/pro-max/run-isolated.sh',
+              'script/pro-max/verify-coexistence.sh',
+              'app/src/desktop-pro-max-client.ts',
+              'docs/pro-max/PLAN.md',
+            ],
+            defaultRules
+          ),
+          []
+        )
+      })
+
+      it('does not apply the content-only rules to paths', () => {
+        assert.deepStrictEqual(
+          findForbiddenPaths(
+            [
+              "app/src/'GitHub Desktop Dev'.ts",
+              'app/src/x-scheme-handler/some-other-scheme',
+              "app/src/devClientId = 'abcdefghijkl'.ts",
+            ],
+            defaultRules
+          ).map(h => h.rule),
+          []
+        )
+      })
+
+      it('accepts every path of the import fixture profile', () => {
+        assert.deepStrictEqual(
+          findForbiddenPaths(
+            [
+              'script/pro-max/fixtures/github-desktop-profile/.guid',
+              'script/pro-max/fixtures/github-desktop-profile/Cookies',
+              'script/pro-max/fixtures/github-desktop-profile/IndexedDB/file__0.indexeddb.leveldb/CURRENT',
+              'script/pro-max/fixtures/github-desktop-profile/IndexedDB/file__0.indexeddb.leveldb/000001.log',
+              'script/pro-max/fixtures/github-desktop-profile/Local Storage/leveldb/CURRENT',
+            ],
+            defaultRules
+          ),
+          []
+        )
+      })
+
+      it('returns nothing for an empty list', () => {
+        assert.deepStrictEqual(findForbiddenPaths([], defaultRules), [])
       })
     })
 
