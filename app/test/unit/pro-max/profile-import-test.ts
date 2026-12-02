@@ -12,6 +12,7 @@ import {
   hasRepositoriesDatabase,
   IImportLogger,
   ImportDoneMarker,
+  ImportFailureNoticeMarker,
   ImportPendingMarker,
   importRepositories,
   isDefaultImportSource,
@@ -143,6 +144,13 @@ function startupOptions(over: Partial<Parameters<typeof runStartupImport>[0]>) {
     now: FixedNow,
     ...over,
   }
+}
+
+/** The backup directories in the destination, empty ones included. */
+function backupDirectories(): string[] {
+  return Fs.readdirSync(userData).filter(name =>
+    name.startsWith('import-backup-')
+  )
 }
 
 /** A logger that keeps what it was asked to log. */
@@ -1368,7 +1376,7 @@ describe('runStartupImport', () => {
         Fs.readFileSync(Path.join(userData, DatabaseDir, '000009.ldb'), 'utf8'),
         'my own repositories'
       )
-      assert.ok(!listFiles(userData).some(f => f.startsWith('import-backup-')))
+      assert.deepStrictEqual(backupDirectories(), [])
     }
 
     it('does not replace an existing repositories database, records that, and does not look at GitHub Desktop', () => {
@@ -1744,7 +1752,8 @@ describe('state reset marker ordering (it is written before the database is repl
       Fs.readFileSync(Path.join(databasePath(), 'CURRENT'), 'utf8'),
       'my own manifest'
     )
-    assert.ok(!listFiles(userData).some(f => f.startsWith('import-backup-')))
+    // Directories count too: a failed move must not leave an empty one behind.
+    assert.deepStrictEqual(backupDirectories(), [])
   }
 
   it('fails the import, replacing nothing, when the marker cannot be written (first launch)', () => {
@@ -1877,7 +1886,7 @@ describe('a source location that cannot be inspected', () => {
     )
 
     assert.strictEqual(outcome, 'failed')
-    assert.deepStrictEqual(listFiles(home), [])
+    assert.deepStrictEqual(listFiles(home), [ImportFailureNoticeMarker])
   })
 
   it('fails, and consumes the pending marker, for a requested import', () => {
@@ -1909,7 +1918,7 @@ describe('a source location that cannot be inspected', () => {
     )
 
     assert.strictEqual(outcome, 'failed')
-    assert.deepStrictEqual(listFiles(home), [])
+    assert.deepStrictEqual(listFiles(home), [ImportFailureNoticeMarker])
   })
 
   it('scheduleImportOnNextLaunch throws instead of reporting no source', () => {
@@ -1942,10 +1951,72 @@ describe('noticeForStartupOutcome', () => {
       'imported',
       'nothing-to-import',
       'skipped-destination-has-data',
+      'failed-already-told',
     ]
 
     for (const outcome of quiet) {
       assert.strictEqual(noticeForStartupOutcome(outcome), null, outcome)
     }
+  })
+})
+
+describe('the failure notice of an automatic import is shown once per profile', () => {
+  const unreadableSource = () =>
+    Fs.chmodSync(Path.join(source, DatabaseDir, '000004.ldb'), 0o000)
+
+  it('is asked for on the first automatic failure only, and the import is still retried', () => {
+    unreadableSource()
+
+    assert.strictEqual(runStartupImport(startupOptions({})), 'failed')
+    assert.ok(Fs.existsSync(Path.join(userData, ImportFailureNoticeMarker)))
+    assert.ok(!Fs.existsSync(Path.join(userData, ImportDoneMarker)))
+
+    // Another automatic failure: still retried (no done marker), not announced.
+    assert.strictEqual(
+      runStartupImport(startupOptions({})),
+      'failed-already-told'
+    )
+    assert.ok(!Fs.existsSync(Path.join(userData, ImportDoneMarker)))
+  })
+
+  it('does not keep a retry that works quiet', () => {
+    unreadableSource()
+    runStartupImport(startupOptions({}))
+    Fs.chmodSync(Path.join(source, DatabaseDir, '000004.ldb'), 0o644)
+
+    assert.strictEqual(runStartupImport(startupOptions({})), 'imported')
+  })
+
+  it('always tells the user about a failed requested import, because they started it', () => {
+    unreadableSource()
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      write(Path.join(userData, ImportDoneMarker), '')
+      write(Path.join(userData, ImportPendingMarker), '')
+
+      assert.strictEqual(runStartupImport(startupOptions({})), 'failed')
+    }
+  })
+
+  it('tells the user about a failed request even after an automatic failure was announced', () => {
+    unreadableSource()
+    runStartupImport(startupOptions({}))
+    write(Path.join(userData, ImportPendingMarker), '')
+
+    assert.strictEqual(runStartupImport(startupOptions({})), 'failed')
+  })
+
+  it('stays quiet when it cannot record that the notice was shown, so it cannot repeat', () => {
+    unreadableSource()
+    Fs.symlinkSync(
+      Path.join(root, 'nowhere', ImportFailureNoticeMarker),
+      Path.join(userData, ImportFailureNoticeMarker)
+    )
+    const { logger, messages } = recordingLogger()
+
+    const outcome = runStartupImport(startupOptions({ logger }))
+
+    assert.strictEqual(outcome, 'failed-already-told')
+    assert.ok(messages.some(m => m.includes(ImportFailureNoticeMarker)))
   })
 })

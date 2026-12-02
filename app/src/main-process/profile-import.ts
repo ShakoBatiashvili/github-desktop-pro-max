@@ -84,6 +84,13 @@ export const ImportPendingMarker = '.promax-import-pending'
  */
 export const StateResetMarker = '.promax-import-state-reset'
 
+/**
+ * Written in the destination when an automatic import failed and the user was
+ * told, so that a failing import that is retried at later launches does not
+ * show the notice again. A requested import always tells the user.
+ */
+export const ImportFailureNoticeMarker = '.promax-import-failure-notified'
+
 /** The process name of the real GitHub Desktop (as `ps -axco comm` lists it). */
 const SourceAppProcessName = 'GitHub Desktop'
 
@@ -421,7 +428,20 @@ function moveDatabaseAside(
   assertOutsideSource(directory)
   const database = Path.join(directory, DatabaseDirectory)
   Fs.mkdirSync(Path.dirname(database), { recursive: true })
-  Fs.renameSync(target, database)
+
+  try {
+    Fs.renameSync(target, database)
+  } catch (e) {
+    // Don't leave the empty backup directories behind. rmdir only ever removes
+    // an empty directory, so this cannot take anything else with it.
+    try {
+      Fs.rmdirSync(Path.dirname(database))
+      Fs.rmdirSync(directory)
+    } catch {
+      // Best effort.
+    }
+    throw e
+  }
 
   return { directory, database }
 }
@@ -592,6 +612,12 @@ export type StartupImportOutcome =
   | 'imported'
   | 'nothing-to-import'
   | 'failed'
+  /**
+   * An automatic import failed (and will be retried while the profile is
+   * empty), but the user was already told about an earlier failure, or that
+   * cannot be recorded: no notice, so it cannot repeat at every launch.
+   */
+  | 'failed-already-told'
 
 export type StartupNotice = 'deferred' | 'cancelled' | 'failed'
 
@@ -614,6 +640,7 @@ export function noticeForStartupOutcome(
     case 'skipped-destination-has-data':
     case 'imported':
     case 'nothing-to-import':
+    case 'failed-already-told':
       return null
     default:
       return assertNever(outcome, `Unknown startup import outcome: ${outcome}`)
@@ -664,7 +691,10 @@ export function noticeForStartupOutcome(
  *
  * ERRORS
  * Anything that goes wrong, including not being able to inspect the source
- * location at all, gives `failed` and never writes the done marker.
+ * location at all, gives `failed` and never writes the done marker. A failed
+ * requested import is always announced; a failed automatic one only the first
+ * time (see ImportFailureNoticeMarker), after which it is
+ * `failed-already-told`, and still retried while the profile is empty.
  *
  * After an import that replaced or created the database the state reset
  * marker, see StateResetMarker, is on disk. It is written before the database
@@ -788,7 +818,17 @@ export function runStartupImport(
       removeFile(resetPath, logger)
     }
 
-    return 'failed'
+    if (pending) {
+      return 'failed'
+    }
+
+    // An automatic import that fails is retried at the next launch for as long
+    // as the profile is empty, so the user is only told the first time.
+    const noticePath = Path.join(userDataDir, ImportFailureNoticeMarker)
+    return !Fs.existsSync(noticePath) &&
+      writeMarker(noticePath, 'failed', now, logger)
+      ? 'failed'
+      : 'failed-already-told'
   }
 }
 
