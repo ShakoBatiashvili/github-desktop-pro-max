@@ -1075,6 +1075,116 @@ describe('the shell tools', () => {
     })
   })
 
+  describe('verify-coexistence.sh: an empty parse is not a pass (profile)', () => {
+    // `setup` prepares the fabricated profile before the snapshot, `change`
+    // runs between the snapshot and the compare. Each run starts without a
+    // profile and without a snapshot, so two runs in one test cannot mix.
+    const profileRun = (setup: string, change: string, env = {}) =>
+      bash(
+        `
+        ${verifyPrelude}
+        real_app_state() { echo not-running; }
+        rm -rf "$real_profile" "$DIR/snap"
+        ${setup}
+        cmd_profile_snapshot "$DIR/snap"
+        ${change}
+        cmd_profile_compare "$DIR/snap"
+        finish
+      `,
+        env
+      )
+
+    const emptyProfile = 'mkdir -p "$real_profile/sub"'
+    const filledProfile =
+      'mkdir -p "$real_profile"; echo one > "$real_profile/a"; touch -t 202612010000 "$real_profile/a"'
+
+    it('is inconclusive when the snapshot lists 0 files', () => {
+      const result = bash(`
+        ${verifyPrelude}
+        real_app_state() { echo not-running; }
+        ${emptyProfile}
+        cmd_profile_snapshot "$DIR/snap"
+        finish
+      `)
+
+      assert.strictEqual(result.status, 3, result.stdout)
+      assert.match(result.stdout, /INCONCLUSIVE  \(f\) .*0 files/)
+      assert.ok(!/PASS/.test(result.stdout), result.stdout)
+    })
+
+    it('is inconclusive, never "identical", when both listings hold 0 files', () => {
+      const result = profileRun(emptyProfile, '')
+
+      assert.strictEqual(result.status, 3, result.stdout)
+      assert.match(
+        result.stdout,
+        /INCONCLUSIVE  \(f\) identical before and after, but the listing holds 0 files/
+      )
+      assert.ok(!/PASS/.test(result.stdout), result.stdout)
+      assert.match(result.stdout, /RESULT: INCONCLUSIVE/)
+    })
+
+    it('is inconclusive, never "identical", when the profile is absent before and after', () => {
+      const result = profileRun('', '')
+
+      assert.strictEqual(result.status, 3, result.stdout)
+      assert.match(
+        result.stdout,
+        /INCONCLUSIVE  \(f\) the real profile directory does not exist/
+      )
+      assert.match(
+        result.stdout,
+        /INCONCLUSIVE  \(f\) identical before and after, but the listing holds 0 files/
+      )
+      assert.ok(!/PASS/.test(result.stdout), result.stdout)
+    })
+
+    it('fails when a file appears in a profile that was empty or absent', () => {
+      const fromEmpty = profileRun(emptyProfile, 'echo x > "$real_profile/new"')
+      assert.strictEqual(fromEmpty.status, 1, fromEmpty.stdout)
+      assert.match(
+        fromEmpty.stdout,
+        /FAIL  \(f\) the real profile's file metadata changed/
+      )
+
+      const fromAbsent = profileRun(
+        '',
+        'mkdir -p "$real_profile"; echo x > "$real_profile/new"'
+      )
+      assert.strictEqual(fromAbsent.status, 1, fromAbsent.stdout)
+      assert.match(
+        fromAbsent.stdout,
+        /FAIL  \(f\) the real profile's file metadata changed/
+      )
+    })
+
+    it('passes identical listings that hold files', () => {
+      const result = profileRun(filledProfile, '')
+
+      assert.strictEqual(result.status, 0, result.stdout)
+      assert.match(
+        result.stdout,
+        /PASS  \(f\) recorded the fingerprint .*\(1 file/
+      )
+      assert.match(
+        result.stdout,
+        /PASS  \(f\) the real profile's file metadata is identical/
+      )
+    })
+
+    it('accepts the empty listings loudly with PROMAX_ALLOW_EMPTY=1', () => {
+      const result = profileRun(emptyProfile, '', { PROMAX_ALLOW_EMPTY: '1' })
+
+      assert.strictEqual(result.status, 0, result.stdout)
+      assert.match(
+        result.stdout,
+        /NOTE  OVERRIDE \(PROMAX_ALLOW_EMPTY=1\): \(f\)/
+      )
+      assert.match(result.stdout, /RESULT: no check failed, BUT 2 empty result/)
+      assert.ok(!/PASS/.test(result.stdout), result.stdout)
+    })
+  })
+
   describe('verify-coexistence.sh: the real app process', () => {
     it('matches the exact process name only', () => {
       const result = bash(`

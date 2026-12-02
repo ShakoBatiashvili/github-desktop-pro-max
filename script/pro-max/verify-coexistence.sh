@@ -58,7 +58,8 @@
 #                 sha256 of the sorted output of
 #                   find <profile> -type f -exec stat -f '%N|%z|%m' {} +
 #                 File contents are never read and nothing is ever written under the
-#                 profile directory (a snapshot directory inside it is refused).
+#                 profile directory (a snapshot directory inside it is refused). A
+#                 listing with 0 files (an absent or empty profile) is INCONCLUSIVE.
 #
 # Every subcommand prints what it did and ends with a RESULT line. Exit status:
 #   0  no check failed (skips included)
@@ -66,7 +67,8 @@
 #   2  usage or environment error
 #   3  INCONCLUSIVE: nothing failed, but a result was empty, so nothing was proven
 #      (a snapshot without a single registration for the legacy schemes, a keychain
-#      listing without a single parsed item, a net-log without a single request).
+#      listing without a single parsed item, a net-log without a single request, a
+#      real-profile listing without a single file).
 #      An empty parse usually means that a parser does not match this machine's
 #      output; two empty snapshots are "identical" and prove nothing. A failure
 #      takes precedence over an inconclusive result (exit 1).
@@ -654,7 +656,7 @@ cmd_profile_snapshot() {
   if [ ! -d "$real_profile" ]; then
     echo "absent" >"$dir/profile.before.sha256"
     : >"$dir/profile.before.txt"
-    pass "(f) the real profile directory does not exist; recorded as absent"
+    inconclusive "(f) the real profile directory does not exist ($real_profile): recorded as absent, so there is nothing to fingerprint (has the real GitHub Desktop ever run, and is the path right?)"
     return
   fi
   if ! profile_metadata_listing "$real_profile" >"$dir/profile.before.txt"; then
@@ -662,7 +664,13 @@ cmd_profile_snapshot() {
     return
   fi
   shasum -a 256 <"$dir/profile.before.txt" | awk '{print $1}' >"$dir/profile.before.sha256"
-  pass "(f) recorded the fingerprint $(cat "$dir/profile.before.sha256") ($(wc -l <"$dir/profile.before.txt" | tr -d ' ') file(s))"
+  local files
+  files="$(wc -l <"$dir/profile.before.txt" | tr -d ' ')"
+  if [ ! -s "$dir/profile.before.txt" ]; then
+    inconclusive "(f) the real profile ($real_profile) lists 0 files, so its fingerprint proves nothing: two empty listings would compare as identical"
+    return
+  fi
+  pass "(f) recorded the fingerprint $(cat "$dir/profile.before.sha256") ($files file(s))"
 }
 
 cmd_profile_compare() {
@@ -695,7 +703,11 @@ cmd_profile_compare() {
   fi
 
   if [ "$before" = "$after" ]; then
-    pass "(f) the real profile's file metadata is identical before and after ($after)"
+    if [ -s "$dir/profile.before.txt" ]; then
+      pass "(f) the real profile's file metadata is identical before and after ($after)"
+    else
+      inconclusive "(f) identical before and after, but the listing holds 0 files (the real profile is absent or empty): nothing was compared"
+    fi
   else
     fail "(f) the real profile's file metadata changed ($before -> $after)"
     diff "$dir/profile.before.txt" "$dir/profile.after.txt" | head -n 20 | sed 's/^/        /' || true
