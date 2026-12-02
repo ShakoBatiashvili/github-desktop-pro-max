@@ -70,6 +70,7 @@ import { copyCopilotDependency } from './copilot'
 import { pruneCopilotDependency } from './copilot-prune'
 import { assertRelocatableSymlinks } from './verify-symlinks'
 import { getNpmCommand } from './npm'
+import { readAppPackageJson } from './app-package'
 
 // Always use ad-hoc code signing ('-'), even for published builds, to avoid "app is damaged" error.
 // This is the friendliest non-paid option.
@@ -361,7 +362,7 @@ function moveAnalysisFiles() {
 }
 
 function copyDependencies() {
-  const pkg: Package = require(path.join(projectRoot, 'app', 'package.json'))
+  const pkg = readAppPackageJson<Package>()
 
   const filterExternals = (dependencies: Record<string, string>) =>
     Object.fromEntries(
