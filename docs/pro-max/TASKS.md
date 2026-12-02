@@ -101,7 +101,7 @@ Phase 1 is test-first at project level: Task 1 writes a static preflight that fa
 
 ### Task 4: Keychain and secure-store prefixes
 
-**Files:** Modify: `app/src/lib/auth.ts` (`getKeyForEndpoint`), `app/src/lib/stores/chunked-secure-store.ts` (`pointerPrefix`), any test that asserts the old strings.
+**Files:** Modify: `app/src/lib/auth.ts` (`getKeyForEndpoint`), `app/src/lib/stores/chunked-secure-store.ts` (`pointerPrefix`), any test that asserts the old strings. Task 2 already renamed the Copilot BYOK keychain key in `app/src/lib/byok.ts` to the Pro Max prefix: confirm it matches the same prefix scheme and has a test.
 
 **Interfaces:** Produces: `getKeyForEndpoint(endpoint, login)` returns `GitHub Desktop Pro Max - <endpoint> - <login>` (dev: `GitHub Desktop Pro Max Dev - ...`); `pointerPrefix = 'promax-chunked:'` with the regex updated to match.
 
@@ -111,7 +111,7 @@ Phase 1 is test-first at project level: Task 1 writes a static preflight that fa
 
 ### Task 5: OAuth credentials and token lifetime
 
-**Files:** Modify: `app/app-info.ts`, `app/src/lib/api.ts` (`oauthRedirectUri`, third-party OAuth app lookup `getThirdPartyOAuthApp`), `app/src/lib/short-lived-token-rollout.ts`, `app/src/lib/feature-flag.ts` (`enableShortLivedTokens`), `app/src/lib/stores/sign-in-store.ts` only if needed, `app/src/lib/globals.d.ts`, `.github/workflows/*` references are deleted in Task 9.
+**Files:** Modify: `app/app-info.ts`, `app/src/lib/api.ts` (`oauthRedirectUri`, third-party OAuth app lookup `getThirdPartyOAuthApp`), `app/src/lib/short-lived-token-rollout.ts`, `app/src/lib/feature-flag.ts` (`enableShortLivedTokens`), `app/src/lib/http.ts` (`getUserAgent`, line ~159) and `app/src/main-process/main.ts` (the `GitHubDesktop` user-agent rewrite, line ~90): send `GitHubDesktopProMax/<version> (<platform>)` instead of impersonating GitHub Desktop, with a unit test if a test for the user agent exists, `app/src/lib/stores/sign-in-store.ts` only if needed, `app/src/lib/globals.d.ts`, `.github/workflows/*` references are deleted in Task 9.
 
 **Interfaces:**
 - Produces: `app/app-info.ts` loads `<repo root>/.env.local` with `process.loadEnvFile` when present (ignore a missing file), then reads `DESKTOP_OAUTH_CLIENT_ID` / `DESKTOP_OAUTH_CLIENT_SECRET`. **No hardcoded fallbacks**: delete every `devClientId*` / `devClientSecret*` constant (GitHub Desktop's, GitLab's, Bitbucket's, Codeberg's and Gitea's). When a value is missing, the define is the empty string and sign-in shows the existing "cannot authenticate new users" message. `__DEV_SECRETS__` no longer selects schemes or redirects.
@@ -128,6 +128,8 @@ Phase 1 is test-first at project level: Task 1 writes a static preflight that fa
 ### Task 6: Updates, telemetry and network calls
 
 **Files:** Modify: `app/src/main-process/main.ts` (auto-updater setup near lines 733-762), `app/src/main-process/squirrel-updater.ts`, `app/src/ui/lib/update-store.ts`, `app/src/ui/banners/update-available.tsx` and callers, `script/dist-info.ts` (`getUpdatesURL`), `app/src/lib/release-notes.ts` (changelog fetch from `central.github.com`), `app/src/lib/stats/*` (confirm no network upload), menu items "Check for Updates".
+
+**Also owns (Task 2 left these lines to you; each is a preflight hit):** `app/src/ui/banners/update-available.tsx`, `app/src/ui/installing-update/installing-update.tsx`, `app/src/ui/lib/releases.ts`, `app/src/ui/release-notes/release-notes-dialog.tsx`, the release-notes links and Linux "visit the release page" text in `app/src/ui/about/about.tsx`, the update specs in `app/test/e2e/app-launch.e2e.ts`, `script/dist-info.ts` (`getUpdatesURL`) and `app/test/unit/squirrel-error-parser-test.ts`. Acceptance: `npm run preflight` reports no hit in any of them.
 
 **Also:** replace `changelog.json` with the smallest structure `script/validate-changelog.ts` and the app still accept (its upstream release notes credit Plus's author and would hit the preflight author rule); delete the now-orphaned `script/changelog/**`, `script/pr-api.ts` and `script/sh.ts` if nothing else uses them (check with `git grep`); remove `draft-release:format` and other npm scripts that only served release drafting.
 
@@ -179,7 +181,7 @@ Phase 1 is test-first at project level: Task 1 writes a static preflight that fa
 
 ### Task 10: README and NOTICE
 
-**Files:** Create/replace: `README.md`, `NOTICE.md`; Modify: keep `LICENSE`; also clean the remaining `.github/**` (delete CI-only files such as `setup-ci-environment`, the codeql config, `aw` lock files and `dependabot.yml`; rewrite or delete issue templates so none names Desktop Plus), and update stale references to deleted files in README, `.github` agents and skills.
+**Files:** Create/replace: `README.md`, `NOTICE.md`; Modify: keep `LICENSE`; also clean the remaining `.github/**` (delete CI-only files such as `setup-ci-environment`, the codeql config, `aw` lock files and `dependabot.yml`; rewrite or delete issue templates so none names Desktop Plus), and update stale references to deleted files in README, `.github` agents and skills; delete `docs/assets/desktop-plus-demo-*.webp` (Plus's screenshots) and any link to them.
 
 **Interfaces:** Produces: README (what it is, requirements, how to build on macOS, how isolation works, how to sync with `upstream` and `plus`, link to `docs/pro-max/PLAN.md`); NOTICE crediting GitHub Desktop (Copyright GitHub, Inc., MIT) and Desktop Plus (MIT) and stating that GitHub's name and logos are not licensed under MIT.
 
@@ -194,6 +196,7 @@ Phase 1 is test-first at project level: Task 1 writes a static preflight that fa
 - Produces: `script/pro-max/run-isolated.sh <command...>` exports `HOME`, `XDG_CONFIG_HOME` to a fresh temp dir and `PROMAX_IMPORT_SOURCE` to the fixture, and refuses to run if `npm run preflight` fails.
 - Produces: `script/pro-max/verify-coexistence.sh` implementing spec checks (a)-(f): (a) import unit tests pass; (b) `lsregister -dump` snapshot of the `x-github-client` and `github-mac` handlers taken before and after launch must be identical; (c) with `--log-net-log=<tmp>` a full launch shows no request to `central.github.com` or `desktop-plus.org`; (d) both apps can run together (skipped with a note if the real app is not running); (e) attribute-only `security find-generic-password -s "GitHub Desktop - ..."`-style checks show no new or modified GitHub or Plus items; (f) real-profile directory hash only if `GitHub Desktop` is not running, otherwise print `skipped: GitHub Desktop running`.
 
+- [ ] **Step 0:** Harden the scanner: make the `plus-name` rule tolerate a name wrapped across lines or separated by any whitespace (`Desktop\s+Plus`, scanning the whole file text, not line by line, and reporting the first line), with a test; and check the first build's bundle: `GitHub Desktop Pro Max.app` with an executable named `github-desktop-pro-max`; if the Dock/`CFBundleDisplayName` shows `github-desktop-pro-max`, make `getExecutableName()` return the product name instead (Task 2 concern).
 - [ ] **Step 1:** First extend the preflight so it also applies its rules to each tracked file's **path** (file and directory names such as `desktop-plus-cli.sh`, `desktop-plus-logo.ts`), with a test; then `npm run preflight` must exit 0; fix any remaining hit by fixing the source or renaming the file, not the allowlist (the allowlist may only contain the entries listed in Task 1).
 - [ ] **Step 2:** Write the wrapper scripts and wire the guard into the package scripts.
 - [ ] **Step 3: First launch, isolated:** run the unpackaged e2e launch test through the wrapper (`npm run test:e2e:unpackaged` after the guard, or the narrowest equivalent). Capture the `lsregister` before/after snapshots and the net-log.
