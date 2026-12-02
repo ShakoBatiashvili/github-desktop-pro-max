@@ -4,7 +4,7 @@ This repository contains GitHub Desktop Pro Max, a personal fork of GitHub Deskt
 
 ## Safety rule (read first)
 
-Do not build or launch the app: no `npm start`, `npm run build:*`, `npm run compile:*`, `npm run package`, `npm run test:e2e*` and no Electron launch. A stock build can take over GitHub Desktop's URL schemes and touch its data. Follow the "Build and run on macOS" section of the [README](../README.md): the isolated-launch tooling is added by Task 11 of [docs/pro-max/TASKS.md](../docs/pro-max/TASKS.md), and until it has passed only the static commands (type checks, `npm run lint:src`, `npm run test:unit`, `npm run test:script`, `npm run preflight`) are allowed. Never read OAuth client IDs or secrets (`.env.local`) or GitHub Desktop's data folder.
+Do not build or launch the app: no `npm start`, `npm run build:*`, `npm run compile:*`, `npm run package`, `npm run test:e2e*` and no Electron launch. A stock build can take over GitHub Desktop's URL schemes and touch its data. Task 11 of [docs/pro-max/TASKS.md](../docs/pro-max/TASKS.md) adds the preflight guard and the isolated-launch wrapper `script/pro-max/run-isolated.sh`; until that wrapper exists, only the static commands (type checks, `npm run lint:src`, `npm run test:unit`, `npm run test:script`, `npm run preflight`) are allowed. From then on every launch, including the gate's own first one, goes through the wrapper (see "Build and run on macOS" in the [README](../README.md)). Never read OAuth client IDs or secrets (`.env.local`) or GitHub Desktop's data folder.
 
 ## Agent workflow
 

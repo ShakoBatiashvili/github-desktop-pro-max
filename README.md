@@ -81,13 +81,13 @@ it, Phase 1 changed:
 ## Build and run on macOS
 
 > [!WARNING]
-> **Do not build or launch anything yet.** A stock Desktop Plus build registers GitHub Desktop's own
-> URL schemes and would take over its links. The Pro Max source no longer does, but that has not
-> been confirmed on a running app. Task 11 adds a preflight guard to the build,
-> start and end-to-end scripts and an isolated-launch wrapper
-> (`script/pro-max/run-isolated.sh`, with a temporary `--user-data-dir`, a fake `HOME` and
-> `XDG_CONFIG_HOME`, and the importer pointed at a fixture). Until that gate has passed, run only
-> the static commands below, and once it has passed, always launch through the wrapper.
+> **Build or launch nothing until Task 11 has landed.** A stock Desktop Plus build registers GitHub
+> Desktop's own URL schemes and would take over its links. The Pro Max source no longer does, but
+> that has not been confirmed on a running app. Task 11 adds a preflight guard to the build, start
+> and end-to-end scripts and an isolated-launch wrapper (`script/pro-max/run-isolated.sh`, with a
+> temporary `--user-data-dir`, a fake `HOME` and `XDG_CONFIG_HOME`, and the importer pointed at a
+> fixture). Until the wrapper exists, run only the static commands below. From then on every
+> launch, including the first one that tests the gate itself, goes through the wrapper.
 
 Static checks that never start the app:
 
@@ -104,9 +104,19 @@ npm run preflight                       # scan tracked files for GitHub Desktop 
 `npm run preflight` fails when the tree contains a URL scheme, bundle ID, host, name or hardcoded
 OAuth credential belonging to GitHub Desktop or Desktop Plus. It only reads files.
 
-The commands that build, start or package the app (`npm run build:dev`, `npm start`,
-`npm run build:prod`, `npm run start:prod`, `npm run package`, `npm run test:e2e`) exist in
-`package.json`. Do not run them before the gate described above. A production build is named
+Once Task 11's wrapper exists, building and running goes through it (these commands exist in
+`package.json` today, but must not be run yet):
+
+1. **Development:** `npm ci`, then `npm run build:dev` (webpack plus `script/build.ts`, into `out/`
+   and `dist/`), then `npm start` (launches the built development app and compiles renderer
+   changes in the background; it stops with "Run `npm run build:dev`" if there is no build). Run
+   `build:dev` again after changing main-process code.
+2. **Production:** `npm run build:prod`, then `npm run start:prod` to launch it, or
+   `npm run package` to zip the built app into `dist/`.
+3. **End-to-end tests:** `npm run test:e2e` builds a packaged production app and launches it
+   (`test:e2e:unpackaged` skips packaging).
+
+A production build is named
 `GitHub Desktop Pro Max`; a development build is named `GitHub Desktop Pro Max-dev` and has its own
 bundle ID (`com.shakobatiashvili.GitHubDesktopProMaxDev`) so the two can run side by side. The
 built output goes to `out/` and `dist/` (both git-ignored). Phase 5 plans to install the
