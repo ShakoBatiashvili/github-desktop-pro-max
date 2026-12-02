@@ -1,0 +1,282 @@
+{
+  "description": "SHA-256 digests of logo and icon files (and of the in-app logo glyph path strings) that must not appear in this repository. Only digests are stored, never the artwork. Re-check an entry with: git show <ref>:<path> | shasum -a 256 (for the glyph entries, hash the single-quoted path string in the file).",
+  "files": [
+    {
+      "ref": "upstream/development",
+      "path": "app/static/common/logo-64x64@2x.png",
+      "sha256": "e46ed2e5d094f4393ecbe4979efe9da6c13caf47e1c5a8d1e5f5df9afd136892"
+    },
+    {
+      "ref": "upstream/development",
+      "path": "app/static/common/windows-logo-64x64@2x.png",
+      "sha256": "c94ebdd5bcdc1b450885067331f0309345bb527d81b514e13d567c1c1699cec9"
+    },
+    {
+      "ref": "upstream/development",
+      "path": "app/static/linux/icon-logo.png",
+      "sha256": "86d6f97bcdcfb1dc5eef198e36c313f8533691ad3cc20d95d6d4a98f4de3d134"
+    },
+    {
+      "ref": "upstream/development",
+      "path": "app/static/logos/dev/Assets.car",
+      "sha256": "37581d8588a107b5cbed4dc137a177c328c483ed732c7104bbffb0df67713c55"
+    },
+    {
+      "ref": "upstream/development",
+      "path": "app/static/logos/dev/icon-logo-legacy.icns",
+      "sha256": "df017bde762a7bd50fc23bccd5bf4a8f479406e12d142f43d87e131748569397"
+    },
+    {
+      "ref": "upstream/development",
+      "path": "app/static/logos/dev/icon-logo.ico",
+      "sha256": "a1f7b53ea0eb8eef0c521d3b5c6bd68416b24254c6a2a1b57fdeae32c8a785ab"
+    },
+    {
+      "ref": "upstream/development",
+      "path": "app/static/logos/dev/icon-logo.icon/Assets/1 – Layer 3.svg",
+      "sha256": "182efd5af36dccaa389086695e38140ff42af0befd2caaa6661e4cc0ffe614b7"
+    },
+    {
+      "ref": "upstream/development",
+      "path": "app/static/logos/dev/icon-logo.icon/Assets/2 – Layer 3.svg",
+      "sha256": "50d8505a92bdb91a619110e085e9041dc6869fd985bd582632191b3c648a594e"
+    },
+    {
+      "ref": "upstream/development",
+      "path": "app/static/logos/dev/icon-logo.icon/icon.json",
+      "sha256": "84a2e8b7a2e9bda25111241403886d1505e299613a6cc05c0ce2f0f437f6f02b"
+    },
+    {
+      "ref": "upstream/development",
+      "path": "app/static/logos/prod/Assets.car",
+      "sha256": "cf0337e3266994c48dac4b19ce4c67728e0c93bb2b917a254bcdc87ef75526ed"
+    },
+    {
+      "ref": "upstream/development",
+      "path": "app/static/logos/prod/icon-logo-legacy.icns",
+      "sha256": "7e9858f4fb981394d10b960162c9a8f4028e8699caf6d36f105abc297647aee5"
+    },
+    {
+      "ref": "upstream/development",
+      "path": "app/static/logos/prod/icon-logo.ico",
+      "sha256": "88517264611cdd0ea5270be87edae52447ee043f8a45b3e87a4b7a9238375333"
+    },
+    {
+      "ref": "upstream/development",
+      "path": "app/static/logos/prod/icon-logo.icon/Assets/1 – Layer 3.svg",
+      "sha256": "182efd5af36dccaa389086695e38140ff42af0befd2caaa6661e4cc0ffe614b7"
+    },
+    {
+      "ref": "upstream/development",
+      "path": "app/static/logos/prod/icon-logo.icon/icon.json",
+      "sha256": "02eb90bd31f76a822f5426467046ac287a06188c9edadf08cf6acfce8fd1d035"
+    },
+    {
+      "ref": "upstream/development",
+      "path": "app/static/logos/win32-installer-splash.gif",
+      "sha256": "f1b5abcae2553b087045362562f659f7def98edb1e003a1b4cb6f3a99dd5680e"
+    },
+    {
+      "ref": "plus/main",
+      "path": "app/static/common/logo.png",
+      "sha256": "e0490ccf2373cba625754183a1f99646700a3a5acbe0a1830de22fa70daa4daa"
+    },
+    {
+      "ref": "plus/main",
+      "path": "app/static/linux/logos/1024x1024.png",
+      "sha256": "e8c8a7a8d5bd12fc7d446e0f037ed056ff771f5707054ecf1ad5fea414a1982c"
+    },
+    {
+      "ref": "plus/main",
+      "path": "app/static/linux/logos/128x128.png",
+      "sha256": "f727062935091e523309ec815bcf812c79a5f4d744f52e593b70a387fdac4334"
+    },
+    {
+      "ref": "plus/main",
+      "path": "app/static/linux/logos/256x256.png",
+      "sha256": "6695c75b9c98c3f14fd348da455d884ed603b910c50fcca8dd39cd087358b8ad"
+    },
+    {
+      "ref": "plus/main",
+      "path": "app/static/linux/logos/32x32.png",
+      "sha256": "316bce3e041fecbe184306e251debc1633e32000e05f8fa7be6db0ed0e49c084"
+    },
+    {
+      "ref": "plus/main",
+      "path": "app/static/linux/logos/512x512.png",
+      "sha256": "63ceb79b4dd4724b074d11e39a121368a2a2d62afc0c0bc8b51164cebf86071c"
+    },
+    {
+      "ref": "plus/main",
+      "path": "app/static/linux/logos/64x64.png",
+      "sha256": "4f8be334e7b0d33a4a88978bac95a4dbcf33311e5112c62eedf2e9111bbe7436"
+    },
+    {
+      "ref": "plus/main",
+      "path": "app/static/logos/dev/Assets.car",
+      "sha256": "af0d5d311fccfb69d739b0256bccc9f5b491ac854776b9779aff49f8078c9d9b"
+    },
+    {
+      "ref": "plus/main",
+      "path": "app/static/logos/dev/icon-logo-legacy.icns",
+      "sha256": "980b37e6b3239ff1e6a40dcb9d6da776648226f2d97e613f5b3edc50efe1e85d"
+    },
+    {
+      "ref": "plus/main",
+      "path": "app/static/logos/dev/icon-logo.ico",
+      "sha256": "a1f7b53ea0eb8eef0c521d3b5c6bd68416b24254c6a2a1b57fdeae32c8a785ab"
+    },
+    {
+      "ref": "plus/main",
+      "path": "app/static/logos/dev/icon-logo.icon/Assets/2 – Layer 3.svg",
+      "sha256": "50d8505a92bdb91a619110e085e9041dc6869fd985bd582632191b3c648a594e"
+    },
+    {
+      "ref": "plus/main",
+      "path": "app/static/logos/dev/icon-logo.icon/Assets/git-branch-plus.svg",
+      "sha256": "782a071d77aa1009ecd355c5f6fcaba595bc2e0c000aa7b8a66e834249dcdf92"
+    },
+    {
+      "ref": "plus/main",
+      "path": "app/static/logos/dev/icon-logo.icon/icon.json",
+      "sha256": "cb8d67cabc8ce2bf35125718822b330d2ab4df865cc1d75fe798aacf2688b7ba"
+    },
+    {
+      "ref": "plus/main",
+      "path": "app/static/logos/dev/logo-full-size-no-shadow.png",
+      "sha256": "fc7651c7b62356abfb74292d87053c5e7549b845183102f1d7ff80456478f3f3"
+    },
+    {
+      "ref": "plus/main",
+      "path": "app/static/logos/dev/logo-full-size.png",
+      "sha256": "f8938740268e419cc1767f800e0b030cad06fda74aae6ec77e49ce8a9d703ffc"
+    },
+    {
+      "ref": "plus/main",
+      "path": "app/static/logos/dev/logo-round.png",
+      "sha256": "54666c0a8d64199857a4f4277bcf5f01bdf3d7f56de081ee295d3b7a8be72c0c"
+    },
+    {
+      "ref": "plus/main",
+      "path": "app/static/logos/prod/Assets.car",
+      "sha256": "f3bc5fe584a200dfa789b3a7109a3a7c08ca19a17bb39dfe7e6697438f6719d6"
+    },
+    {
+      "ref": "plus/main",
+      "path": "app/static/logos/prod/icon-logo-legacy.icns",
+      "sha256": "dd3510de6f275029dbea00fe51952df44d84b2236f0e73405f471698ceafbc51"
+    },
+    {
+      "ref": "plus/main",
+      "path": "app/static/logos/prod/icon-logo.ico",
+      "sha256": "c378ec6b37f9ff96bb4238250a4e225a6228755bdde6a243881c890832786c34"
+    },
+    {
+      "ref": "plus/main",
+      "path": "app/static/logos/prod/icon-logo.icon/Assets/git-branch-plus.svg",
+      "sha256": "782a071d77aa1009ecd355c5f6fcaba595bc2e0c000aa7b8a66e834249dcdf92"
+    },
+    {
+      "ref": "plus/main",
+      "path": "app/static/logos/prod/icon-logo.icon/icon.json",
+      "sha256": "b9975df85f8e6fe38a523a04400e77d6fb0ffc8a678a5236461247703bda3d19"
+    },
+    {
+      "ref": "plus/main",
+      "path": "app/static/logos/win32-installer-splash.gif",
+      "sha256": "f1b5abcae2553b087045362562f659f7def98edb1e003a1b4cb6f3a99dd5680e"
+    },
+    {
+      "ref": "pro-max/main@81be99373 (before the new icon)",
+      "path": "app/static/common/logo.png",
+      "sha256": "e0490ccf2373cba625754183a1f99646700a3a5acbe0a1830de22fa70daa4daa"
+    },
+    {
+      "ref": "pro-max/main@81be99373 (before the new icon)",
+      "path": "app/static/logos/dev/Assets.car",
+      "sha256": "af0d5d311fccfb69d739b0256bccc9f5b491ac854776b9779aff49f8078c9d9b"
+    },
+    {
+      "ref": "pro-max/main@81be99373 (before the new icon)",
+      "path": "app/static/logos/dev/icon-logo-legacy.icns",
+      "sha256": "980b37e6b3239ff1e6a40dcb9d6da776648226f2d97e613f5b3edc50efe1e85d"
+    },
+    {
+      "ref": "pro-max/main@81be99373 (before the new icon)",
+      "path": "app/static/logos/dev/icon-logo.ico",
+      "sha256": "a1f7b53ea0eb8eef0c521d3b5c6bd68416b24254c6a2a1b57fdeae32c8a785ab"
+    },
+    {
+      "ref": "pro-max/main@81be99373 (before the new icon)",
+      "path": "app/static/logos/dev/icon-logo.icon/Assets/2 – Layer 3.svg",
+      "sha256": "50d8505a92bdb91a619110e085e9041dc6869fd985bd582632191b3c648a594e"
+    },
+    {
+      "ref": "pro-max/main@81be99373 (before the new icon)",
+      "path": "app/static/logos/dev/icon-logo.icon/Assets/git-branch-plus.svg",
+      "sha256": "782a071d77aa1009ecd355c5f6fcaba595bc2e0c000aa7b8a66e834249dcdf92"
+    },
+    {
+      "ref": "pro-max/main@81be99373 (before the new icon)",
+      "path": "app/static/logos/dev/icon-logo.icon/icon.json",
+      "sha256": "cb8d67cabc8ce2bf35125718822b330d2ab4df865cc1d75fe798aacf2688b7ba"
+    },
+    {
+      "ref": "pro-max/main@81be99373 (before the new icon)",
+      "path": "app/static/logos/dev/logo-full-size-no-shadow.png",
+      "sha256": "fc7651c7b62356abfb74292d87053c5e7549b845183102f1d7ff80456478f3f3"
+    },
+    {
+      "ref": "pro-max/main@81be99373 (before the new icon)",
+      "path": "app/static/logos/dev/logo-full-size.png",
+      "sha256": "f8938740268e419cc1767f800e0b030cad06fda74aae6ec77e49ce8a9d703ffc"
+    },
+    {
+      "ref": "pro-max/main@81be99373 (before the new icon)",
+      "path": "app/static/logos/dev/logo-round.png",
+      "sha256": "54666c0a8d64199857a4f4277bcf5f01bdf3d7f56de081ee295d3b7a8be72c0c"
+    },
+    {
+      "ref": "pro-max/main@81be99373 (before the new icon)",
+      "path": "app/static/logos/prod/Assets.car",
+      "sha256": "f3bc5fe584a200dfa789b3a7109a3a7c08ca19a17bb39dfe7e6697438f6719d6"
+    },
+    {
+      "ref": "pro-max/main@81be99373 (before the new icon)",
+      "path": "app/static/logos/prod/icon-logo-legacy.icns",
+      "sha256": "dd3510de6f275029dbea00fe51952df44d84b2236f0e73405f471698ceafbc51"
+    },
+    {
+      "ref": "pro-max/main@81be99373 (before the new icon)",
+      "path": "app/static/logos/prod/icon-logo.ico",
+      "sha256": "c378ec6b37f9ff96bb4238250a4e225a6228755bdde6a243881c890832786c34"
+    },
+    {
+      "ref": "pro-max/main@81be99373 (before the new icon)",
+      "path": "app/static/logos/prod/icon-logo.icon/Assets/git-branch-plus.svg",
+      "sha256": "782a071d77aa1009ecd355c5f6fcaba595bc2e0c000aa7b8a66e834249dcdf92"
+    },
+    {
+      "ref": "pro-max/main@81be99373 (before the new icon)",
+      "path": "app/static/logos/prod/icon-logo.icon/icon.json",
+      "sha256": "b9975df85f8e6fe38a523a04400e77d6fb0ffc8a678a5236461247703bda3d19"
+    },
+    {
+      "ref": "pro-max/main@81be99373 (before the new icon)",
+      "path": "app/static/logos/win32-installer-splash.gif",
+      "sha256": "f1b5abcae2553b087045362562f659f7def98edb1e003a1b4cb6f3a99dd5680e"
+    }
+  ],
+  "glyphPaths": [
+    {
+      "ref": "pro-max/main@81be99373 (before the new icon)",
+      "path": "app/src/ui/octicons/pro-max-logo.ts",
+      "sha256": "f501c88adbfb6743500106fa36a543e1915df3739466addf3b275510ac81a61e"
+    },
+    {
+      "ref": "plus/main",
+      "path": "app/src/ui/octicons/<the logo glyph file>",
+      "sha256": "f501c88adbfb6743500106fa36a543e1915df3739466addf3b275510ac81a61e"
+    }
+  ]
+}
