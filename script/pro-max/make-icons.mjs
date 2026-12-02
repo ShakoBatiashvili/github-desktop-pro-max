@@ -255,17 +255,39 @@ function writeIconPackage(svgSource, outDir) {
   )
 }
 
+/**
+ * actool sometimes ignores where it is run and compiles the package it saw
+ * first (see the note in build-icon-assets.sh), so check that the catalog
+ * really holds this variant: its first gradient colour must be in there.
+ */
+function assertCatalogMatches(carPath, fill, variantName) {
+  const [first] = fill['linear-gradient'][0].replace('srgb:', '').split(',')
+  const wanted = Number(first)
+  const info = JSON.parse(run('xcrun', ['assetutil', '--info', carPath]).stdout)
+  const found = info.some(
+    asset =>
+      asset.AssetType === 'Color' &&
+      asset.Colorspace === 'srgb' &&
+      Math.abs(asset['Color components'][0] - wanted) < 0.002
+  )
+  if (!found) {
+    throw new Error(
+      `The compiled ${variantName} Assets.car does not hold the ${variantName} icon colours. ` +
+        'actool compiled another package; run each variant on its own: ' +
+        `node script/pro-max/make-icons.mjs --only=${variantName}`
+    )
+  }
+}
+
 /** Compiles the package into Assets.car, like script/build-icon-assets.sh. */
-function compileAssetCatalog(outDir, scratchDir, debugDir, variantName) {
+function compileAssetCatalog(outDir, scratchDir, debugDir, variantName, fill) {
   const compiled = path.join(scratchDir, `car-${variantName}`)
   mkdirSync(compiled, { recursive: true })
-  // actool resolves the input relative to the working directory, so run it
-  // from the variant directory (see the note in build-icon-assets.sh).
   run(
     'xcrun',
     [
       'actool',
-      `${iconName}.icon`,
+      path.join(outDir, `${iconName}.icon`),
       '--compile',
       compiled,
       '--output-format',
@@ -291,6 +313,7 @@ function compileAssetCatalog(outDir, scratchDir, debugDir, variantName) {
     ],
     { cwd: outDir }
   )
+  assertCatalogMatches(path.join(compiled, 'Assets.car'), fill, variantName)
   copyFileSync(
     path.join(compiled, 'Assets.car'),
     path.join(outDir, 'Assets.car')
@@ -344,7 +367,8 @@ function buildVariant(variant, options, scratchDir) {
       variant.outDir,
       scratchDir,
       options.debugDir,
-      variant.name
+      variant.name,
+      iconFill(svgSource)
     )
   }
   console.log(

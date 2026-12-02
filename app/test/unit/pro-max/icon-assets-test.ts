@@ -176,6 +176,22 @@ describe('icon assets', () => {
       }
     })
 
+    it('compiles each Assets.car from its own icon package', () => {
+      // actool can silently compile the wrong package (see make-icons.mjs).
+      // The layer names are stored as plain strings in the catalog; only the
+      // development icon has a "badge" layer.
+      const carText = (variant: string) =>
+        readFileSync(join(staticRoot, 'logos', variant, 'Assets.car')).toString(
+          'latin1'
+        )
+      const prod = carText('prod')
+      const dev = carText('dev')
+      assert.ok(prod.includes('icon-logo_Assets/pane-a'))
+      assert.ok(dev.includes('icon-logo_Assets/pane-a'))
+      assert.ok(dev.includes('icon-logo_Assets/badge'))
+      assert.ok(!prod.includes('icon-logo_Assets/badge'))
+    })
+
     it('has an About dialog logo that is a transparent-cornered 512 px PNG', () => {
       const png = readPng(join(staticRoot, 'common/logo.png'))
       assert.equal(png.width, 512)
