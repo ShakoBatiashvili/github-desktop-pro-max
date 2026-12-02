@@ -770,6 +770,34 @@ describe('AppStore workspace', () => {
     assertNoCloneBookkeeping()
   })
 
+  it('cloning again a repository removed meanwhile closes the clone tab when it ends', async t => {
+    const { a, x, missing } = await splitWithMissing(t)
+    const clones = stubCloneStore(t)
+    const again = appStore._cloneAgain(
+      'https://github.com/octo/x.git',
+      missing.path
+    )
+    const clone = appStore['selectedRepository']
+    assert.ok(clone instanceof m.CloningRepository)
+    await h.settle()
+    await h.repositoriesStore.removeRepository(x)
+    await h.waitForRepositories(rs => !rs.some(r => r.id === x.id))
+    assert.ok(tabOf(clone.id) !== undefined, 'the clone keeps its tab')
+
+    clones.finish(clone, true)
+    await again
+
+    // Nothing is at the path to take the tab over: it does not wait forever.
+    const s = workspace()
+    assert.strictEqual(tabOf(clone.id, s), undefined)
+    assert.deepStrictEqual(
+      s.tabs.map(tab => tab.repositoryId),
+      [a.id]
+    )
+    assert.strictEqual(selectedId(), a.id)
+    assertNoCloneBookkeeping()
+  })
+
   it('removing a cloning repository removes its tab', async t => {
     const a = await h.addRepository(t, 'A')
     await appStore._selectRepository(a)
@@ -950,6 +978,26 @@ describe('AppStore workspace', () => {
     )
     assert.strictEqual(activeRepositoryId(s), b.id)
     assert.strictEqual(selectedId(), b.id, 'the selection follows the pane')
+  })
+
+  it('with nothing saved, the tab a selection opened while the app loads stays', async t => {
+    await restartAtStartup()
+    const a = await h.addRepository(t, 'A')
+    await h.settle()
+    startFresh()
+
+    await appStore._selectRepository(a)
+    assert.strictEqual(localStorage.getItem(workspaceStorageKey(0)), null)
+
+    appStore['restoreWorkspace'](appStore['repositories'])
+    appStore['updateRepositorySelectionAfterRepositoriesChanged']()
+
+    assert.deepStrictEqual(
+      workspace().tabs.map(tab => tab.repositoryId),
+      [a.id]
+    )
+    assert.strictEqual(selectedId(), a.id)
+    assert.notStrictEqual(localStorage.getItem(workspaceStorageKey(0)), null)
   })
 
   it('loadInitialState restores the saved workspace, then repairs the selection', async t => {
