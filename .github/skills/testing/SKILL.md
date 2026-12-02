@@ -528,9 +528,10 @@ await page.screenshot({ path: 'playwright-videos/03-diff-view.png' })
 
 ### Video recording
 
-Videos are recorded **automatically** by the fixture configuration at
-1280×800 resolution. They are saved in the `playwright-videos/` directory.
-You do not need to configure recording — just run the tests.
+Videos are recorded only with `PROMAX_E2E_VIDEO=1`, at 1280×800 resolution,
+in the `playwright-videos/` directory. Recording is off by default because,
+with Playwright 1.65 and Electron 44, it leaves the first window without a URL
+and the fixture's `tracing.start` never returns.
 
 ### Running ad-hoc E2E tests
 

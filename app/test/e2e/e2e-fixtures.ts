@@ -55,6 +55,8 @@ const netLogArgs =
   process.env.PROMAX_E2E_NET_LOG !== ''
     ? [`--log-net-log=${process.env.PROMAX_E2E_NET_LOG}`]
     : []
+// PROMAX_E2E_VIDEO=1 records a video of each test in playwright-videos/.
+const recordVideo = process.env.PROMAX_E2E_VIDEO === '1'
 
 function getPackagedAppExecutablePath() {
   const distPath = getDistPath()
@@ -194,10 +196,17 @@ export const test = base.extend<{}, E2EFixtures>({
           SSH_AUTH_SOCK: '',
           GIT_SSH_COMMAND: 'false',
         },
-        recordVideo: {
-          dir: path.join(projectRoot, 'playwright-videos'),
-          size: { width: 1280, height: 800 },
-        },
+        // Opt-in (PROMAX_E2E_VIDEO=1): with recordVideo, Playwright 1.65 and
+        // Electron 44 get a first window without a URL and tracing.start in
+        // the mainWindow fixture never returns, so no test runs.
+        ...(recordVideo
+          ? {
+              recordVideo: {
+                dir: path.join(projectRoot, 'playwright-videos'),
+                size: { width: 1280, height: 800 },
+              },
+            }
+          : {}),
         timeout: 30000,
       })
 
