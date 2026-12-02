@@ -55,7 +55,7 @@ function getPackagedAppExecutablePath() {
       `${productName}.app`,
       'Contents',
       'MacOS',
-      productName
+      getExecutableName()
     )
   }
 
@@ -101,7 +101,7 @@ export function terminateWindowsUpdaterProcesses() {
     return
   }
 
-  for (const imageName of ['Update.exe', 'DesktopPlus.exe']) {
+  for (const imageName of ['Update.exe', `${getExecutableName()}.exe`]) {
     spawnSync('taskkill', ['/F', '/T', '/IM', imageName], {
       stdio: 'ignore',
       windowsHide: true,

@@ -3,9 +3,9 @@
   "private": true,
   "repository": {
     "type": "git",
-    "url": "https://github.com/pol-rivero/desktop-plus.git"
+    "url": "https://github.com/ShakoBatiashvili/github-desktop-pro-max.git"
   },
-  "description": "Desktop Plus build dependencies",
+  "description": "GitHub Desktop Pro Max build dependencies",
   "scripts": {
     "cli": "ts-node app/src/cli/main.ts",
     "check:eslint": "tsc -P eslint-rules/",
@@ -52,9 +52,7 @@
     "validate-changelog": "ts-node -P script/tsconfig.json script/validate-changelog.ts"
   },
   "author": {
-    "name": "Pol Rivero",
-    "email": "admin@desktop-plus.org",
-    "url": "https://desktop-plus.org/"
+    "name": "Shako Batiashvili"
   },
   "license": "MIT",
   "engines": {

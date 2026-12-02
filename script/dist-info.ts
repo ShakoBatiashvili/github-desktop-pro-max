@@ -2,10 +2,8 @@ import * as Path from 'path'
 import * as Fs from 'fs'
 
 import { getProductName, getVersion } from '../app/package-info'
-import { getSemverCompatibleVersion } from '../app/package-info'
 import { join } from 'path'
 
-const productName = getProductName()
 const version = getVersion()
 
 const projectRoot = Path.join(__dirname, '..')
@@ -15,48 +13,30 @@ export function getDistRoot() {
 }
 
 export function getDistPath() {
+  // electron-packager names its output folder after the `name` option, which
+  // build.ts sets to the product name.
   return Path.join(
     getDistRoot(),
-    `${getExecutableName()}-${process.platform}-${getDistArchitecture()}`
+    `${getProductName()}-${process.platform}-${getDistArchitecture()}`
   )
 }
 
+/**
+ * The name of the main binary inside the app bundle (`Contents/MacOS/<name>`).
+ * The bundle itself, `CFBundleName` and the helper apps are named after the
+ * product name instead; see `name` and `executableName` in build.ts.
+ */
 export function getExecutableName() {
   const suffix = process.env.NODE_ENV === 'development' ? '-dev' : ''
-
-  if (process.platform === 'win32') {
-    return `${getWindowsIdentifierName()}${suffix}`
-  } else if (process.platform === 'linux') {
-    return `desktop-plus${suffix}`
-  } else {
-    return productName
-  }
+  return `github-desktop-pro-max${suffix}`
 }
 
 export function getOSXZipName() {
-  return `DesktopPlus-v${version}-macOS-${getDistArchitecture()}.zip`
+  return `GitHubDesktopProMax-v${version}-macOS-${getDistArchitecture()}.zip`
 }
 
 export function getOSXZipPath() {
   return Path.join(getDistPath(), '..', getOSXZipName())
-}
-
-export function getWindowsInstallerName() {
-  const productName = getExecutableName()
-  return `${productName}-v${version}-windows-${getDistArchitecture()}.msi`
-}
-
-export function getWindowsInstallerPath() {
-  return Path.join(getDistPath(), '..', 'installer', getWindowsInstallerName())
-}
-
-export function getWindowsStandaloneName() {
-  const productName = getExecutableName()
-  return `${productName}-v${version}-windows-${getDistArchitecture()}.exe`
-}
-
-export function getWindowsStandalonePath() {
-  return Path.join(getDistPath(), '..', 'installer', getWindowsStandaloneName())
 }
 
 export function getWindowsFullNugetPackageName(
@@ -68,44 +48,8 @@ export function getWindowsFullNugetPackageName(
   return `${getWindowsIdentifierName()}-v${version}${architectureInfix}-full.nupkg`
 }
 
-export function getWindowsFullNugetPackagePath() {
-  return Path.join(
-    getDistPath(),
-    '..',
-    'installer',
-    getWindowsFullNugetPackageName()
-  )
-}
-
-export function getWindowsDeltaNugetPackageName(
-  includeArchitecture: boolean = false
-) {
-  const architectureInfix = includeArchitecture
-    ? `-${getDistArchitecture()}`
-    : ''
-  return `${getWindowsIdentifierName()}-v${version}${architectureInfix}-delta.nupkg`
-}
-
-export function getWindowsDeltaNugetPackagePath() {
-  return Path.join(
-    getDistPath(),
-    '..',
-    'installer',
-    getWindowsDeltaNugetPackageName()
-  )
-}
-
-/**
- * Name under which a Windows nupkg is published in the GitHub release. It must
- * end in `<semver>-<kind>.nupkg` so that Squirrel.Windows can parse its version
- * from the update feed, so the architecture goes before the version.
- */
-export function getWindowsReleaseNugetPackageName(arch: string, kind: string) {
-  return `${getWindowsIdentifierName()}-${arch}-${getSemverCompatibleVersion()}-${kind}.nupkg`
-}
-
 export function getWindowsIdentifierName() {
-  return 'DesktopPlus'
+  return 'GitHubDesktopProMax'
 }
 
 export function getBundleSizes() {
@@ -138,16 +82,6 @@ export function getDistArchitecture(): 'arm64' | 'x64' {
   // https://blogs.windows.com/windows-insider/2020/12/10/introducing-x64-emulation-in-preview-for-windows-10-on-arm-pcs-to-the-windows-insider-program/
 
   return 'x64'
-}
-
-export function getArchitectureForFileName(): 'arm64' | 'x86_64' {
-  const arch = getDistArchitecture()
-  switch (arch) {
-    case 'arm64':
-      return 'arm64'
-    case 'x64':
-      return 'x86_64'
-  }
 }
 
 export function getUpdatesURL() {

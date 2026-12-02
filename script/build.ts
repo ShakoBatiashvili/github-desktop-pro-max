@@ -74,10 +74,10 @@ import { getNpmCommand } from './npm'
 // Always use ad-hoc code signing ('-'), even for published builds, to avoid "app is damaged" error.
 // This is the friendliest non-paid option.
 // https://wiki.freepascal.org/Code_Signing_for_macOS#Ad_hoc_signing
-const isDesktopPlus = true
+const isProMax = true
 const isPublishableBuild = isPublishable()
 const isDevelopmentBuild = getChannel() === 'development'
-const useAdHocSigning = isDesktopPlus || isDevelopmentBuild
+const useAdHocSigning = isProMax || isDevelopmentBuild
 const shouldSkipPackaging = process.env.DESKTOP_SKIP_PACKAGE === '1'
 const isOfflineBuild = process.env.OFFLINE === '1'
 
@@ -214,7 +214,10 @@ async function packageApp() {
   )
 
   return packager({
-    name: getExecutableName(),
+    // The product name names the .app bundle, its helper apps and the output
+    // folder (see getDistPath), and is used for CFBundleName.
+    name: getProductName(),
+    executableName: getExecutableName(),
     platform: toPackagePlatform(process.platform),
     arch: toPackageArch(process.env.npm_config_arch),
     asar: false, // TODO: Probably wanna enable this down the road.
@@ -544,7 +547,7 @@ function generateLicenseMetadata(outRoot: string) {
   )
 
   const licenseText = readFileSync(chooseALicenseLicense, 'utf8')
-  const licenseWithHeader = `Desktop Plus uses licensing information provided by choosealicense.com.
+  const licenseWithHeader = `GitHub Desktop Pro Max uses licensing information provided by choosealicense.com.
 
 The bundle in available-licenses.json has been generated from a source list provided at https://github.com/github/choosealicense.com, which is made available under the below license:
 
