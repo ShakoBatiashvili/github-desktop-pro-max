@@ -437,6 +437,8 @@ Hook placement in `app-store.ts` (search by symbol):
 
 ### Task 15c: Services for every visible repository and the live refresher
 
+**Added after the 15a audit (controller, 3 December 2026; see `docs/pro-max/SELECTION-AUDIT.md`):** (1) BUG to fix here: `refreshRepositoryCore` calls `updateCurrentTutorialStep(repository)` for ANY refreshed repository and overwrites the global onboarding-tutorial step once unfocused panes are refreshed; guard it with `isSelectedRepository(repository)` and add a test. (2) Task 14 carry-overs: call `setVisible` BEFORE `setBackground` when a tab moves from background to a pane (or always pass every tab repository to `setBackground`, visible wins); `refreshFull` and `readBadge` must always settle (a hung `refreshFull` disables live refresh for that repository); the store must not call `setVisible`/`setBackground` synchronously from inside a refresher callback. (3) `onPullRequestChanged` needs no change (audit).
+
 **Files:** Modify: `app/src/lib/stores/helpers/repository-live-refresher.ts` (G1), `app/test/unit/repository-live-refresher-test.ts`, `app/src/lib/stores/pull-request-coordinator.ts`, `app/src/lib/stores/app-store.ts`, `app/src/lib/app-state.ts`, `app/src/ui/index.tsx`. Create: `app/test/unit/stores/pull-request-coordinator-sync-test.ts`, `app/test/unit/stores/app-store-workspace-services-test.ts`.
 
 **Interfaces:**
@@ -503,6 +505,8 @@ Replacements in `app-store.ts`:
 - [ ] **Step 6: Commit** `feat(workspace): run fetchers, pull request updaters and live refresh for every visible repository` (trailer).
 
 ### Task 16a: Workspace UI structure (tab strip, panes, dividers, headers, pane gating)
+
+**Added after the 15a audit (controller, 3 December 2026):** `onOpenInExternalEditor` (`app.tsx` ~3920) and `onViewCommitOnGitHub` (`app.tsx` ~4656) are handed to every pane's `RepositoryView` but resolve the repository from the ACTIVE selection, so an unfocused pane would open or link the focused repository's file. Bind both to the pane's own repository in `renderRepository` and add a test. The Ctrl+Tab row of the audit moved to 16b. The design contract for classes, tokens and states is `docs/pro-max/DESIGN.md` once Task 20 is committed (a design study runs in parallel); until then use the class names in this task and keep styling minimal and token-based so Task 21 can restyle.
 
 **Files:** Create: `app/src/ui/workspace/workspace-view.ts`, `app/src/ui/workspace/pane-resize.ts`, `app/src/ui/workspace/pane-activity.ts`, `app/src/ui/workspace/workspace.tsx`, `app/src/ui/workspace/workspace-tab-strip.tsx`, `app/src/ui/workspace/pane-area.tsx`, `app/src/ui/workspace/pane.tsx`, `app/src/ui/workspace/pane-divider.tsx`, `app/src/ui/workspace/pane-header.tsx`, `app/styles/ui/_workspace.scss`. Modify: `app/src/ui/app.tsx` (`renderToolbar`, `renderRepository`), `app/src/ui/changes/commit-message.tsx`, `app/src/ui/diff/side-by-side-diff.tsx`, `app/styles/_ui.scss` (`@import 'ui/workspace';`). Test: `app/test/unit/workspace/workspace-view-test.ts`, `app/test/unit/workspace/pane-resize-test.ts`, `app/test/unit/ui/pane-activity-test.tsx`, `app/test/unit/ui/workspace-tab-strip-test.tsx`, `app/test/unit/ui/pane-area-test.tsx`, `app/test/unit/ui/pane-header-test.tsx`.
 
@@ -628,6 +632,8 @@ App: `onMenuEvent` cases: `close-tab` (2+ tabs: `closeTab(activeTabId)`; else `c
 - [ ] **Step 5: Commit** `feat(workspace): add tab menus, shortcuts, drag to split and the tab context menu` (trailer).
 
 ### Task 17: Popups, foldouts and title follow the right pane
+
+**Added after the 15a audit (controller, 3 December 2026):** the `StartPullRequest` popup (`app.tsx` ~2976-3032 via `getPullRequestState`) carries its `repository` but takes its pull-request state from the focused selection: render it from `popup.repository` like the other popups of this task, with a test. Recorded for Phase 5, not Phase 2: `_createPushProtectionBypass` and `openBypassPushProtection`/`bypassPushProtection` use the selection at click time (the popup carries no repository), and `NotificationsStore` follows the focused repository only (product decision).
 
 **Files:** Create: `app/src/ui/workspace/window-title.ts`, `app/src/ui/workspace/pane-foldouts.ts`. Modify: `app/src/ui/app.tsx`, `app/src/models/popup.ts` (UnreachableCommits gets `repository: Repository`), `app/src/ui/dispatcher/dispatcher.ts` (`showUnreachableCommits(repository: Repository, selectedTab: UnreachableCommitsTab)`), `app/src/ui/history/selected-commits.tsx` (pass its repository), `app/src/ui/diff/side-by-side-diff-row.tsx`, `app/src/ui/workspace/pane-activity.ts`. Test: `app/test/unit/workspace/window-title-test.ts`, `app/test/unit/workspace/pane-foldouts-test.ts`, `app/test/unit/ui/pane-activity-test.tsx`, `app/test/unit/ui/workspace-tab-strip-test.tsx`.
 
