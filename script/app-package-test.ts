@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import { getProductName } from '../app/package-info'
 import { readAppPackageJson } from './app-package'
@@ -49,5 +51,19 @@ describe('readAppPackageJson', () => {
       readAppPackageJson<IAppPackage>().productName,
       'GitHub Desktop Pro Max'
     )
+  })
+
+  it('is what script/build.ts changes, never the cached app/package.json', () => {
+    const build = readFileSync(join(__dirname, 'build.ts'), 'utf8')
+    const copyDependencies = build.slice(
+      build.indexOf('function copyDependencies()')
+    )
+
+    assert.match(
+      copyDependencies,
+      /^function copyDependencies\(\) \{\s*const pkg = readAppPackageJson<Package>\(\)/
+    )
+    assert.doesNotMatch(build, /require\(['"][^'"]*package\.json['"]\)/)
+    assert.doesNotMatch(build, /from ['"][^'"]*package\.json['"]/)
   })
 })
