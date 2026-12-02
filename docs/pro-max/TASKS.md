@@ -6,7 +6,7 @@
 
 **Architecture:** Per window, one `AppStore` gains a pure `IWorkspaceState` (tabs, panes, widths). `selectedRepository` / `selectedState` keep their names and mean "the focused pane's repository", so upstream and Plus code keep working. New behavior lives in new files; edits to `app-store.ts` and `app.tsx` are small hooks. A new `RepositoryLiveRefresher` watches visible repositories and polls background ones. Windows come from Plus's multi-window code (one renderer and one `AppStore` per window).
 
-**Tech Stack:** Electron, TypeScript, React, SCSS, Jest (`npm run test:unit`), Playwright e2e (`app/test/e2e`), npm 11 (`package-lock.json`), Node 24.22.2.
+**Tech Stack:** Electron, TypeScript, React, SCSS, Node's built-in test runner (`node:test`, run through `script/test.mjs` with `tsx`), Playwright e2e (`app/test/e2e`), npm 11 (`package-lock.json`), Node 24.22.2.
 
 **Spec:** `docs/pro-max/PLAN.md` (decisions, hard safety rule, acceptance). Executors read both. Where this file and the spec disagree, this file wins (it corrects one spec statement about token lifetimes, see Task 5).
 
@@ -19,6 +19,7 @@
 - **Forbidden strings** anywhere in tracked source outside `docs/`, `NOTICE.md`, `README.md`, `LICENSE*` and the preflight allowlist: `x-github-client`, `github-mac`, `x-github-desktop-auth`, `x-github-desktop-dev-auth`, `com.github.GitHubClient`, `central.github.com`, `desktop-plus.org`, `org.desktop-plus`, `GitHub Desktop Plus`, `Desktop Plus`, `desktop-plus`, `pol-rivero`.
 - **Hard safety rule:** no `npm start`, `build:dev`, `build:prod`, Electron launch or e2e run, and no `.app` on disk, until Task 11 (`preflight` passes). After that every launch is isolated: temp `--user-data-dir`, fake `HOME` and `XDG_CONFIG_HOME`, importer pointed at a fixture. Tests never read `~/Library/Application Support/GitHub Desktop`.
 - Secrets: OAuth client ID and secret live only in `.env.local` (git-ignored). Never print, log, commit or paste them. No hardcoded third-party client IDs or secrets may remain.
+- **Tests use Node's built-in runner, not node:test:** `import { describe, it } from 'node:test'` and `import assert from 'node:assert'`; files are `app/test/unit/**/<name>-test.ts` (must end in `-test.ts`); run one with `npm run test:unit -- <path>`, all with `npm run test:unit`. Test env comes from `.test.env`. e2e specs are `app/test/e2e/*.e2e.ts` (Playwright).
 - Workspace limits: at most **3** panes; a repository appears in **at most one tab per window**; minimum pane width `480` px.
 - Timings: working-tree watcher debounce `600` ms; background badge poll `60_000` ms.
 - Commits: small and frequent; end every commit message with the line `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`. Work on branch `pro-max/main`. Never modify `development` or the original GitHub Desktop install.
@@ -68,7 +69,7 @@ Phase 1 is test-first at project level: Task 1 writes a static preflight that fa
 - Produces: rules = the Global Constraints forbidden strings, plus: any `x-scheme-handler`/`CFBundleURLSchemes` other than the two allowed schemes, and any 20-40 character hex or `Ov23li`-style string assigned to a `devClientId*`/`devClientSecret*` variable.
 
 - [ ] **Step 1: Write failing tests** in `preflight-test.ts`: `reports a hit with rule id, path and 1-based line`, `ignores allowlisted paths (docs/, NOTICE.md, README.md, LICENSE)`, `matches x-github-client but not x-github-desktop-pro-max-client`, `flags a hardcoded client secret assigned to devClientSecret`, `returns no hits for clean content`.
-- [ ] **Step 2:** Run `npm run test:unit app/test/unit/pro-max/preflight-test.ts`; expect FAIL (module missing).
+- [ ] **Step 2:** Run `npm run test:unit -- app/test/unit/pro-max/preflight-test.ts`; expect FAIL (module missing).
 - [ ] **Step 3:** Implement `findForbiddenStrings` and the CLI. The CLI prints `path:line rule` per hit and a summary.
 - [ ] **Step 4:** Run the tests; expect PASS. Run `npm run preflight` on the current tree and save the output to `docs/pro-max/preflight-baseline.txt` (expected: many hits). Do not launch anything.
 - [ ] **Step 5:** Commit `feat: add Pro Max preflight guard`.
