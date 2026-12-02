@@ -6,9 +6,11 @@ import {
   IImportLogger,
   isDefaultLocationAllowed,
   listRunningProcessNames,
+  noticeForStartupOutcome,
   resolveImportSource,
   runStartupImport,
   scheduleImportOnNextLaunch,
+  StartupNotice,
 } from './profile-import'
 
 // The Electron-facing half of the GitHub Desktop repository import. All of the
@@ -52,15 +54,17 @@ function getImportContext() {
  */
 export function importRepositoriesAtStartup(): void {
   try {
-    const outcome = runStartupImport({ ...getImportContext(), logger })
+    const notice = noticeForStartupOutcome(
+      runStartupImport({ ...getImportContext(), logger })
+    )
 
-    // runStartupImport only says 'deferred' for the default location of a
-    // packaged launch, so development, unpackaged, test and e2e launches never
-    // get here. Don't wait for the message: it must not hold up the windows.
-    if (outcome === 'deferred') {
+    // Only the packaged app on the default location, or a request through the
+    // menu, or a failure, ever gets here. Don't wait for the message: it must
+    // not hold up the windows.
+    if (notice !== null) {
       void app
         .whenReady()
-        .then(() => dialog.showMessageBox(deferredNotice))
+        .then(() => dialog.showMessageBox(startupNotices[notice]))
         .catch(e => log.error('Could not show the import notice', e))
     }
   } catch (e) {
@@ -72,17 +76,49 @@ const menuItemTitle = __DARWIN__
   ? 'Import Repositories from GitHub Desktop'
   : 'Import repositories from GitHub Desktop'
 
-const deferredNotice: Electron.MessageBoxOptions = {
-  type: 'info',
-  title: menuItemTitle,
-  message: 'The repositories from GitHub Desktop were not imported.',
-  detail:
-    'GitHub Desktop was open, so GitHub Desktop Pro Max could not import ' +
-    'its repository list. To import it, quit GitHub Desktop and choose ' +
-    'File > Import Repositories from GitHub Desktop…\n\n' +
-    'This message is only shown once.',
-  buttons: ['OK'],
-  noLink: true,
+const startupNotices: Record<StartupNotice, Electron.MessageBoxOptions> = {
+  // The first launch, with GitHub Desktop open. Shown once: the done marker
+  // is on disk before this is asked for.
+  deferred: {
+    type: 'info',
+    title: menuItemTitle,
+    message: 'The repositories from GitHub Desktop were not imported.',
+    detail:
+      'GitHub Desktop was open, so GitHub Desktop Pro Max could not import ' +
+      'its repository list. To import it, quit GitHub Desktop and choose ' +
+      'File > Import Repositories from GitHub Desktop…\n\n' +
+      'This message is only shown once.',
+    buttons: ['OK'],
+    noLink: true,
+  },
+
+  // The user asked for the import in the menu, and GitHub Desktop was running
+  // again at the relaunch. The request is gone, so this is not about a "first
+  // launch" and it cannot repeat.
+  cancelled: {
+    type: 'warning',
+    title: menuItemTitle,
+    message: 'The import from GitHub Desktop was cancelled.',
+    detail:
+      'GitHub Desktop is still running; the import was cancelled and nothing ' +
+      'was changed. Close GitHub Desktop and choose File > Import ' +
+      'Repositories from GitHub Desktop… again.',
+    buttons: ['OK'],
+    noLink: true,
+  },
+
+  // The import was tried (the first launch, or a request) and did not work.
+  failed: {
+    type: 'warning',
+    title: menuItemTitle,
+    message: 'The repositories from GitHub Desktop could not be imported.',
+    detail:
+      'Nothing was imported. To try again, choose File > Import ' +
+      'Repositories from GitHub Desktop… The details are in the application ' +
+      'log.',
+    buttons: ['OK'],
+    noLink: true,
+  },
 }
 
 /** Whether a repository import left state that the renderer must reset. */

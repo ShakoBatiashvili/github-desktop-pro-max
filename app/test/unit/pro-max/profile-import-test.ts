@@ -1,6 +1,6 @@
 /* eslint-disable no-sync */
 
-import { afterEach, beforeEach, describe, it } from 'node:test'
+import { afterEach, beforeEach, describe, it, TestContext } from 'node:test'
 import assert from 'node:assert'
 import { createHash } from 'crypto'
 import * as Fs from 'fs'
@@ -9,18 +9,23 @@ import * as Path from 'path'
 import {
   acknowledgeStateReset,
   hasPendingStateReset,
+  hasRepositoriesDatabase,
+  IImportLogger,
   ImportDoneMarker,
   ImportPendingMarker,
   importRepositories,
   isDefaultImportSource,
   isDefaultLocationAllowed,
+  isSameOrInside,
   isSourceAppRunning,
   isSourceAppRunningNow,
   listRunningProcessNames,
+  noticeForStartupOutcome,
   parseProcessList,
   resolveImportSource,
   runStartupImport,
   scheduleImportOnNextLaunch,
+  StartupImportOutcome,
   StateResetMarker,
 } from '../../../src/main-process/profile-import'
 
@@ -140,6 +145,37 @@ function startupOptions(over: Partial<Parameters<typeof runStartupImport>[0]>) {
   }
 }
 
+/** A logger that keeps what it was asked to log. */
+function recordingLogger() {
+  const messages = new Array<string>()
+  const logger: IImportLogger = {
+    info: () => {},
+    warn: message => messages.push(message),
+    error: message => messages.push(message),
+  }
+  return { logger, messages }
+}
+
+/**
+ * Whether the temp volume ignores case (the default for macOS), which is a
+ * property of the volume and not of the code under test. When it does not, a
+ * differently-cased path is a different place, so the test is skipped.
+ */
+function requireCaseInsensitiveVolume(t: TestContext): boolean {
+  const probe = Path.join(root, 'CaseProbe')
+  Fs.mkdirSync(probe)
+  const insensitive = Fs.existsSync(Path.join(root, 'caseprobe'))
+  Fs.rmdirSync(probe)
+
+  if (!insensitive) {
+    t.skip(
+      'the temp volume is case-sensitive, so a differently-cased path is a different place'
+    )
+  }
+
+  return insensitive
+}
+
 beforeEach(() => {
   root = Fs.mkdtempSync(Path.join(Os.tmpdir(), 'promax-import-test-'))
   appDataDir = Path.join(root, 'appData')
@@ -217,6 +253,52 @@ describe('resolveImportSource', () => {
     // The default location is derived only from the injected directory.
     const resolved = resolveImportSource({}, appDataDir, true)
     assert.ok(resolved === null || resolved.startsWith(root))
+  })
+
+  describe('a location that cannot be inspected', () => {
+    function lockedAppData() {
+      const locked = Path.join(root, 'locked-appdata')
+      Fs.mkdirSync(locked)
+      Fs.chmodSync(locked, 0o000)
+      return locked
+    }
+
+    it('only treats a missing path (ENOENT) or a file in the way (ENOTDIR) as no source', () => {
+      write(Path.join(root, 'a-file'), 'x')
+
+      assert.strictEqual(
+        resolveImportSource({}, Path.join(root, 'no-appdata'), true),
+        null
+      )
+      assert.strictEqual(
+        resolveImportSource({}, Path.join(root, 'a-file'), true),
+        null,
+        'ENOTDIR'
+      )
+      assert.strictEqual(
+        resolveImportSource(
+          { PROMAX_IMPORT_SOURCE: Path.join(root, 'a-file', 'x') },
+          appDataDir,
+          true
+        ),
+        null,
+        'ENOTDIR for an explicit source'
+      )
+    })
+
+    it('throws, instead of reporting no source, when the default location cannot be inspected', () => {
+      assert.throws(() => resolveImportSource({}, lockedAppData(), true))
+    })
+
+    it('throws when an explicit source cannot be inspected', () => {
+      assert.throws(() =>
+        resolveImportSource(
+          { PROMAX_IMPORT_SOURCE: Path.join(lockedAppData(), 'profile') },
+          appDataDir,
+          false
+        )
+      )
+    })
   })
 })
 
@@ -383,6 +465,230 @@ describe('isDefaultImportSource', () => {
     Fs.symlinkSync(defaultProfile, link)
 
     assert.strictEqual(isDefaultImportSource(link, appDataDir), true)
+  })
+})
+
+describe('differently-cased paths on a case-insensitive volume', () => {
+  const defaultProfile = () => Path.join(appDataDir, 'GitHub Desktop')
+
+  it('isDefaultImportSource sees a differently-cased spelling of the default location', t => {
+    if (!requireCaseInsensitiveVolume(t)) {
+      return
+    }
+    buildFixtureProfile(defaultProfile())
+
+    for (const spelling of [
+      Path.join(appDataDir, 'github desktop'),
+      Path.join(appDataDir, 'GITHUB DESKTOP'),
+      Path.join(root, 'APPDATA', 'GitHub Desktop'),
+    ]) {
+      assert.strictEqual(
+        isDefaultImportSource(spelling, appDataDir),
+        true,
+        spelling
+      )
+    }
+    assert.strictEqual(isDefaultImportSource(source, appDataDir), false)
+  })
+
+  it('keeps the running check for a PROMAX_IMPORT_SOURCE that spells the default location differently', t => {
+    if (!requireCaseInsensitiveVolume(t)) {
+      return
+    }
+    buildFixtureProfile(defaultProfile())
+    let listed = false
+
+    const outcome = runStartupImport(
+      startupOptions({
+        env: { PROMAX_IMPORT_SOURCE: Path.join(appDataDir, 'github desktop') },
+        listProcesses: () => {
+          listed = true
+          return ['launchd', 'GitHub Desktop']
+        },
+      })
+    )
+
+    assert.strictEqual(listed, true, 'the process list must be consulted')
+    assert.strictEqual(outcome, 'blocked')
+    assert.ok(!Fs.existsSync(Path.join(userData, DatabaseDir)))
+    assert.deepStrictEqual(listFiles(userData), [])
+  })
+
+  it('imports from that spelling once GitHub Desktop is closed', t => {
+    if (!requireCaseInsensitiveVolume(t)) {
+      return
+    }
+    buildFixtureProfile(defaultProfile())
+
+    const outcome = runStartupImport(
+      startupOptions({
+        env: { PROMAX_IMPORT_SOURCE: Path.join(appDataDir, 'github desktop') },
+        listProcesses: () => ['launchd'],
+      })
+    )
+
+    assert.strictEqual(outcome, 'imported')
+  })
+
+  it('scheduleImportOnNextLaunch keeps the running check for that spelling too', t => {
+    if (!requireCaseInsensitiveVolume(t)) {
+      return
+    }
+    buildFixtureProfile(defaultProfile())
+
+    const result = scheduleImportOnNextLaunch({
+      userDataDir: userData,
+      appDataDir,
+      env: { PROMAX_IMPORT_SOURCE: Path.join(appDataDir, 'github desktop') },
+      allowDefaultLocation: false,
+      listProcesses: () => ['GitHub Desktop'],
+    })
+
+    assert.strictEqual(result, 'source-app-running')
+    assert.ok(!Fs.existsSync(Path.join(userData, ImportPendingMarker)))
+  })
+
+  it('isSameOrInside compares places, not spellings', t => {
+    if (!requireCaseInsensitiveVolume(t)) {
+      return
+    }
+    const shouted = Path.join(root, 'SOURCE-PROFILE')
+
+    assert.strictEqual(isSameOrInside(shouted, source), true, 'the same place')
+    assert.strictEqual(
+      isSameOrInside(Path.join(shouted, 'not', 'there', 'yet'), source),
+      true,
+      'a path that does not exist yet, below a differently-cased directory'
+    )
+    assert.strictEqual(
+      isSameOrInside(Path.join(shouted, 'IndexedDB'), source),
+      true
+    )
+    assert.strictEqual(isSameOrInside(root, source), false, 'its parent')
+    assert.strictEqual(
+      isSameOrInside(Path.join(root, 'other'), source),
+      false,
+      'a sibling'
+    )
+  })
+
+  describe('the overlap guard', () => {
+    it('refuses a destination inside the source when only the case differs, and writes nothing into the source', t => {
+      if (!requireCaseInsensitiveVolume(t)) {
+        return
+      }
+      const before = hashTree(source)
+      const filesBefore = listFiles(source)
+
+      assert.throws(() =>
+        importRepositories(
+          source,
+          Path.join(root, 'SOURCE-PROFILE', 'userdata'),
+          { now: FixedNow }
+        )
+      )
+
+      assert.strictEqual(hashTree(source), before)
+      assert.deepStrictEqual(listFiles(source), filesBefore)
+      assert.ok(!Fs.existsSync(Path.join(source, 'userdata')))
+    })
+
+    it('refuses a source inside the destination when only the case differs', t => {
+      if (!requireCaseInsensitiveVolume(t)) {
+        return
+      }
+      const nested = Path.join(userData, 'profiles', 'github-desktop')
+      buildFixtureProfile(nested)
+      const before = hashTree(nested)
+
+      assert.throws(() =>
+        importRepositories(
+          nested,
+          Path.join(appDataDir, 'GITHUB DESKTOP PRO MAX'),
+          {
+            now: FixedNow,
+          }
+        )
+      )
+
+      assert.strictEqual(hashTree(nested), before)
+      assert.ok(!Fs.existsSync(Path.join(userData, '.promax-import-staging')))
+    })
+
+    it('refuses the same directory spelled with a different case', t => {
+      if (!requireCaseInsensitiveVolume(t)) {
+        return
+      }
+      const before = hashTree(source)
+
+      assert.throws(() =>
+        importRepositories(source, Path.join(root, 'SOURCE-PROFILE'), {
+          now: FixedNow,
+        })
+      )
+
+      assert.strictEqual(hashTree(source), before)
+    })
+
+    it('refuses a destination that reaches the source through a differently-cased symlink', t => {
+      if (!requireCaseInsensitiveVolume(t)) {
+        return
+      }
+      const inside = Path.join(source, 'nested')
+      Fs.mkdirSync(inside)
+      const before = hashTree(source)
+      Fs.symlinkSync(
+        Path.join(root, 'SOURCE-PROFILE', 'nested'),
+        Path.join(root, 'destination-link')
+      )
+
+      assert.throws(() =>
+        importRepositories(source, Path.join(root, 'destination-link'), {
+          now: FixedNow,
+        })
+      )
+
+      assert.strictEqual(hashTree(source), before)
+    })
+  })
+})
+
+describe('hasRepositoriesDatabase', () => {
+  const databasePath = () => Path.join(userData, DatabaseDir)
+
+  it('is false when there is no database directory, or only an empty one', () => {
+    assert.strictEqual(hasRepositoriesDatabase(userData), false)
+
+    Fs.mkdirSync(databasePath(), { recursive: true })
+    assert.strictEqual(hasRepositoriesDatabase(userData), false)
+  })
+
+  it('is false when a file is in the way of the IndexedDB directory (ENOTDIR)', () => {
+    write(Path.join(userData, 'IndexedDB'), 'a file')
+
+    assert.strictEqual(hasRepositoriesDatabase(userData), false)
+  })
+
+  it('is true for a database directory with anything in it, even only the LOCK file Chromium creates', () => {
+    write(Path.join(databasePath(), 'LOCK'), '')
+
+    assert.strictEqual(hasRepositoriesDatabase(userData), true)
+  })
+
+  it('is true when the database path is not a directory (a file or a symlink)', () => {
+    write(databasePath(), 'a file')
+    assert.strictEqual(hasRepositoriesDatabase(userData), true)
+
+    Fs.rmSync(databasePath())
+    Fs.symlinkSync(Path.join(root, 'nowhere'), databasePath())
+    assert.strictEqual(hasRepositoriesDatabase(userData), true)
+  })
+
+  it('throws when it cannot tell', () => {
+    Fs.mkdirSync(databasePath(), { recursive: true })
+    Fs.chmodSync(Path.join(userData, 'IndexedDB'), 0o000)
+
+    assert.throws(() => hasRepositoriesDatabase(userData))
   })
 })
 
@@ -821,7 +1127,7 @@ describe('runStartupImport', () => {
       assert.ok(!Fs.existsSync(Path.join(userData, DatabaseDir)))
     })
 
-    it('does not overwrite an earlier done marker when it defers', () => {
+    it('does not overwrite an earlier done marker when a requested import is cancelled', () => {
       write(Path.join(userData, ImportDoneMarker), '{"result":"imported"}\n')
       write(Path.join(userData, ImportPendingMarker), '')
 
@@ -829,8 +1135,31 @@ describe('runStartupImport', () => {
         packagedLaunch({ listProcesses: () => ['GitHub Desktop'] })
       )
 
-      assert.strictEqual(outcome, 'deferred')
+      assert.strictEqual(outcome, 'cancelled')
       assert.strictEqual(readDoneMarker().result, 'imported')
+    })
+
+    it('does not ask for the first-launch notice when the done marker cannot be written, so it cannot repeat', () => {
+      // A dangling symlink: it does not "exist", but writing through it fails.
+      Fs.symlinkSync(
+        Path.join(root, 'nowhere', 'marker'),
+        Path.join(userData, ImportDoneMarker)
+      )
+      const { logger, messages } = recordingLogger()
+
+      const outcome = runStartupImport(
+        packagedLaunch({
+          listProcesses: () => ['GitHub Desktop'],
+          logger,
+        })
+      )
+
+      assert.strictEqual(outcome, 'blocked')
+      assert.ok(
+        messages.some(m => m.includes(ImportDoneMarker)),
+        'the failed write is logged'
+      )
+      assert.ok(!Fs.existsSync(Path.join(userData, DatabaseDir)))
     })
 
     it('only ever defers (and so only ever asks for the one-time notice) for the default location of a packaged launch', () => {
@@ -1018,18 +1347,124 @@ describe('runStartupImport', () => {
     assert.ok(Fs.existsSync(Path.join(userData, ImportDoneMarker)))
   })
 
-  it('backs up an existing destination database on the automatic first-run import', () => {
-    write(Path.join(userData, DatabaseDir, 'CURRENT'), 'my own manifest')
+  describe('the automatic import only fills an empty profile', () => {
+    const readDoneMarker = () =>
+      JSON.parse(Fs.readFileSync(Path.join(userData, ImportDoneMarker), 'utf8'))
 
-    assert.strictEqual(runStartupImport(startupOptions({})), 'imported')
+    function writeOwnDatabase() {
+      write(Path.join(userData, DatabaseDir, 'CURRENT'), 'my own manifest')
+      write(
+        Path.join(userData, DatabaseDir, '000009.ldb'),
+        'my own repositories'
+      )
+    }
 
-    assert.strictEqual(
-      Fs.readFileSync(
-        Path.join(userData, BackupDirName, DatabaseDir, 'CURRENT'),
-        'utf8'
-      ),
-      'my own manifest'
-    )
+    function assertOwnDatabaseKept() {
+      assert.strictEqual(
+        Fs.readFileSync(Path.join(userData, DatabaseDir, 'CURRENT'), 'utf8'),
+        'my own manifest'
+      )
+      assert.strictEqual(
+        Fs.readFileSync(Path.join(userData, DatabaseDir, '000009.ldb'), 'utf8'),
+        'my own repositories'
+      )
+      assert.ok(!listFiles(userData).some(f => f.startsWith('import-backup-')))
+    }
+
+    it('does not replace an existing repositories database, records that, and does not look at GitHub Desktop', () => {
+      writeOwnDatabase()
+      buildFixtureProfile(Path.join(appDataDir, 'GitHub Desktop'))
+      let listed = false
+
+      const outcome = runStartupImport(
+        startupOptions({
+          env: {},
+          allowDefaultLocation: true,
+          listProcesses: () => {
+            listed = true
+            return ['GitHub Desktop']
+          },
+        })
+      )
+
+      assert.strictEqual(outcome, 'skipped-destination-has-data')
+      assert.strictEqual(
+        readDoneMarker().result,
+        'skipped-destination-has-data'
+      )
+      assertOwnDatabaseKept()
+      assert.strictEqual(hasPendingStateReset(userData), false)
+      assert.strictEqual(listed, false)
+    })
+
+    it('does so for a fixture source as well, and then never looks again', () => {
+      writeOwnDatabase()
+
+      assert.strictEqual(
+        runStartupImport(startupOptions({})),
+        'skipped-destination-has-data'
+      )
+      assert.strictEqual(runStartupImport(startupOptions({})), 'already-done')
+      assertOwnDatabaseKept()
+    })
+
+    it('treats an empty database directory as no database', () => {
+      Fs.mkdirSync(Path.join(userData, DatabaseDir), { recursive: true })
+
+      assert.strictEqual(runStartupImport(startupOptions({})), 'imported')
+      assert.ok(!listFiles(userData).some(f => f.startsWith('import-backup-')))
+    })
+
+    it('does not let a launch after a failed first launch replace the list that was built in between', () => {
+      // First launch: the copy fails, so no done marker is written.
+      const unreadable = Path.join(source, DatabaseDir, '000004.ldb')
+      Fs.chmodSync(unreadable, 0o000)
+      assert.strictEqual(runStartupImport(startupOptions({})), 'failed')
+      assert.ok(!Fs.existsSync(Path.join(userData, ImportDoneMarker)))
+
+      // The app then ran, created its database and the user added repositories.
+      Fs.chmodSync(unreadable, 0o644)
+      writeOwnDatabase()
+
+      // The source is readable now, but the retry must not replace that list.
+      assert.strictEqual(
+        runStartupImport(startupOptions({})),
+        'skipped-destination-has-data'
+      )
+      assertOwnDatabaseKept()
+    })
+
+    it('retries a failed first launch while the profile is still empty', () => {
+      const unreadable = Path.join(source, DatabaseDir, '000004.ldb')
+      Fs.chmodSync(unreadable, 0o000)
+      assert.strictEqual(runStartupImport(startupOptions({})), 'failed')
+      assert.ok(!Fs.existsSync(Path.join(userData, ImportDoneMarker)))
+
+      Fs.chmodSync(unreadable, 0o644)
+
+      assert.strictEqual(runStartupImport(startupOptions({})), 'imported')
+    })
+
+    it('records nothing for a missing explicit source, even when the profile has data', () => {
+      writeOwnDatabase()
+
+      const outcome = runStartupImport(
+        startupOptions({
+          env: { PROMAX_IMPORT_SOURCE: Path.join(root, 'does-not-exist') },
+        })
+      )
+
+      assert.strictEqual(outcome, 'no-source')
+      assert.ok(!Fs.existsSync(Path.join(userData, ImportDoneMarker)))
+    })
+
+    it('fails, and records nothing, when it cannot tell whether the profile has data', () => {
+      Fs.mkdirSync(Path.join(userData, 'IndexedDB'))
+      Fs.chmodSync(Path.join(userData, 'IndexedDB'), 0o000)
+
+      assert.strictEqual(runStartupImport(startupOptions({})), 'failed')
+      assert.ok(!Fs.existsSync(Path.join(userData, ImportDoneMarker)))
+    })
   })
 
   it('does not write the done marker, but clears the pending marker, when the import fails', () => {
@@ -1067,7 +1502,7 @@ describe('runStartupImport', () => {
       )
     })
 
-    it('drops the pending marker, once, when GitHub Desktop is running again at startup (the request is not retried by a later launch)', () => {
+    it('cancels the request, once, when GitHub Desktop is running again at startup (it is not retried by a later launch, and it is not the first-launch notice)', () => {
       // The rule: the pending marker is written only by the menu flow, after
       // the user confirmed and GitHub Desktop was closed, right before the
       // relaunch. Startup consumes it exactly once, whatever happens.
@@ -1080,7 +1515,10 @@ describe('runStartupImport', () => {
         listProcesses: () => ['GitHub Desktop'],
       })
 
-      assert.strictEqual(runStartupImport(options), 'deferred')
+      const outcome = runStartupImport(options)
+
+      assert.strictEqual(outcome, 'cancelled')
+      assert.notStrictEqual(outcome, 'deferred')
       assert.ok(!Fs.existsSync(Path.join(userData, ImportPendingMarker)))
       assert.ok(!Fs.existsSync(Path.join(userData, DatabaseDir)))
 
@@ -1090,6 +1528,42 @@ describe('runStartupImport', () => {
         'already-done'
       )
       assert.ok(!Fs.existsSync(Path.join(userData, DatabaseDir)))
+    })
+
+    it('cancels the request too when the process list cannot be read (fails closed)', () => {
+      buildFixtureProfile(Path.join(appDataDir, 'GitHub Desktop'))
+      write(Path.join(userData, ImportDoneMarker), '{"result":"imported"}\n')
+      write(Path.join(userData, ImportPendingMarker), '')
+
+      const outcome = runStartupImport(
+        startupOptions({
+          env: {},
+          allowDefaultLocation: true,
+          listProcesses: () => {
+            throw new Error('ps blew up')
+          },
+        })
+      )
+
+      assert.strictEqual(outcome, 'cancelled')
+      assert.ok(!Fs.existsSync(Path.join(userData, ImportPendingMarker)))
+    })
+
+    it('cancels the request, with the user told, even when PROMAX_IMPORT_SOURCE names the real profile', () => {
+      const defaultProfile = Path.join(appDataDir, 'GitHub Desktop')
+      buildFixtureProfile(defaultProfile)
+      write(Path.join(userData, ImportDoneMarker), '{"result":"imported"}\n')
+      write(Path.join(userData, ImportPendingMarker), '')
+
+      const outcome = runStartupImport(
+        startupOptions({
+          env: { PROMAX_IMPORT_SOURCE: defaultProfile },
+          listProcesses: () => ['GitHub Desktop'],
+        })
+      )
+
+      assert.strictEqual(outcome, 'cancelled')
+      assert.ok(!Fs.existsSync(Path.join(userData, ImportPendingMarker)))
     })
 
     it('scheduleImportOnNextLaunch writes the pending marker when GitHub Desktop is closed', () => {
@@ -1248,5 +1722,230 @@ describe('state reset marker (repository-id keyed Local Storage after an import)
     assert.strictEqual(runStartupImport(startupOptions({})), 'imported')
 
     assert.strictEqual(hasPendingStateReset(userData), true)
+  })
+})
+
+describe('state reset marker ordering (it is written before the database is replaced)', () => {
+  const markerPath = () => Path.join(userData, StateResetMarker)
+  const databasePath = () => Path.join(userData, DatabaseDir)
+
+  /** A dangling symlink: it does not "exist", but writing through it fails. */
+  const makeUnwritable = (path: string) =>
+    Fs.symlinkSync(Path.join(root, 'nowhere', Path.basename(path)), path)
+
+  function requestImportOverOwnDatabase() {
+    write(Path.join(userData, ImportDoneMarker), '')
+    write(Path.join(userData, ImportPendingMarker), '')
+    write(Path.join(databasePath(), 'CURRENT'), 'my own manifest')
+  }
+
+  function assertOwnDatabaseKept() {
+    assert.strictEqual(
+      Fs.readFileSync(Path.join(databasePath(), 'CURRENT'), 'utf8'),
+      'my own manifest'
+    )
+    assert.ok(!listFiles(userData).some(f => f.startsWith('import-backup-')))
+  }
+
+  it('fails the import, replacing nothing, when the marker cannot be written (first launch)', () => {
+    makeUnwritable(markerPath())
+    const { logger, messages } = recordingLogger()
+
+    const outcome = runStartupImport(startupOptions({ logger }))
+
+    assert.strictEqual(outcome, 'failed')
+    assert.ok(!Fs.existsSync(databasePath()))
+    assert.ok(!Fs.existsSync(Path.join(userData, ImportDoneMarker)))
+    assert.ok(!Fs.existsSync(Path.join(userData, '.promax-import-staging')))
+    assert.ok(messages.length > 0, 'the failure is logged')
+  })
+
+  it('fails the import, leaving the existing list alone, when the marker cannot be written (requested import)', () => {
+    requestImportOverOwnDatabase()
+    makeUnwritable(markerPath())
+
+    const outcome = runStartupImport(startupOptions({}))
+
+    assert.strictEqual(outcome, 'failed')
+    assertOwnDatabaseKept()
+    assert.ok(!Fs.existsSync(Path.join(userData, ImportPendingMarker)))
+  })
+
+  it('removes the marker again when the import then fails before replacing anything', () => {
+    requestImportOverOwnDatabase()
+    // Moving the existing database aside is the first step that touches it,
+    // and it fails because its parent directory cannot be written to.
+    Fs.chmodSync(Path.join(userData, 'IndexedDB'), 0o555)
+
+    const outcome = runStartupImport(startupOptions({}))
+
+    Fs.chmodSync(Path.join(userData, 'IndexedDB'), 0o755)
+    assert.strictEqual(outcome, 'failed')
+    assert.strictEqual(hasPendingStateReset(userData), false)
+    assertOwnDatabaseKept()
+  })
+
+  it('does not write the marker at all when the copy fails before the replacement starts', () => {
+    Fs.chmodSync(Path.join(source, DatabaseDir, '000004.ldb'), 0o000)
+
+    assert.strictEqual(runStartupImport(startupOptions({})), 'failed')
+
+    assert.strictEqual(hasPendingStateReset(userData), false)
+  })
+
+  it('keeps a marker left by an earlier import that was never acknowledged, whatever the later attempt does', () => {
+    write(markerPath(), '{"result":"imported"}\n')
+    write(Path.join(userData, ImportPendingMarker), '')
+    Fs.rmSync(Path.join(source, 'IndexedDB'), { recursive: true })
+
+    assert.strictEqual(
+      runStartupImport(startupOptions({})),
+      'nothing-to-import'
+    )
+    assert.strictEqual(hasPendingStateReset(userData), true)
+
+    write(Path.join(userData, ImportPendingMarker), '')
+    buildFixtureProfile(source)
+    Fs.chmodSync(Path.join(source, DatabaseDir, '000004.ldb'), 0o000)
+
+    assert.strictEqual(runStartupImport(startupOptions({})), 'failed')
+    assert.strictEqual(hasPendingStateReset(userData), true)
+  })
+})
+
+describe('done marker write failures', () => {
+  /** A dangling symlink: it does not "exist", but writing through it fails. */
+  const makeUnwritable = (path: string) =>
+    Fs.symlinkSync(Path.join(root, 'nowhere', Path.basename(path)), path)
+
+  it('logs the failed write and still reports the import', () => {
+    makeUnwritable(Path.join(userData, ImportDoneMarker))
+    const { logger, messages } = recordingLogger()
+
+    const outcome = runStartupImport(startupOptions({ logger }))
+
+    assert.strictEqual(outcome, 'imported')
+    assert.ok(messages.some(m => m.includes(ImportDoneMarker)))
+  })
+
+  it('does not replace the imported list at the next launch even though nothing was recorded', () => {
+    makeUnwritable(Path.join(userData, ImportDoneMarker))
+    runStartupImport(startupOptions({}))
+    // The user adds a repository to the imported list.
+    write(Path.join(userData, DatabaseDir, 'added-later.ldb'), 'new repository')
+
+    const outcome = runStartupImport(startupOptions({}))
+
+    assert.strictEqual(outcome, 'skipped-destination-has-data')
+    assert.strictEqual(
+      Fs.readFileSync(
+        Path.join(userData, DatabaseDir, 'added-later.ldb'),
+        'utf8'
+      ),
+      'new repository'
+    )
+    assert.ok(!listFiles(userData).some(f => f.startsWith('import-backup-')))
+  })
+})
+
+describe('a source location that cannot be inspected', () => {
+  function lockedAppData() {
+    const locked = Path.join(root, 'locked-appdata')
+    Fs.mkdirSync(locked)
+    Fs.chmodSync(locked, 0o000)
+    return locked
+  }
+
+  // The destination is outside the locked directory, so that "no done marker"
+  // is about the failure and not about not being able to write there.
+  const elsewhere = () => {
+    const dir = Path.join(root, 'elsewhere')
+    Fs.mkdirSync(dir, { recursive: true })
+    return dir
+  }
+
+  it('fails without a done marker, instead of recording that there is nothing to import', () => {
+    const home = elsewhere()
+
+    const outcome = runStartupImport(
+      startupOptions({
+        userDataDir: home,
+        appDataDir: lockedAppData(),
+        env: {},
+        allowDefaultLocation: true,
+      })
+    )
+
+    assert.strictEqual(outcome, 'failed')
+    assert.deepStrictEqual(listFiles(home), [])
+  })
+
+  it('fails, and consumes the pending marker, for a requested import', () => {
+    const home = elsewhere()
+    write(Path.join(home, ImportDoneMarker), '{"result":"imported"}\n')
+    write(Path.join(home, ImportPendingMarker), '')
+
+    const outcome = runStartupImport(
+      startupOptions({
+        userDataDir: home,
+        appDataDir: lockedAppData(),
+        env: {},
+        allowDefaultLocation: true,
+      })
+    )
+
+    assert.strictEqual(outcome, 'failed')
+    assert.ok(!Fs.existsSync(Path.join(home, ImportPendingMarker)))
+  })
+
+  it('fails for an explicit source that cannot be inspected', () => {
+    const home = elsewhere()
+
+    const outcome = runStartupImport(
+      startupOptions({
+        userDataDir: home,
+        env: { PROMAX_IMPORT_SOURCE: Path.join(lockedAppData(), 'profile') },
+      })
+    )
+
+    assert.strictEqual(outcome, 'failed')
+    assert.deepStrictEqual(listFiles(home), [])
+  })
+
+  it('scheduleImportOnNextLaunch throws instead of reporting no source', () => {
+    assert.throws(() =>
+      scheduleImportOnNextLaunch({
+        userDataDir: userData,
+        appDataDir: lockedAppData(),
+        env: {},
+        allowDefaultLocation: true,
+        listProcesses: () => ['launchd'],
+      })
+    )
+    assert.ok(!Fs.existsSync(Path.join(userData, ImportPendingMarker)))
+  })
+})
+
+describe('noticeForStartupOutcome', () => {
+  it('asks for a notice only when the user has to be told something', () => {
+    assert.strictEqual(noticeForStartupOutcome('deferred'), 'deferred')
+    assert.strictEqual(noticeForStartupOutcome('cancelled'), 'cancelled')
+    assert.strictEqual(noticeForStartupOutcome('failed'), 'failed')
+  })
+
+  it('has no notice for any other outcome', () => {
+    const quiet: ReadonlyArray<StartupImportOutcome> = [
+      'already-done',
+      'disabled',
+      'no-source',
+      'blocked',
+      'imported',
+      'nothing-to-import',
+      'skipped-destination-has-data',
+    ]
+
+    for (const outcome of quiet) {
+      assert.strictEqual(noticeForStartupOutcome(outcome), null, outcome)
+    }
   })
 })

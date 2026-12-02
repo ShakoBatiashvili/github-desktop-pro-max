@@ -3,6 +3,7 @@
 import { execFileSync } from 'child_process'
 import * as Fs from 'fs'
 import * as Path from 'path'
+import { assertNever } from '../lib/fatal-error'
 
 // A restricted, one-time import of the repository list from the real GitHub
 // Desktop profile, which lives next to this app's own profile on the same Mac.
@@ -46,6 +47,21 @@ import * as Path from 'path'
 // unrelated repositories. Every import that replaced or created the database
 // therefore leaves a one-launch marker (StateResetMarker) that the renderer
 // consumes at startup to clear them (lib/pro-max/repository-keyed-state.ts).
+//
+// WHEN AN EXISTING LIST MAY BE REPLACED
+// Only when the user asks for it (File > Import Repositories from GitHub
+// Desktop…, after a confirmation), and then the old list is backed up first.
+// The import that runs by itself at the first launch never replaces anything:
+// it only runs into a profile that has no repositories database yet, and
+// otherwise records that it skipped. A backup is not what makes that safe:
+// nobody asked for the replacement, and there is no way back in the UI.
+//
+// PATHS ARE COMPARED AS PLACES, NOT AS SPELLINGS
+// The default macOS volume ignores case, so `.../github desktop` is the real
+// GitHub Desktop profile too. Every comparison of two paths (is this the real
+// profile, do these two profiles overlap) goes through realPathAllowingMissing,
+// which asks the operating system for the canonical spelling, and
+// isSameOrInside, which also compares device and inode numbers.
 
 /** The environment variable that points the importer at a profile directory. */
 export const ImportSourceEnvVar = 'PROMAX_IMPORT_SOURCE'
@@ -113,12 +129,21 @@ export interface IImportResult {
 export interface IImportOptions {
   /** The clock used to name the backup directory. */
   readonly now?: () => Date
+
+  /**
+   * Called once the copy is staged, right before an existing database is moved
+   * out of the way. If it throws, nothing has been replaced and the import
+   * fails with that error.
+   */
+  readonly beforeReplace?: () => void
 }
 
 /**
  * Where to import from: `PROMAX_IMPORT_SOURCE` if it is set, otherwise
  * `<appDataDir>/GitHub Desktop` but only when `allowDefaultLocation` is true.
- * Returns null if the chosen directory does not exist.
+ * Returns null if the chosen directory does not exist (or is not a directory).
+ * A location that cannot be inspected (a permission error, say) throws instead:
+ * that is not the same as there being nothing to import.
  *
  * An explicit `PROMAX_IMPORT_SOURCE` that is not a directory yields null
  * rather than falling back to the default location, so a mistyped fixture
@@ -169,16 +194,21 @@ export function isDefaultLocationAllowed(mode: ILaunchMode): boolean {
 
 /**
  * Whether `source` is the real GitHub Desktop profile, `<appData>/GitHub
- * Desktop`, however it was reached (symlinks included).
+ * Desktop`, however it was reached: through symlinks, or spelled with a
+ * different case on a volume that ignores it. If the two cannot be compared,
+ * it is assumed to be: the caller then insists on GitHub Desktop being closed.
  */
 export function isDefaultImportSource(
   source: string,
   appDataDir: string
 ): boolean {
-  return (
-    realPathAllowingMissing(source) ===
-    realPathAllowingMissing(Path.join(appDataDir, SourceAppDirectoryName))
-  )
+  const defaultLocation = Path.join(appDataDir, SourceAppDirectoryName)
+
+  try {
+    return isSamePlace(source, defaultLocation)
+  } catch {
+    return true
+  }
 }
 
 /**
@@ -267,8 +297,11 @@ export function listRunningProcessNames(
  * destination is moved to `<destination>/import-backup-<timestamp>/` rather
  * than overwritten, so a failed or unwanted import never loses anything.
  * Nothing is removed or renamed without first checking that, once symlinks are
- * resolved, it is not the source or inside it, and the two profiles must not
- * contain each other.
+ * resolved and case is canonicalised, it is not the source or inside it, and
+ * the two profiles must not contain each other.
+ *
+ * If this throws, the destination's database is as it was (or, in the unlikely
+ * case that a backup could not be moved back, still in the backup directory).
  *
  * The caller must make sure that no app has the destination database open.
  */
@@ -329,6 +362,8 @@ export function importRepositories(
       // even when the source was read-only.
       Fs.chmodSync(stagedFile, 0o600)
     }
+
+    options.beforeReplace?.()
 
     Fs.mkdirSync(Path.dirname(target), { recursive: true })
     backup = moveDatabaseAside(destination, target, now(), assertOutsideSource)
@@ -466,6 +501,38 @@ function pathExistsNoFollow(path: string): boolean {
   }
 }
 
+/**
+ * Whether the app in `userDataDir` already has a repositories database: its
+ * directory exists and holds anything at all (even only the files Chromium
+ * creates when it opens an empty one), or something that is not a directory
+ * is where the directory should be. A missing or empty directory is no
+ * database. Throws if that cannot be told.
+ */
+export function hasRepositoriesDatabase(userDataDir: string): boolean {
+  const target = Path.join(userDataDir, DatabaseDirectory)
+
+  let stat: Fs.Stats
+  try {
+    stat = Fs.lstatSync(target)
+  } catch (e) {
+    if (isMissingPathError(e)) {
+      return false
+    }
+    throw e
+  }
+
+  return !stat.isDirectory() || Fs.readdirSync(target).length > 0
+}
+
+/** Whether there is a database now when there was none, or the reverse. */
+function databaseChanged(userDataDir: string, hadDatabase: boolean): boolean {
+  try {
+    return hasRepositoriesDatabase(userDataDir) !== hadDatabase
+  } catch {
+    return true
+  }
+}
+
 export interface IStartupImportOptions {
   /** This app's own profile directory (`app.getPath('userData')`). */
   readonly userDataDir: string
@@ -497,19 +564,61 @@ export type StartupImportOutcome =
   /** There is no profile to import from. */
   | 'no-source'
   /**
-   * GitHub Desktop is (or may be) running, so nothing was imported. Only ever
-   * returned for the default location of a packaged launch (see
-   * runStartupImport); the caller shows the one-time notice for it.
+   * First launch, and GitHub Desktop is (or may be) running, so nothing was
+   * imported. Only ever returned for the default location of a packaged launch
+   * (see runStartupImport), and only once the done marker is on disk, so the
+   * one-time notice that goes with it cannot repeat.
    */
   | 'deferred'
   /**
-   * Like `deferred`, but for a `PROMAX_IMPORT_SOURCE` that points at the real
-   * GitHub Desktop profile: nothing is recorded and there is no notice.
+   * The user asked for an import (File > Import Repositories from GitHub
+   * Desktop…) but GitHub Desktop is (or may be) running again at the relaunch,
+   * so nothing was imported and the request is gone. Told to the user with a
+   * message of its own, not the first-launch one.
+   */
+  | 'cancelled'
+  /**
+   * Like `deferred`, but for a launch that is not a first launch of the
+   * packaged app (a `PROMAX_IMPORT_SOURCE` that points at the real GitHub
+   * Desktop profile), or when the done marker could not be written: nothing is
+   * recorded and there is no notice.
    */
   | 'blocked'
+  /**
+   * First launch, but this app already has a repositories database. Nothing was
+   * replaced: only an import the user asked for does that.
+   */
+  | 'skipped-destination-has-data'
   | 'imported'
   | 'nothing-to-import'
   | 'failed'
+
+export type StartupNotice = 'deferred' | 'cancelled' | 'failed'
+
+/**
+ * The notice, if any, that the user has to see for the outcome of the startup
+ * import. Every other outcome is silent.
+ */
+export function noticeForStartupOutcome(
+  outcome: StartupImportOutcome
+): StartupNotice | null {
+  switch (outcome) {
+    case 'deferred':
+    case 'cancelled':
+    case 'failed':
+      return outcome
+    case 'already-done':
+    case 'disabled':
+    case 'no-source':
+    case 'blocked':
+    case 'skipped-destination-has-data':
+    case 'imported':
+    case 'nothing-to-import':
+      return null
+    default:
+      return assertNever(outcome, `Unknown startup import outcome: ${outcome}`)
+  }
+}
 
 /**
  * The startup import. Run it once per launch, early, before any window loads
@@ -519,31 +628,47 @@ export type StartupImportOutcome =
  * WHEN IT RUNS
  * - Automatically at most once per profile, at the first launch: it runs when
  *   no `.promax-import-done` marker exists, and every outcome except a failure
- *   writes that marker, so it never silently retries. A failure (the source
- *   could not be read or copied) leaves it unwritten and is retried next
- *   launch; the import is staged and backed up, so retrying is safe.
+ *   writes that marker, so it never silently retries.
+ * - Into an empty profile only. The automatic import never replaces anything:
+ *   if this app already has a repositories database (one that holds anything at
+ *   all) it records `skipped-destination-has-data` and leaves it alone, because
+ *   nobody asked for the replacement and there is no way back in the UI. That is
+ *   also what makes it safe that a failure leaves the done marker unwritten and
+ *   the next launch tries again: if the app has run in between (and so has its
+ *   own list, perhaps one the user has built since) the retry is skipped, and
+ *   only an import that finds the profile still empty can happen. The backup
+ *   is not what makes the retry safe.
  * - On request, when File > Import Repositories from GitHub Desktop… left a
  *   `.promax-import-pending` marker. That marker is written only by the menu
  *   flow, after the user confirmed and GitHub Desktop was closed, right before
- *   the relaunch. Startup consumes it exactly once, whatever happens (imported,
- *   nothing to import, failed, source gone, or GitHub Desktop running again),
- *   so a request is never retried by a later launch; the user can simply use
- *   the menu item again.
+ *   the relaunch. This is the only way an existing list is replaced, and the
+ *   old list is backed up first. Startup consumes the marker exactly once,
+ *   whatever happens (imported, nothing to import, failed, source gone, or
+ *   GitHub Desktop running again), so a request is never retried by a later
+ *   launch; the user can simply use the menu item again.
  *
  * GITHUB DESKTOP RUNNING
- * Only the real profile (`<appData>/GitHub Desktop`) needs GitHub Desktop to be
- * closed; a fixture source (an explicit `PROMAX_IMPORT_SOURCE` elsewhere) is
- * imported regardless, so isolated launches work while the real app is open.
- * If the check says GitHub Desktop is running, or it cannot be made, nothing is
- * imported. At a first launch of a packaged app (default location, no env
- * override: the only launches that can defer, since dev, unpackaged, test and
- * `--user-data-dir` launches never resolve the default location) the done
- * marker is written with the result `deferred-source-app-running` and the
- * outcome is `deferred`, which makes the caller show a one-time notice
- * pointing at the menu item.
+ * Only the real profile (`<appData>/GitHub Desktop`, however it is spelled)
+ * needs GitHub Desktop to be closed; a fixture source (an explicit
+ * `PROMAX_IMPORT_SOURCE` elsewhere) is imported regardless, so isolated
+ * launches work while the real app is open. If the check says GitHub Desktop
+ * is running, or it cannot be made, nothing is imported.
+ * - At a first launch of a packaged app (default location, no env override: the
+ *   only launches that can defer, since dev, unpackaged, test and
+ *   `--user-data-dir` launches never resolve the default location) the done
+ *   marker is written with the result `deferred-source-app-running` and the
+ *   outcome is `deferred`, which makes the caller show the one-time notice
+ *   pointing at the menu item. If that marker cannot be written the outcome is
+ *   `blocked` instead, so the notice can never repeat.
+ * - For a requested import the outcome is `cancelled`.
  *
- * After an import that replaced or created the database it writes the state
- * reset marker, see StateResetMarker.
+ * ERRORS
+ * Anything that goes wrong, including not being able to inspect the source
+ * location at all, gives `failed` and never writes the done marker.
+ *
+ * After an import that replaced or created the database the state reset
+ * marker, see StateResetMarker, is on disk. It is written before the database
+ * is touched, and an import that then fails removes it again.
  */
 export function runStartupImport(
   options: IStartupImportOptions
@@ -553,6 +678,7 @@ export function runStartupImport(
   const now = options.now ?? (() => new Date())
   const donePath = Path.join(userDataDir, ImportDoneMarker)
   const pendingPath = Path.join(userDataDir, ImportPendingMarker)
+  const resetPath = Path.join(userDataDir, StateResetMarker)
 
   const pending = Fs.existsSync(pendingPath)
   if (Fs.existsSync(donePath) && !pending) {
@@ -564,50 +690,79 @@ export function runStartupImport(
     return 'disabled'
   }
 
-  const source = resolveImportSource(
-    env,
-    options.appDataDir,
-    allowDefaultLocation
-  )
-
-  if (source === null) {
-    logger.info('No GitHub Desktop profile to import repositories from')
-    if (pending) {
-      removeFile(pendingPath)
-    } else if (!hasExplicitSource) {
-      // First run without a GitHub Desktop profile: there is nothing to
-      // import, and a profile that shows up later is not a first run. The
-      // menu item remains for that.
-      writeMarker(donePath, 'no-source', now, logger)
-    }
-    return 'no-source'
-  }
-
-  if (
-    requiresSourceAppClosed(source, options.appDataDir) &&
-    isSourceAppRunningNow(options.listProcesses)
-  ) {
-    logger.info(
-      'Not importing repositories: GitHub Desktop is running (or could not ' +
-        'be checked)'
-    )
-    removeFile(pendingPath)
-
-    if (!allowDefaultLocation || hasExplicitSource) {
-      return 'blocked'
-    }
-
-    if (!Fs.existsSync(donePath)) {
-      writeMarker(donePath, 'deferred-source-app-running', now, logger)
-    }
-    return 'deferred'
-  }
+  // For the cleanup if the import fails after it wrote the state reset marker.
+  let hadDatabase = false
+  let wroteResetMarker = false
 
   try {
-    const result = importRepositories(source, userDataDir, { now })
+    const source = resolveImportSource(
+      env,
+      options.appDataDir,
+      allowDefaultLocation
+    )
+
+    if (source === null) {
+      logger.info('No GitHub Desktop profile to import repositories from')
+      if (pending) {
+        removeFile(pendingPath, logger)
+      } else if (!hasExplicitSource) {
+        // First run without a GitHub Desktop profile: there is nothing to
+        // import, and a profile that shows up later is not a first run. The
+        // menu item remains for that.
+        writeMarker(donePath, 'no-source', now, logger)
+      }
+      return 'no-source'
+    }
+
+    hadDatabase = hasRepositoriesDatabase(userDataDir)
+
+    if (!pending && hadDatabase) {
+      logger.info(
+        'Not importing repositories: this app already has a repository list'
+      )
+      writeMarker(donePath, 'skipped-destination-has-data', now, logger)
+      return 'skipped-destination-has-data'
+    }
+
+    if (
+      requiresSourceAppClosed(source, options.appDataDir) &&
+      isSourceAppRunningNow(options.listProcesses)
+    ) {
+      logger.info(
+        'Not importing repositories: GitHub Desktop is running (or could ' +
+          'not be checked)'
+      )
+
+      if (pending) {
+        removeFile(pendingPath, logger)
+        return 'cancelled'
+      }
+
+      if (!allowDefaultLocation || hasExplicitSource) {
+        return 'blocked'
+      }
+
+      return writeMarker(donePath, 'deferred-source-app-running', now, logger)
+        ? 'deferred'
+        : 'blocked'
+    }
+
+    // A marker from an earlier import that the renderer never acknowledged is
+    // still good, and is not ours to remove if this attempt fails.
+    const hadResetMarker = Fs.existsSync(resetPath)
+
+    const result = importRepositories(source, userDataDir, {
+      now,
+      beforeReplace: () => {
+        if (!hadResetMarker) {
+          wroteResetMarker = true
+          writeMarkerOrThrow(resetPath, 'importing', now)
+        }
+      },
+    })
 
     if (result.status === 'source-missing') {
-      removeFile(pendingPath)
+      removeFile(pendingPath, logger)
       return 'no-source'
     }
 
@@ -617,20 +772,22 @@ export function runStartupImport(
           ? ` (previous list backed up to ${result.backupDirectory})`
           : '')
     )
-    if (result.status === 'imported') {
-      writeMarker(
-        Path.join(userDataDir, StateResetMarker),
-        result.status,
-        now,
-        logger
-      )
-    }
     writeMarker(donePath, result.status, now, logger)
-    removeFile(pendingPath)
+    removeFile(pendingPath, logger)
     return result.status
   } catch (e) {
     logger.error('Failed to import repositories from GitHub Desktop', e)
-    removeFile(pendingPath)
+    removeFile(pendingPath, logger)
+
+    // The marker was written before the database was touched. If the import
+    // failed without changing whether there is a database, nothing was
+    // replaced, so the marker would only reset settings that are still valid.
+    // If that cannot be told, keep it: resetting too much loses a few
+    // settings, resetting too little applies them to the wrong repositories.
+    if (wroteResetMarker && !databaseChanged(userDataDir, hadDatabase)) {
+      removeFile(resetPath, logger)
+    }
+
     return 'failed'
   }
 }
@@ -698,47 +855,69 @@ export function acknowledgeStateReset(userDataDir: string) {
   removeFile(Path.join(userDataDir, StateResetMarker))
 }
 
+/**
+ * Writes a marker file, or throws. The content is only ever read by people.
+ */
+function writeMarkerOrThrow(path: string, result: string, now: () => Date) {
+  Fs.mkdirSync(Path.dirname(path), { recursive: true })
+  Fs.writeFileSync(
+    path,
+    JSON.stringify({ at: now().toISOString(), result }) + '\n'
+  )
+}
+
+/** Writes a marker file. Failing to is logged; returns whether it worked. */
 function writeMarker(
   path: string,
   result: string,
   now: () => Date,
   logger: IImportLogger
-) {
+): boolean {
   try {
-    Fs.mkdirSync(Path.dirname(path), { recursive: true })
-    Fs.writeFileSync(
-      path,
-      JSON.stringify({ at: now().toISOString(), result }) + '\n'
-    )
+    writeMarkerOrThrow(path, result, now)
+    return true
   } catch (e) {
-    logger.warn(`Could not write ${Path.basename(path)}: ${e}`)
+    logger.error(`Could not write ${Path.basename(path)}`, e)
+    return false
   }
 }
 
-function removeFile(path: string) {
+function removeFile(path: string, logger?: IImportLogger) {
   try {
     Fs.rmSync(path, { force: true })
-  } catch {
+  } catch (e) {
     // Best effort: a stale marker only means the next launch tries again.
+    logger?.warn(`Could not remove ${Path.basename(path)}: ${e}`)
   }
 }
 
+/**
+ * Whether `path` is an existing directory. Only a path that is not there, or
+ * has a non-directory in its way, is "no": any other failure (a permission
+ * error, say) throws, because it does not mean that there is nothing to import.
+ */
 function isDirectory(path: string): boolean {
   try {
     return Fs.statSync(path).isDirectory()
-  } catch {
-    return false
+  } catch (e) {
+    if (isMissingPathError(e)) {
+      return false
+    }
+    throw e
   }
 }
 
 /**
  * Resolves symlinks in the longest existing prefix of the path, and follows a
- * dangling symlink to where it points.
+ * dangling symlink to where it points. The operating system picks the
+ * spelling (`realpath.native`), so on a volume that ignores case a path that
+ * differs only in case comes out as the one on disk; the JavaScript
+ * implementation keeps whatever case it was given.
  */
 function realPathAllowingMissing(path: string, depth = 0): string {
   const resolved = Path.resolve(path)
   try {
-    return Fs.realpathSync(resolved)
+    return Fs.realpathSync.native(resolved)
   } catch {
     const parent = Path.dirname(resolved)
     if (parent === resolved) {
@@ -766,15 +945,64 @@ function realPathAllowingMissing(path: string, depth = 0): string {
 }
 
 /**
- * Whether `path` is `directory` itself or something inside it. Both are
- * expected to be real paths (see realPathAllowingMissing).
+ * `device:inode` of what the path points at, or null if there is nothing there
+ * (or the file system has no usable inode numbers). Throws if it cannot tell.
  */
-function isSameOrInside(path: string, directory: string): boolean {
+function identityOf(path: string): string | null {
+  try {
+    const stat = Fs.statSync(path, { bigint: true })
+    return stat.ino === BigInt(0) ? null : `${stat.dev}:${stat.ino}`
+  } catch (e) {
+    if (isMissingPathError(e)) {
+      return null
+    }
+    throw e
+  }
+}
+
+/** Whether two paths are the same place, however they are spelled. */
+function isSamePlace(a: string, b: string): boolean {
+  if (realPathAllowingMissing(a) === realPathAllowingMissing(b)) {
+    return true
+  }
+
+  const identity = identityOf(a)
+  return identity !== null && identity === identityOf(b)
+}
+
+/**
+ * Whether `path` is `directory` itself or something inside it, as places and
+ * not as spellings: besides comparing canonical names (see
+ * realPathAllowingMissing), it compares device and inode numbers, so a case
+ * variant, or any other spelling of the same directory that a name comparison
+ * misses, cannot slip through. `path` does not have to exist; the existing
+ * directories above it are compared. Throws if that cannot be told.
+ */
+export function isSameOrInside(path: string, directory: string): boolean {
   const relative = Path.relative(directory, path)
-  return (
+  if (
     relative === '' ||
     (relative !== '..' &&
       !relative.startsWith(`..${Path.sep}`) &&
       !Path.isAbsolute(relative))
-  )
+  ) {
+    return true
+  }
+
+  const directoryIdentity = identityOf(directory)
+  if (directoryIdentity === null) {
+    return false
+  }
+
+  for (let current = Path.resolve(path); ; ) {
+    if (identityOf(current) === directoryIdentity) {
+      return true
+    }
+
+    const parent = Path.dirname(current)
+    if (parent === current) {
+      return false
+    }
+    current = parent
+  }
 }
