@@ -1,8 +1,12 @@
+import assert from 'node:assert'
 import { mock, TestContext } from 'node:test'
 import type { AppStore } from '../../src/lib/stores/app-store'
 import type { RepositoriesStore } from '../../src/lib/stores/repositories-store'
 import type { CloningRepositoriesStore } from '../../src/lib/stores/cloning-repositories-store'
 import type { Repository } from '../../src/models/repository'
+import { activeRepositoryId } from '../../src/lib/workspace/workspace-reducers'
+import { serializeWorkspace } from '../../src/lib/workspace/workspace-persistence'
+import { workspaceStorageKey } from '../../src/lib/workspace/window-slot'
 
 /**
  * A real AppStore for the workspace tests, built like the one in
@@ -14,6 +18,10 @@ import type { Repository } from '../../src/models/repository'
  * fresh AppStore for its window slot. The repositories and stats databases get
  * a unique name per harness: the test databases have fixed names, so harnesses
  * would otherwise share (or delete under each other) the same repositories.
+ *
+ * By default the store has restored its (empty) workspace, as after
+ * `loadInitialState`, so that it saves every change. Pass `restored: false`
+ * for a store at startup, before the restore.
  */
 export interface IWorkspaceHarness {
   readonly appStore: AppStore
@@ -45,8 +53,12 @@ export interface IWorkspaceHarness {
   dispose(): void
 }
 
-/** AppStore methods that `_selectRepository` and the refresh call without awaiting them. */
+/**
+ * AppStore methods that `_selectRepository`, the refresh and the repositories
+ * update (which selects without awaiting) call without awaiting them.
+ */
 const FireAndForgetMethods = [
+  '_selectRepository',
   '_refreshRepository',
   'updateStashEntryCountMetric',
   'updateBranchProtectionsFromAPI',
@@ -66,6 +78,8 @@ async function loadModules() {
       updateMenuState: () => {},
       // The refresh of the selected repository updates the menu labels.
       updatePreferredAppMenuItemLabels: () => {},
+      // Signing in or out tells the main process about the accounts.
+      updateAccounts: () => {},
     },
   })
   // No timer of the store may run (or keep the test process alive).
@@ -108,8 +122,60 @@ export function restoreWorkspaceHarnessMocks() {
   modules = null
 }
 
+/**
+ * Asserts what must hold between two operations of a workspace AppStore:
+ *
+ * - with panes, the selected repository is the one the active pane shows, and
+ *   the active pane's entry of `workspacePaneSelections` equals
+ *   `selectedState`;
+ * - no tab is for a repository the store does not know (see
+ *   `isKnownWorkspaceRepository`);
+ * - once restored, the saved workspace is the one in memory (no key for an
+ *   empty one).
+ */
+export function assertStoreInvariants(appStore: AppStore) {
+  const state = appStore.getState()
+  const { workspace } = state
+
+  if (workspace.panes.length > 0) {
+    assert.strictEqual(
+      appStore['selectedRepository']?.id,
+      activeRepositoryId(workspace),
+      'the selected repository is the one the active pane shows'
+    )
+    assert.ok(workspace.activePaneId !== null)
+    assert.deepStrictEqual(
+      state.workspacePaneSelections.get(workspace.activePaneId),
+      state.selectedState,
+      "the active pane's selection is selectedState"
+    )
+  }
+
+  const known = new Set<number>([
+    ...appStore['repositories'].map(r => r.id),
+    ...appStore['cloningRepositoriesStore'].repositories.map(r => r.id),
+    ...appStore['finishedClones'].keys(),
+    ...appStore['awaitingRepositoriesUpdate'],
+  ])
+  assert.deepStrictEqual(
+    workspace.tabs.filter(t => !known.has(t.repositoryId)),
+    [],
+    'no tab is for an unknown repository'
+  )
+
+  if (appStore['workspaceRestored']) {
+    assert.strictEqual(
+      localStorage.getItem(workspaceStorageKey(appStore['workspaceSlot'])),
+      workspace.tabs.length === 0 ? null : serializeWorkspace(workspace),
+      'the saved workspace is the one in memory'
+    )
+  }
+}
+
 export async function createWorkspaceAppStore(options?: {
   readonly workspaceSlot?: number
+  /** Whether the store has restored its workspace (default true). */
+  readonly restored?: boolean
 }): Promise<IWorkspaceHarness> {
   modules ??= loadModules()
   const m = await modules
@@ -155,6 +221,9 @@ export async function createWorkspaceAppStore(options?: {
     new m.CopilotStore(accountsStore),
     options?.workspaceSlot ?? 0
   )
+  if (options?.restored ?? true) {
+    appStore['restoreWorkspace'](appStore['repositories'])
+  }
 
   // `_selectRepository` and the refresh start work that nobody awaits. Track
   // it so that a test can wait for it before its folders and databases go;

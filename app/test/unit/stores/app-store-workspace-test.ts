@@ -7,14 +7,18 @@ import {
   it,
   TestContext,
 } from 'node:test'
+import { realpath } from 'fs/promises'
+import { join } from 'path'
 import type { AppStore } from '../../../src/lib/stores/app-store'
 import type { Repository } from '../../../src/models/repository'
 import type { CloningRepository } from '../../../src/models/cloning-repository'
 import type { ICloneProgress } from '../../../src/models/progress'
 import type { WorktreeEntry } from '../../../src/models/worktree'
+import type { Account, AccountAPIType } from '../../../src/models/account'
 import type { IAPIRepoRuleset } from '../../../src/lib/api'
 import type { Tip } from '../../../src/models/tip'
 import {
+  assertStoreInvariants,
   createWorkspaceAppStore,
   IWorkspaceHarness,
   restoreWorkspaceHarnessMocks,
@@ -40,12 +44,22 @@ async function importModules() {
     ...(await import('../../../src/models/cloning-repository')),
     ...(await import('../../../src/models/account')),
     ...(await import('../../../src/models/tip')),
+    newWorkspaceId: (await import('../../../src/lib/stores/app-store'))
+      .newWorkspaceId,
     API: (await import('../../../src/lib/api')).API,
     APIRepoRuleType: (await import('../../../src/lib/api')).APIRepoRuleType,
+    addWorktree: (await import('../../../src/lib/git/worktree')).addWorktree,
+    makeCommit: (await import('../../helpers/repository-scaffolding'))
+      .makeCommit,
+    createTempDirectory: (await import('../../helpers/temp'))
+      .createTempDirectory,
     ...(await import('../../helpers/github-repo-builder')),
     ...(await import('../../helpers/repositories')),
   }
 }
+
+const UuidV4 =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
 describe('AppStore workspace', () => {
   let h: IWorkspaceHarness
@@ -59,10 +73,21 @@ describe('AppStore workspace', () => {
     return () => `id${++n}`
   }
 
-  async function createHarness(workspaceSlot = 0) {
-    const harness = await createWorkspaceAppStore({ workspaceSlot })
+  async function createHarness(workspaceSlot = 0, restored = true) {
+    const harness = await createWorkspaceAppStore({ workspaceSlot, restored })
     harness.appStore['workspaceIdFactory'] = counterFactory()
     return harness
+  }
+
+  /**
+   * Replaces the store of this test with one at startup: its workspace is not
+   * restored yet (see `restoreWorkspace`).
+   */
+  async function restartAtStartup() {
+    await h.settle()
+    h.dispose()
+    h = await createHarness(0, false)
+    appStore = h.appStore
   }
 
   beforeEach(async () => {
@@ -73,12 +98,18 @@ describe('AppStore workspace', () => {
   })
 
   afterEach(async () => {
-    for (const harness of [h, ...extraHarnesses]) {
-      await harness.settle()
-      harness.dispose()
+    try {
+      for (const harness of [h, ...extraHarnesses]) {
+        await harness.settle()
+        assertStoreInvariants(harness.appStore)
+      }
+    } finally {
+      for (const harness of [h, ...extraHarnesses]) {
+        harness.dispose()
+      }
+      extraHarnesses = []
+      localStorage.clear()
     }
-    extraHarnesses = []
-    localStorage.clear()
   })
 
   after(() => restoreWorkspaceHarnessMocks())
@@ -132,6 +163,71 @@ describe('AppStore workspace', () => {
     value: 0.5,
   }
 
+  /**
+   * Makes the cloning store's `clone` list a clone until the test finishes
+   * it, so that `_clone` runs as in the app (without cloning anything).
+   */
+  function stubCloneStore(t: TestContext) {
+    let clones: ReadonlyArray<CloningRepository> = []
+    const finishers = new Map<number, (success: boolean) => void>()
+    stubClones(t, h, () => clones, cloneProgress)
+    t.mock.method(
+      h.cloningRepositoriesStore,
+      'clone',
+      (url: string, path: string) => {
+        const clone = new m.CloningRepository(path, url)
+        clones = [...clones, clone]
+        return new Promise<boolean>(resolve =>
+          finishers.set(clone.id, success => {
+            clones = clones.filter(c => c !== clone)
+            resolve(success)
+          })
+        )
+      }
+    )
+    return {
+      finish(clone: CloningRepository, success: boolean) {
+        const finish = finishers.get(clone.id)
+        assert.ok(finish !== undefined, 'the clone is running')
+        finish(success)
+      },
+    }
+  }
+
+  /** Once a clone is settled, nothing about it is left behind. */
+  function assertNoCloneBookkeeping() {
+    assert.deepStrictEqual([...appStore['finishedClones'].keys()], [])
+    assert.deepStrictEqual([...appStore['cloneTabPaths'].keys()], [])
+    assert.deepStrictEqual([...appStore['awaitingRepositoriesUpdate']], [])
+  }
+
+  /**
+   * Holds back the repositories updates of the store until `release`, which
+   * delivers the latest one: the AppStore sees an added repository only then.
+   */
+  function holdRepositoriesUpdates(t: TestContext) {
+    const store = h.repositoriesStore as unknown as {
+      emitUpdate(repositories: ReadonlyArray<Repository>): void
+    }
+    const emit = store.emitUpdate.bind(store)
+    let held: ReadonlyArray<Repository> | null = null
+    const mocked = t.mock.method(
+      store,
+      'emitUpdate',
+      (repositories: ReadonlyArray<Repository>) => {
+        held = repositories
+      }
+    )
+    return {
+      release() {
+        mocked.mock.restore()
+        if (held !== null) {
+          emit(held)
+        }
+      },
+    }
+  }
+
   /** Replaces a private method of the store for this test. */
   function stubStoreMethod(t: TestContext, name: string, impl: unknown) {
     const store = appStore as unknown as Record<string, unknown>
@@ -149,6 +245,26 @@ describe('AppStore workspace', () => {
     assert.strictEqual(appStore.getState().workspace, emptyWorkspace)
     assert.strictEqual(other.appStore.getState().workspace, emptyWorkspace)
     assert.strictEqual(other.appStore['workspaceSlot'], 2)
+  })
+
+  it('makes the ids of new tabs and panes as UUIDs', async () => {
+    const fresh = await createWorkspaceAppStore()
+    extraHarnesses.push(fresh)
+    assert.strictEqual(fresh.appStore['workspaceIdFactory'], m.newWorkspaceId)
+
+    const first = m.newWorkspaceId()
+    const second = m.newWorkspaceId()
+    assert.match(first, UuidV4)
+    assert.match(second, UuidV4)
+    assert.notStrictEqual(first, second)
+
+    // Without `randomUUID` (no secure context) the ids come from random bytes.
+    const bytesOnly = { getRandomValues: crypto.getRandomValues.bind(crypto) }
+    const third = m.newWorkspaceId(bytesOnly)
+    const fourth = m.newWorkspaceId(bytesOnly)
+    assert.match(third, UuidV4)
+    assert.match(fourth, UuidV4)
+    assert.notStrictEqual(third, fourth)
   })
 
   it('selectedRepository follows the focused pane', async t => {
@@ -229,6 +345,81 @@ describe('AppStore workspace', () => {
     assert.strictEqual(state.workspacePaneSelections.size, 2)
   })
 
+  it('activating a tab shows it in the active pane and selects it', async t => {
+    const a = await h.addRepository(t, 'A')
+    const b = await h.addRepository(t, 'B')
+    const c = await h.addRepository(t, 'C')
+    await appStore._selectRepository(b)
+    await appStore._selectRepository(c)
+
+    await appStore._activateWorkspaceTab(tabOf(a.id)!.id)
+
+    const s = workspace()
+    assert.strictEqual(s.panes.length, 1)
+    assert.strictEqual(s.tabs.length, 3)
+    assert.strictEqual(activeRepositoryId(s), a.id)
+    assert.strictEqual(selectedId(), a.id)
+  })
+
+  it('splitting a tab shows it in a new pane right of the active one', async t => {
+    const a = await h.addRepository(t, 'A')
+    const b = await h.addRepository(t, 'B')
+    await appStore._selectRepository(b)
+    const paneOfB = paneIdOf(b.id)
+
+    await appStore._splitWorkspaceTab(tabOf(a.id)!.id)
+
+    const s = workspace()
+    assert.deepStrictEqual(
+      s.panes.map(pane => pane.id),
+      [paneOfB, paneIdOf(a.id)]
+    )
+    assert.strictEqual(s.activePaneId, paneIdOf(a.id))
+    assert.strictEqual(selectedId(), a.id)
+    assertInvariants(s)
+  })
+
+  it('closing a pane keeps its tab and selects the pane focused next', async t => {
+    const { a, b } = await splitAB(t)
+
+    await appStore._closeWorkspacePane(paneIdOf(b.id))
+
+    const s = workspace()
+    assert.strictEqual(s.panes.length, 1)
+    assert.strictEqual(tabOf(b.id)?.repositoryId, b.id, 'B keeps its tab')
+    assert.strictEqual(paneOf(b.id), undefined)
+    assert.strictEqual(activeRepositoryId(s), a.id)
+    assert.strictEqual(selectedId(), a.id)
+  })
+
+  it('reordering a tab moves it in the strip', async t => {
+    const a = await h.addRepository(t, 'A')
+    const b = await h.addRepository(t, 'B')
+    const c = await h.addRepository(t, 'C')
+    await appStore._selectRepository(b)
+    await appStore._selectRepository(c)
+
+    await appStore._reorderWorkspaceTab(tabOf(c.id)!.id, 0)
+
+    assert.deepStrictEqual(
+      workspace().tabs.map(tab => tab.repositoryId),
+      [c.id, a.id, b.id]
+    )
+    assert.strictEqual(selectedId(), c.id)
+  })
+
+  it('resizing the panes sets their widths', async t => {
+    const { b } = await splitAB(t)
+
+    await appStore._resizeWorkspacePanes([0.3, 0.7])
+
+    const widths = workspace().paneWidths
+    assert.strictEqual(widths.length, 2)
+    assert.ok(Math.abs(widths[0] - 0.3) < 1e-9, `${widths[0]} is 0.3`)
+    assert.ok(Math.abs(widths[1] - 0.7) < 1e-9, `${widths[1]} is 0.7`)
+    assert.strictEqual(selectedId(), b.id)
+  })
+
   it('removing a repository removes its tab and pane', async t => {
     const { a, b } = await splitAB(t)
     // B's refresh must not race its removal (it would look B up by id).
@@ -243,6 +434,69 @@ describe('AppStore workspace', () => {
     assert.strictEqual(activeRepositoryId(s), a.id)
     assert.strictEqual(selectedId(), a.id)
     assertInvariants(s)
+  })
+
+  it('selecting a repository that was removed opens no tab for it', async t => {
+    const a = await h.addRepository(t, 'A')
+    const b = await h.addRepository(t, 'B')
+    await appStore._selectRepository(a)
+    await h.settle()
+    await h.repositoriesStore.removeRepository(b)
+    await h.waitForRepositories(rs => !rs.some(r => r.id === b.id))
+    // The refresh of a removed repository trips over its stash bookkeeping,
+    // which has nothing to do with the workspace.
+    stubStoreMethod(t, 'updateStashEntryCountMetric', async () => {})
+
+    // A stale instance, such as a list row or a notification still holds.
+    await appStore._selectRepository(b)
+
+    assert.strictEqual(tabOf(b.id), undefined)
+    assert.deepStrictEqual(
+      workspace().tabs.map(tab => tab.repositoryId),
+      [a.id]
+    )
+
+    // The next repositories update brings the selection back to the pane.
+    appStore['updateRepositorySelectionAfterRepositoriesChanged']()
+    assert.strictEqual(selectedId(), a.id)
+  })
+
+  it('a repository selected right after it was added gets a tab and keeps it', async t => {
+    const a = await h.addRepository(t, 'A')
+    await appStore._selectRepository(a)
+    const folder = await m.setupEmptyRepository(t)
+    const path = await realpath(folder.path)
+    const updates = holdRepositoriesUpdates(t)
+
+    // As the add dialogs do: add, then select at once.
+    const [added] = await appStore._addRepositories([path])
+    assert.ok(added !== undefined)
+    assert.strictEqual(
+      appStore['repositories'].some(r => r.id === added.id),
+      false,
+      'the store has not reported the repository yet'
+    )
+    const selecting = appStore._selectRepository(added)
+
+    assert.strictEqual(activeRepositoryId(workspace()), added.id)
+    // A reconcile before the update (another clone failing, say) keeps it.
+    appStore['reconcileWorkspace']()
+    assert.strictEqual(activeRepositoryId(workspace()), added.id)
+    // The active pane shows the selected instance, in the list or not.
+    assert.deepStrictEqual(appStore.getVisibleRepositories(), [added])
+
+    await selecting
+    updates.release()
+    await h.waitForRepositories(rs => rs.some(r => r.id === added.id))
+
+    const s = workspace()
+    assert.deepStrictEqual(
+      s.tabs.map(tab => tab.repositoryId),
+      [a.id, added.id]
+    )
+    assert.strictEqual(activeRepositoryId(s), added.id)
+    assert.strictEqual(selectedId(), added.id)
+    assertNoCloneBookkeeping()
   })
 
   it('a missing repository folder shows the missing selection in its pane', async t => {
@@ -290,30 +544,34 @@ describe('AppStore workspace', () => {
     assertInvariants(workspace())
   })
 
-  /** A | clone, with the clone's folder already on disk. */
+  /** A | clone (started with `_clone`), into a folder that is on disk. */
   async function splitWithClone(t: TestContext) {
     const a = await h.addRepository(t, 'A')
     await appStore._selectRepository(a)
     const folder = await m.setupEmptyRepository(t)
-    const clone = new m.CloningRepository(
-      folder.path,
-      'https://github.com/octo/clone.git'
+    const path = await realpath(folder.path)
+    const clones = stubCloneStore(t)
+    const { promise, repository: clone } = appStore._clone(
+      'https://github.com/octo/clone.git',
+      path
     )
-    let clones: ReadonlyArray<CloningRepository> = [clone]
-    stubClones(t, h, () => clones, cloneProgress)
     await appStore._openRepositoryInSplit(clone)
     const tab = tabOf(clone.id)
     const pane = paneOf(clone.id)
     assert.ok(tab !== undefined && pane !== undefined)
-    return { a, folder, clone, tab, pane, finish: () => (clones = []) }
+    const finish = async (success: boolean) => {
+      clones.finish(clone, success)
+      assert.strictEqual(await promise, success)
+    }
+    return { a, folder, path, clone, tab, pane, finish }
   }
 
   it('a finished clone is replaced in place by the added repository', async t => {
-    const { folder, tab, pane, finish } = await splitWithClone(t)
+    const { folder, path, tab, pane, finish } = await splitWithClone(t)
 
-    finish()
+    await finish(true)
     const added = await h.repositoriesStore.addRepository(
-      folder.path,
+      path,
       folder.resolvedGitDir
     )
     await h.waitForRepositories(rs => rs.some(r => r.id === added.id))
@@ -327,29 +585,189 @@ describe('AppStore workspace', () => {
     assert.strictEqual(s.tabs.length, 2)
     assert.strictEqual(selectedId(), added.id)
     assertInvariants(s)
+    assertNoCloneBookkeeping()
   })
 
-  it('a finished clone selected before the store sees it keeps its tab', async t => {
-    const { folder, tab, pane, finish } = await splitWithClone(t)
+  it('a finished clone keeps its tab through an unrelated repositories update', async t => {
+    const { a, folder, path, clone, tab, pane, finish } = await splitWithClone(
+      t
+    )
+    await h.settle()
 
-    finish()
+    await finish(true)
+    // The clone is gone from the cloning store and its repository is not
+    // added yet: an update for another repository must leave its tab alone.
+    await appStore._changeRepositoryAlias(a, 'A2')
+    await h.waitForRepositories(rs =>
+      rs.some(r => r.id === a.id && r.alias === 'A2')
+    )
+    assert.strictEqual(tabOf(clone.id)?.id, tab.id)
+
     const added = await h.repositoriesStore.addRepository(
-      folder.path,
+      path,
       folder.resolvedGitDir
     )
-    // As `Dispatcher.clone` does, before the repositories update arrives.
-    await appStore._selectRepository(added)
-
-    assert.deepStrictEqual(tabOf(added.id), { ...tab, repositoryId: added.id })
-    assert.strictEqual(paneOf(added.id)?.id, pane.id)
-
     await h.waitForRepositories(rs => rs.some(r => r.id === added.id))
 
     const s = workspace()
-    assert.strictEqual(s.tabs.length, 2)
     assert.strictEqual(tabOf(added.id, s)?.id, tab.id)
+    assert.strictEqual(paneOf(added.id, s)?.id, pane.id)
+    assert.strictEqual(s.tabs.length, 2)
+    assertNoCloneBookkeeping()
+  })
+
+  it('the clone flow hands the clone tab to the added repository in place', async t => {
+    const a = await h.addRepository(t, 'A')
+    await appStore._selectRepository(a)
+    const folder = await m.setupEmptyRepository(t)
+    const path = await realpath(folder.path)
+    const clones = stubCloneStore(t)
+
+    // As `Dispatcher.clone` does: clone, select the clone, add, select.
+    const { promise, repository: clone } = appStore._clone(
+      'https://github.com/octo/clone.git',
+      path
+    )
+    await appStore._selectRepository(clone)
+    const tab = tabOf(clone.id)
+    assert.ok(tab !== undefined)
+    assert.strictEqual(activeRepositoryId(workspace()), clone.id)
+    clones.finish(clone, true)
+    assert.strictEqual(await promise, true)
+
+    const updates = holdRepositoriesUpdates(t)
+    const [added] = await appStore._addRepositories([path])
+    assert.ok(added !== undefined)
+    assert.deepStrictEqual(tabOf(clone.id), tab, 'the clone tab still waits')
+    const selecting = appStore._selectRepository(added)
+
+    // Handed over by the select, before the store reported the repository.
+    assert.deepStrictEqual(tabOf(added.id), { ...tab, repositoryId: added.id })
+    appStore['reconcileWorkspace']()
+    assert.strictEqual(tabOf(added.id)?.id, tab.id)
+
+    await selecting
+    updates.release()
+    await h.waitForRepositories(rs => rs.some(r => r.id === added.id))
+
+    const s = workspace()
+    assert.strictEqual(tabOf(added.id, s)?.id, tab.id)
+    assert.strictEqual(s.tabs.length, 2)
     assert.strictEqual(selectedId(), added.id)
+    assertNoCloneBookkeeping()
+  })
+
+  it('an add that adds nothing at a finished clone path closes the clone tab', async t => {
+    const a = await h.addRepository(t, 'A')
+    await appStore._selectRepository(a)
+    const path = join(await m.createTempDirectory(t), 'not-a-repository')
+    const clones = stubCloneStore(t)
+    const { promise, repository: clone } = appStore._clone(
+      'https://github.com/octo/clone.git',
+      path
+    )
+    await appStore._selectRepository(clone)
+    clones.finish(clone, true)
+    assert.strictEqual(await promise, true)
+    assert.ok(tabOf(clone.id) !== undefined, 'the finished clone waits')
+
+    const added = await appStore._addRepositories([path])
+
+    assert.deepStrictEqual(added, [])
+    const s = workspace()
+    assert.strictEqual(tabOf(clone.id, s), undefined)
+    assert.strictEqual(activeRepositoryId(s), a.id)
+    assert.strictEqual(selectedId(), a.id)
+    assertNoCloneBookkeeping()
+  })
+
+  it('a failed clone closes its tab and selects the active pane', async t => {
+    const a = await h.addRepository(t, 'A')
+    await appStore._selectRepository(a)
+    const clones = stubCloneStore(t)
+    const { promise, repository: clone } = appStore._clone(
+      'https://github.com/octo/clone.git',
+      '/repositories/clone-that-fails'
+    )
+    await appStore._selectRepository(clone)
+    assert.ok(tabOf(clone.id) !== undefined)
+
+    clones.finish(clone, false)
+    assert.strictEqual(await promise, false)
+
+    const s = workspace()
+    assert.strictEqual(tabOf(clone.id, s), undefined)
+    assert.strictEqual(activeRepositoryId(s), a.id)
+    assert.strictEqual(selectedId(), a.id)
     assertInvariants(s)
+    assertNoCloneBookkeeping()
+  })
+
+  /** A | X with A focused and X marked missing (to clone it again). */
+  async function splitWithMissing(t: TestContext) {
+    const a = await h.addRepository(t, 'A')
+    const x = await h.addRepository(t, 'X')
+    await appStore._selectRepository(a)
+    await appStore._openRepositoryInSplit(x)
+    await appStore._focusWorkspacePane(paneIdOf(a.id))
+    await h.settle()
+    const missing = await appStore._updateRepositoryMissing(x, true)
+    await h.waitForRepositories(rs => rs.some(r => r.id === x.id && r.missing))
+    const tabOfX = tabOf(x.id)
+    assert.ok(tabOfX !== undefined)
+    return { a, x, missing, tabOfX, paneOfX: paneIdOf(x.id) }
+  }
+
+  it('cloning again takes over the missing repository tab and gives it back on failure', async t => {
+    const { x, missing, tabOfX, paneOfX } = await splitWithMissing(t)
+    const clones = stubCloneStore(t)
+
+    const again = appStore._cloneAgain(
+      'https://github.com/octo/x.git',
+      missing.path
+    )
+
+    // The select of the clone has run.
+    const clone = appStore['selectedRepository']
+    assert.ok(clone instanceof m.CloningRepository)
+    assert.strictEqual(tabOf(x.id), undefined, 'X has no tab while cloning')
+    assert.deepStrictEqual(tabOf(clone.id), {
+      ...tabOfX,
+      repositoryId: clone.id,
+    })
+
+    clones.finish(clone, false)
+    await again
+
+    const s = workspace()
+    assert.deepStrictEqual(tabOf(x.id, s), tabOfX)
+    assert.strictEqual(s.activePaneId, paneOfX)
+    assert.strictEqual(selectedId(), x.id)
+    assertInvariants(s)
+    assertNoCloneBookkeeping()
+  })
+
+  it('cloning again gives the tab back in place when it succeeds', async t => {
+    const { x, missing, tabOfX, paneOfX } = await splitWithMissing(t)
+    const clones = stubCloneStore(t)
+
+    const again = appStore._cloneAgain(
+      'https://github.com/octo/x.git',
+      missing.path
+    )
+    const clone = appStore['selectedRepository']
+    assert.ok(clone instanceof m.CloningRepository)
+    clones.finish(clone, true)
+    await again
+    await h.waitForRepositories(rs => rs.some(r => r.id === x.id && !r.missing))
+
+    const s = workspace()
+    assert.deepStrictEqual(tabOf(x.id, s), tabOfX)
+    assert.strictEqual(s.tabs.length, 2)
+    assert.strictEqual(s.activePaneId, paneOfX)
+    assert.strictEqual(selectedId(), x.id)
+    assertInvariants(s)
+    assertNoCloneBookkeeping()
   })
 
   it('removing a cloning repository removes its tab', async t => {
@@ -372,8 +790,8 @@ describe('AppStore workspace', () => {
     assert.strictEqual(s.tabs.length, 1)
     assert.strictEqual(activeRepositoryId(s), a.id)
     assert.strictEqual(selectedId(), a.id)
-    assert.strictEqual(appStore['cloneTabPaths'].has(clone.id), false)
     assertInvariants(s)
+    assertNoCloneBookkeeping()
   })
 
   it('the workspace is saved under promax.workspace.<slot> on every change', async t => {
@@ -403,6 +821,25 @@ describe('AppStore workspace', () => {
   function startFresh() {
     appStore['selectedRepository'] = null
     appStore['workspace'] = emptyWorkspace
+  }
+
+  /** Saves A | B with B's pane active, as a previous session left it. */
+  function seedSavedWorkspace(a: Repository, b: Repository) {
+    const saved = JSON.stringify({
+      version: 1,
+      tabs: [
+        { id: 'ta', repositoryId: a.id },
+        { id: 'tb', repositoryId: b.id },
+      ],
+      panes: [
+        { id: 'pa', tabId: 'ta' },
+        { id: 'pb', tabId: 'tb' },
+      ],
+      activePaneId: 'pb',
+      paneWidths: [0.5, 0.5],
+    })
+    localStorage.setItem(workspaceStorageKey(0), saved)
+    return saved
   }
 
   it('the workspace restores at startup and drops invalid entries', async t => {
@@ -486,6 +923,79 @@ describe('AppStore workspace', () => {
       assert.ok(width >= MinPaneFraction, `${width} >= ${MinPaneFraction}`)
     }
     assertInvariants(s)
+    appStore['updateRepositorySelectionAfterRepositoriesChanged']()
+  })
+
+  it('a selection made while the app loads does not overwrite the saved workspace', async t => {
+    await restartAtStartup()
+    const a = await h.addRepository(t, 'A')
+    const b = await h.addRepository(t, 'B')
+    const c = await h.addRepository(t, 'C')
+    await h.settle()
+    startFresh()
+    const saved = seedSavedWorkspace(a, b)
+
+    // A repositories update (or an open request) selects C before the
+    // workspace is restored.
+    await appStore._selectRepository(c)
+    assert.strictEqual(localStorage.getItem(workspaceStorageKey(0)), saved)
+
+    appStore['restoreWorkspace'](appStore['repositories'])
+    appStore['updateRepositorySelectionAfterRepositoriesChanged']()
+
+    const s = workspace()
+    assert.deepStrictEqual(
+      s.tabs.map(tab => tab.id),
+      ['ta', 'tb']
+    )
+    assert.strictEqual(activeRepositoryId(s), b.id)
+    assert.strictEqual(selectedId(), b.id, 'the selection follows the pane')
+  })
+
+  it('loadInitialState restores the saved workspace, then repairs the selection', async t => {
+    await restartAtStartup()
+    const a = await h.addRepository(t, 'A')
+    const b = await h.addRepository(t, 'B')
+    await h.settle()
+    startFresh()
+    seedSavedWorkspace(a, b)
+
+    // The account migration queues a repositories update. Let it arrive (and
+    // select a repository) before loadInitialState reads the repositories.
+    const store = h.repositoriesStore
+    const migrate = store.migrateAccountAssignments.bind(store)
+    let selectedBeforeRestore: number | undefined
+    t.mock.method(
+      store,
+      'migrateAccountAssignments',
+      async (...args: Parameters<typeof migrate>) => {
+        const delivered = new Promise<void>(resolve => {
+          const subscription = store.onDidUpdate(() => {
+            subscription.dispose()
+            resolve()
+          })
+        })
+        await migrate(...args)
+        await delivered
+        selectedBeforeRestore = appStore['selectedRepository']?.id
+      }
+    )
+    // Stop right after the workspace part: the rest needs the main process.
+    const stop = new Error('stop after the workspace part')
+    stubStoreMethod(t, 'updateResizableConstraints', () => {
+      throw stop
+    })
+
+    await assert.rejects(appStore.loadInitialState(), e => e === stop)
+
+    assert.strictEqual(selectedBeforeRestore, a.id, 'the update selected A')
+    const s = workspace()
+    assert.deepStrictEqual(
+      s.tabs.map(tab => tab.id),
+      ['ta', 'tb']
+    )
+    assert.strictEqual(activeRepositoryId(s), b.id)
+    assert.strictEqual(selectedId(), b.id)
   })
 
   it('a window slot other than 0 starts empty and clears its saved workspace', async t => {
@@ -581,30 +1091,32 @@ describe('AppStore workspace', () => {
       [a.id, c.id]
     )
     assert.strictEqual(tabOf(b.id)?.repositoryId, b.id)
+
+    // The active pane gives the selected instance itself.
+    const selected = appStore['selectedRepository']
+    const copy = new m.Repository(c.path, c.id, null, false, c.alias)
+    appStore['selectedRepository'] = copy
+    assert.strictEqual(appStore.getVisibleRepositories()[1], copy)
+    appStore['selectedRepository'] = selected
   })
 
-  it('a focus change keeps the branch protection refresh of another pane', async t => {
-    const { a, b } = await splitAB(t)
-    await h.settle()
+  const account = (
+    login: string,
+    endpoint = 'https://api.github.com',
+    apiType: AccountAPIType = 'dotcom'
+  ): Account =>
+    new m.Account(login, endpoint, apiType, `${login}-token`, [], '', 1, '')
 
-    const alice = new m.Account(
-      'alice',
-      'https://api.github.com',
-      'dotcom',
-      'alice-token',
-      [],
-      '',
-      1,
-      ''
-    )
-    const accounts = appStore['accounts']
-    appStore['accounts'] = [alice]
-    t.after(() => (appStore['accounts'] = accounts))
-    // B as published on GitHub.com with alice's account.
-    const published = new m.Repository(
-      b.path,
-      b.id,
-      m.gitHubRepoFixture({ owner: 'octo', name: 'b' }),
+  /** An instance of `r` published with the login's account at the endpoint. */
+  const publishedCopy = (
+    r: Repository,
+    login: string,
+    endpoint?: string
+  ): Repository =>
+    new m.Repository(
+      r.path,
+      r.id,
+      m.gitHubRepoFixture({ owner: 'octo', name: `repo-${r.id}`, endpoint }),
       false,
       null,
       null,
@@ -614,10 +1126,16 @@ describe('AppStore workspace', () => {
       {},
       null,
       false,
-      b.gitDir,
+      r.gitDir,
       undefined,
-      'alice'
+      login
     )
+
+  /**
+   * Makes the branch protection refresh of `published` reach the API stub,
+   * which waits in `fetchRepoRuleset` until `resolveRuleset`.
+   */
+  function stubBranchProtectionApi(t: TestContext, published: Repository) {
     stubStoreMethod(t, 'isCurrentAssociation', () => true)
     const gitStore = appStore['gitStoreCache'].get(published)
     const validTip = {
@@ -649,16 +1167,36 @@ describe('AppStore workspace', () => {
           fetchRepoRulesForBranch: async () => [
             { ruleset_id: 7, type: m.APIRepoRuleType.PullRequest },
           ],
+          // A signed-in account also subscribes to Alive notifications.
+          getAliveWebSocketURL: async () => null,
+          getAliveDesktopChannel: async () => null,
         } as unknown as InstanceType<typeof m.API>)
     )
+    return {
+      requested,
+      resolveRuleset: () =>
+        resolveRuleset({ id: 7, current_user_can_bypass: 'never' }),
+    }
+  }
+
+  it('a focus change keeps the branch protection refresh of another pane', async t => {
+    const { a, b } = await splitAB(t)
+    await h.settle()
+
+    const alice = account('alice')
+    const accounts = appStore['accounts']
+    appStore['accounts'] = [alice]
+    t.after(() => (appStore['accounts'] = accounts))
+    const published = publishedCopy(b, 'alice')
+    const api = stubBranchProtectionApi(t, published)
 
     const refreshing = appStore['refreshBranchProtectionState'](published)
-    await requested
+    await api.requested
     // Focus pane A (a repository with no GitHub repository) while B's
     // refresh waits for its ruleset.
     await appStore._focusWorkspacePane(paneIdOf(a.id))
     assert.strictEqual(selectedId(), a.id)
-    resolveRuleset({ id: 7, current_user_can_bypass: 'never' })
+    api.resolveRuleset()
     await refreshing
 
     const { changesState } = appStore['repositoryStateCache'].get(published)
@@ -672,24 +1210,53 @@ describe('AppStore workspace', () => {
     // The UI gets the rulesets of the selected repository's account: none for
     // A, B's once B (as published) is selected.
     assert.strictEqual(appStore.getState().cachedRepoRulesets.size, 0)
+    const selected = appStore['selectedRepository']
     appStore['selectedRepository'] = published
     assert.deepStrictEqual(
       [...appStore.getState().cachedRepoRulesets.keys()],
       [7]
     )
+    appStore['selectedRepository'] = selected
+  })
+
+  it('signing out discards a branch protection refresh still running', async t => {
+    const { a, b } = await splitAB(t)
+    // The selected repository (A) has no account.
+    await appStore._focusWorkspacePane(paneIdOf(a.id))
+    await h.settle()
+    const alice = account('alice')
+    const published = publishedCopy(b, 'alice')
+    const api = stubBranchProtectionApi(t, published)
+    const accountsStore = appStore['accountsStore']
+    await accountsStore.addAccount(alice)
+    assert.deepStrictEqual(
+      appStore['accounts'].map(x => x.login),
+      ['alice']
+    )
+
+    const refreshing = appStore['refreshBranchProtectionState'](published)
+    await api.requested
+    await accountsStore.removeAccount(alice)
+    assert.deepStrictEqual(appStore['accounts'], [])
+    api.resolveRuleset()
+    await refreshing
+
+    // The result belongs to an account that is gone: it is dropped, and the
+    // signed-out account's rulesets are not brought back.
+    const { changesState } = appStore['repositoryStateCache'].get(published)
+    assert.strictEqual(changesState.currentBranchProtected, false)
+    assert.strictEqual(
+      changesState.currentRepoRulesInfo.pullRequestRequired,
+      false
+    )
+    assert.strictEqual(
+      appStore['cachedRepoRulesets'].has(m.getAccountKey(alice)),
+      false
+    )
   })
 
   it('only signing out drops the cached rulesets of an account', () => {
-    const alice = new m.Account(
-      'alice',
-      'https://api.github.com',
-      'dotcom',
-      'alice-token',
-      [],
-      '',
-      1,
-      ''
-    )
+    const alice = account('alice')
     appStore['accounts'] = [alice]
     appStore['cachedRepoRulesets'].set(m.getAccountKey(alice), new Map())
     const before = appStore['cachedRepoRulesets'].get(m.getAccountKey(alice))
@@ -704,6 +1271,51 @@ describe('AppStore workspace', () => {
     appStore['accounts'] = []
     appStore['dropRepoRulesetsOfSignedOutAccounts']()
     assert.strictEqual(appStore['cachedRepoRulesets'].size, 0)
+  })
+
+  it('keeps the rulesets of the same login on two endpoints apart', async t => {
+    const a = await h.addRepository(t, 'A')
+    const b = await h.addRepository(t, 'B')
+    const onDotCom = account('alice')
+    const onEnterprise = account(
+      'alice',
+      'https://ghe.example.com/api/v3',
+      'enterprise'
+    )
+    const accounts = appStore['accounts']
+    appStore['accounts'] = [onDotCom, onEnterprise]
+    t.after(() => (appStore['accounts'] = accounts))
+    const dotComRepository = publishedCopy(a, 'alice')
+    const enterpriseRepository = publishedCopy(
+      b,
+      'alice',
+      'https://ghe.example.com/api/v3'
+    )
+    const selected = appStore['selectedRepository']
+    const rulesetIds = (repository: Repository) => {
+      appStore['selectedRepository'] = repository
+      return [...appStore.getState().cachedRepoRulesets.keys()]
+    }
+    const ruleset = (id: number): IAPIRepoRuleset => ({
+      id,
+      current_user_can_bypass: 'never',
+    })
+
+    appStore['selectedRepository'] = dotComRepository
+    appStore._updateCachedRepoRulesets([ruleset(1)])
+    assert.deepStrictEqual(rulesetIds(enterpriseRepository), [])
+    appStore._updateCachedRepoRulesets([ruleset(2)])
+
+    assert.deepStrictEqual(rulesetIds(dotComRepository), [1])
+    assert.deepStrictEqual(rulesetIds(enterpriseRepository), [2])
+
+    // Signing out the enterprise alice keeps the GitHub.com alice's rulesets.
+    appStore['accounts'] = [onDotCom]
+    appStore['dropRepoRulesetsOfSignedOutAccounts']()
+    assert.deepStrictEqual(rulesetIds(dotComRepository), [1])
+    assert.deepStrictEqual(rulesetIds(enterpriseRepository), [])
+
+    appStore['selectedRepository'] = selected
   })
 
   /** A Repository instance of `r` marked missing (as a stale selection holds it). */
@@ -830,6 +1442,48 @@ describe('AppStore workspace', () => {
     assert.strictEqual(s.activePaneId, paneOfA)
     assert.strictEqual(paneOf(b.id, s)?.id, paneOfB)
     assert.strictEqual(selectedId(), a.id)
+    assertInvariants(s)
+  })
+
+  it('moving the worktree of a pane onto a repository in the list replaces its tab', async t => {
+    const a = await h.addRepository(t, 'A')
+    const main = await m.setupEmptyRepository(t)
+    await m.makeCommit(main, {
+      entries: [{ path: 'README.md', contents: 'Hello' }],
+    })
+    const worktreePath = join(await m.createTempDirectory(t), 'wt')
+    await m.addWorktree(main, worktreePath, { createBranch: 'wt' })
+    const newPath = `${worktreePath}-moved`
+    const worktree = await h.repositoriesStore.addRepository(
+      worktreePath,
+      main.resolvedGitDir
+    )
+    // A repository already listed at the new path: the move switches to it.
+    const existing = await h.repositoriesStore.addRepository(
+      newPath,
+      main.resolvedGitDir
+    )
+    await h.waitForRepositories(
+      rs =>
+        rs.some(r => r.id === worktree.id) && rs.some(r => r.id === existing.id)
+    )
+    const b = appStore['repositories'].find(r => r.id === worktree.id)!
+    await appStore._selectRepository(a)
+    await appStore._openRepositoryInSplit(b)
+    await h.settle()
+    const tabOfB = tabOf(b.id)!
+    const paneOfB = paneIdOf(b.id)
+
+    await appStore._moveWorktree(b, worktreePath, newPath)
+
+    const s = workspace()
+    assert.strictEqual(tabOf(b.id, s), undefined)
+    assert.deepStrictEqual(tabOf(existing.id, s), {
+      ...tabOfB,
+      repositoryId: existing.id,
+    })
+    assert.strictEqual(paneOf(existing.id, s)?.id, paneOfB)
+    assert.strictEqual(selectedId(), existing.id)
     assertInvariants(s)
   })
 })
