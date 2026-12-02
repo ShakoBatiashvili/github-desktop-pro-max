@@ -44,10 +44,13 @@ export const MaxPanes = 3
  */
 export const MinPaneFraction = 0.15
 
-/** A workspace with no tabs, no panes and nothing focused. */
-export const emptyWorkspace: IWorkspaceState = {
-  tabs: [],
-  panes: [],
+/**
+ * A workspace with no tabs, no panes and nothing focused. It is shared (the
+ * reducers return it as it is), so it is frozen, arrays included.
+ */
+export const emptyWorkspace: IWorkspaceState = Object.freeze({
+  tabs: Object.freeze([]),
+  panes: Object.freeze([]),
   activePaneId: null,
-  paneWidths: [],
-}
+  paneWidths: Object.freeze([]),
+})

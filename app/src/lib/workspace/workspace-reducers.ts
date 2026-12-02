@@ -231,11 +231,12 @@ export function showTabInActivePane(
 }
 
 /**
- * Removes the tab. The pane that showed it switches to the nearest tab of the
- * strip that no other pane shows (the next one when the distance is equal), or
- * closes when there is none. When the closed pane was active, focus moves to
- * the pane on its right, else on its left. Closing the last tab yields the
- * empty workspace. Unknown tabs change nothing.
+ * Removes the tab. The pane that showed it switches to the next tab of the
+ * strip that no other pane shows (the first one to the right of the closed tab,
+ * else the first one to its left), or closes when there is none. When the
+ * closed pane was active, focus moves to the pane on its right, else on its
+ * left. Closing the last tab yields the empty workspace. Unknown tabs change
+ * nothing.
  */
 export function closeTab(s: IWorkspaceState, tabId: TabId): IWorkspaceState {
   const index = s.tabs.findIndex(tab => tab.id === tabId)
@@ -257,21 +258,21 @@ export function closeTab(s: IWorkspaceState, tabId: TabId): IWorkspaceState {
     s.panes.filter((_, i) => i !== paneIndex).map(pane => pane.tabId)
   )
 
-  // `s.tabs` still holds the closed tab, so that distances are measured from it.
-  for (let distance = 1; distance < s.tabs.length; distance++) {
-    for (const candidate of [
-      s.tabs[index + distance],
-      s.tabs[index - distance],
-    ]) {
-      if (candidate !== undefined && !shownElsewhere.has(candidate.id)) {
-        return {
-          ...s,
-          tabs,
-          panes: s.panes.map((pane, i) =>
-            i === paneIndex ? { ...pane, tabId: candidate.id } : pane
-          ),
-        }
-      }
+  // The first free tab to the right of the closed one, else the first free tab
+  // to the left (scanning away from it). `s.tabs` still holds the closed tab.
+  const rightOfClosed = s.tabs.slice(index + 1)
+  const leftOfClosed = s.tabs.slice(0, index).reverse()
+  const replacement = [...rightOfClosed, ...leftOfClosed].find(
+    tab => !shownElsewhere.has(tab.id)
+  )
+
+  if (replacement !== undefined) {
+    return {
+      ...s,
+      tabs,
+      panes: s.panes.map((pane, i) =>
+        i === paneIndex ? { ...pane, tabId: replacement.id } : pane
+      ),
     }
   }
 

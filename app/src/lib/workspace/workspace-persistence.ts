@@ -134,7 +134,10 @@ function repair(
   }
 }
 
-/** The saved widths if they are usable for `count` panes (normalized), else equal fractions. */
+/**
+ * The saved widths if they are usable for `count` panes (normalized), else
+ * equal fractions.
+ */
 function repairWidths(widths: unknown, count: number): ReadonlyArray<number> {
   if (
     !Array.isArray(widths) ||
@@ -144,5 +147,9 @@ function repairWidths(widths: unknown, count: number): ReadonlyArray<number> {
     return equalPaneWidths(count)
   }
 
-  return normalizePaneWidths(widths)
+  // Widths of wildly different magnitudes can underflow to 0 when normalized.
+  const normalized = normalizePaneWidths(widths)
+  return normalized.every(width => width > 0)
+    ? normalized
+    : equalPaneWidths(count)
 }

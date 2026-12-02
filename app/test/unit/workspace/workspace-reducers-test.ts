@@ -142,6 +142,13 @@ describe('emptyWorkspace', () => {
     assertInvariants(emptyWorkspace)
   })
 
+  it('is frozen, arrays included, because every reducer may return it as it is', () => {
+    assert.ok(Object.isFrozen(emptyWorkspace))
+    assert.ok(Object.isFrozen(emptyWorkspace.tabs))
+    assert.ok(Object.isFrozen(emptyWorkspace.panes))
+    assert.ok(Object.isFrozen(emptyWorkspace.paneWidths))
+  })
+
   it('has a limit of 3 panes and a minimum pane fraction of 0.15', () => {
     assert.strictEqual(MaxPanes, 3)
     assert.strictEqual(MinPaneFraction, 0.15)
@@ -497,10 +504,11 @@ describe('closeTab', () => {
     assert.deepStrictEqual(paneIdsOf(next), ['p1', 'p2', 'p3'])
   })
 
-  it('takes the nearest free tab in either direction, the next one on a tie', () => {
-    // B is closed; C and D are shown in other panes, so A (one step to the
-    // left) is nearer than E (three steps to the right).
-    const nearer = ws(
+  it('takes the first free tab to the right of the closed one, else the first free tab to the left', () => {
+    // B is closed; C and D are shown in other panes, so E is the first free
+    // tab to the right. A is nearer (one step, against three), but the rule is
+    // directional: right first, whatever the distance.
+    const rightFirst = ws(
       ['A', 'B', 'C', 'D', 'E'],
       [
         ['p1', 'B'],
@@ -508,14 +516,31 @@ describe('closeTab', () => {
         ['p3', 'D'],
       ]
     )
-    assert.deepStrictEqual(paneTabIdsOf(ok(closeTab(nearer, 'B'))), [
-      'A',
+    assert.deepStrictEqual(paneTabIdsOf(ok(closeTab(rightFirst, 'B'))), [
+      'E',
       'C',
       'D',
     ])
 
-    // C is closed; A and E are both two steps away: the next one wins.
-    const tie = ws(
+    // C is closed and A and B are free on its left, nothing is free on its
+    // right (D and E are shown in other panes): the first free tab to the
+    // left, scanning away from C, is B.
+    const leftFallback = ws(
+      ['A', 'B', 'C', 'D', 'E'],
+      [
+        ['p1', 'C'],
+        ['p2', 'D'],
+        ['p3', 'E'],
+      ]
+    )
+    assert.deepStrictEqual(paneTabIdsOf(ok(closeTab(leftFallback, 'C'))), [
+      'B',
+      'D',
+      'E',
+    ])
+
+    // C is closed; A and E are free, both two steps away: right wins.
+    const bothSides = ws(
       ['A', 'B', 'C', 'D', 'E'],
       [
         ['p1', 'C'],
@@ -523,7 +548,7 @@ describe('closeTab', () => {
         ['p3', 'D'],
       ]
     )
-    assert.deepStrictEqual(paneTabIdsOf(ok(closeTab(tie, 'C'))), [
+    assert.deepStrictEqual(paneTabIdsOf(ok(closeTab(bothSides, 'C'))), [
       'E',
       'B',
       'D',
