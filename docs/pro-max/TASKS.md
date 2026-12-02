@@ -78,6 +78,8 @@ Phase 1 is test-first at project level: Task 1 writes a static preflight that fa
 
 **Files:** Modify: `app/package.json`, `package.json`, `script/dist-info.ts`, `app/src/cli/main.ts`, every `app/src/**` file containing `Desktop Plus` (92 occurrences; list with `git grep -n "Desktop Plus" -- app/src`), `app/src/ui/acknowledgements/acknowledgements.tsx`, `app/src/main-process/squirrel-updater.ts` (Windows shim names), `app/static/linux/*`.
 
+**Also owns:** renaming tracked files whose names contain the old product name (for example `app/static/darwin/desktop-plus-cli.sh`) together with every reference to them. Leave to later tasks the lines they own: schemes (Task 3), keychain/secure-store prefixes (Task 4), OAuth/api.ts (Task 5), updater/release notes/`changelog.json`/update URLs (Task 6), `migrate-config-dir.ts` (Task 7), logos (Task 8), README/NOTICE/`.github/**` (Task 10).
+
 **Interfaces:** Consumes: Task 1 preflight. Produces: `productName` `GitHub Desktop Pro Max`, `bundleID`, package `name` `github-desktop-pro-max`, `desktopName` removed (Linux only), `author` `{name: "Shako Batiashvili"}` with no email and no URL pointing at Plus, repository URL `https://github.com/ShakoBatiashvili/github-desktop-pro-max.git`.
 
 - [ ] **Step 1:** Update package metadata as above, including the root `name` and `packages[""].name` fields in `package-lock.json` and `app/package-lock.json` (edit by hand; do not run `npm install`); `getExecutableName()` returns `github-desktop-pro-max` on macOS.
@@ -127,6 +129,8 @@ Phase 1 is test-first at project level: Task 1 writes a static preflight that fa
 
 **Files:** Modify: `app/src/main-process/main.ts` (auto-updater setup near lines 733-762), `app/src/main-process/squirrel-updater.ts`, `app/src/ui/lib/update-store.ts`, `app/src/ui/banners/update-available.tsx` and callers, `script/dist-info.ts` (`getUpdatesURL`), `app/src/lib/release-notes.ts` (changelog fetch from `central.github.com`), `app/src/lib/stats/*` (confirm no network upload), menu items "Check for Updates".
 
+**Also:** replace `changelog.json` with the smallest structure `script/validate-changelog.ts` and the app still accept (its upstream release notes credit Plus's author and would hit the preflight author rule); delete the now-orphaned `script/changelog/**`, `script/pr-api.ts` and `script/sh.ts` if nothing else uses them (check with `git grep`); remove `draft-release:format` and other npm scripts that only served release drafting.
+
 **Also:** remove `DESKTOP_E2E_UPDATES_URL=http://127.0.0.1:51789/update` from the `test:e2e:*` scripts in `package.json`, delete `app/test/e2e/mock-update-server.ts` and any e2e or unit spec that exists only to test updating.
 
 **Interfaces:** Produces: `UpdateStore.checkForUpdates(...)` resolves without any network request and the UI never shows update banners; the "Check for Updates" menu item is removed; `getUpdatesURL()` and `__UPDATES_URL__` are removed; the release-notes fetch returns an empty list without a request; stats are never posted (confirm by reading `stats-store.ts`; if an upload path exists, delete it).
@@ -175,7 +179,7 @@ Phase 1 is test-first at project level: Task 1 writes a static preflight that fa
 
 ### Task 10: README and NOTICE
 
-**Files:** Create/replace: `README.md`, `NOTICE.md`; Modify: keep `LICENSE`.
+**Files:** Create/replace: `README.md`, `NOTICE.md`; Modify: keep `LICENSE`; also clean the remaining `.github/**` (delete CI-only files such as `setup-ci-environment`, the codeql config, `aw` lock files and `dependabot.yml`; rewrite or delete issue templates so none names Desktop Plus), and update stale references to deleted files in README, `.github` agents and skills.
 
 **Interfaces:** Produces: README (what it is, requirements, how to build on macOS, how isolation works, how to sync with `upstream` and `plus`, link to `docs/pro-max/PLAN.md`); NOTICE crediting GitHub Desktop (Copyright GitHub, Inc., MIT) and Desktop Plus (MIT) and stating that GitHub's name and logos are not licensed under MIT.
 
@@ -190,7 +194,7 @@ Phase 1 is test-first at project level: Task 1 writes a static preflight that fa
 - Produces: `script/pro-max/run-isolated.sh <command...>` exports `HOME`, `XDG_CONFIG_HOME` to a fresh temp dir and `PROMAX_IMPORT_SOURCE` to the fixture, and refuses to run if `npm run preflight` fails.
 - Produces: `script/pro-max/verify-coexistence.sh` implementing spec checks (a)-(f): (a) import unit tests pass; (b) `lsregister -dump` snapshot of the `x-github-client` and `github-mac` handlers taken before and after launch must be identical; (c) with `--log-net-log=<tmp>` a full launch shows no request to `central.github.com` or `desktop-plus.org`; (d) both apps can run together (skipped with a note if the real app is not running); (e) attribute-only `security find-generic-password -s "GitHub Desktop - ..."`-style checks show no new or modified GitHub or Plus items; (f) real-profile directory hash only if `GitHub Desktop` is not running, otherwise print `skipped: GitHub Desktop running`.
 
-- [ ] **Step 1:** `npm run preflight` must exit 0; fix any remaining hit by fixing the source, not the allowlist (the allowlist may only contain the entries listed in Task 1).
+- [ ] **Step 1:** First extend the preflight so it also applies its rules to each tracked file's **path** (file and directory names such as `desktop-plus-cli.sh`, `desktop-plus-logo.ts`), with a test; then `npm run preflight` must exit 0; fix any remaining hit by fixing the source or renaming the file, not the allowlist (the allowlist may only contain the entries listed in Task 1).
 - [ ] **Step 2:** Write the wrapper scripts and wire the guard into the package scripts.
 - [ ] **Step 3: First launch, isolated:** run the unpackaged e2e launch test through the wrapper (`npm run test:e2e:unpackaged` after the guard, or the narrowest equivalent). Capture the `lsregister` before/after snapshots and the net-log.
 - [ ] **Step 4:** Run `verify-coexistence.sh`; write results to `docs/pro-max/PROGRESS.md`. Commit `feat: preflight gate, isolated launch tooling and coexistence verification`; tag `promax-p1`; push.
