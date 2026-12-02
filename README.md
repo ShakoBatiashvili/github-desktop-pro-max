@@ -21,13 +21,13 @@ touching the other's links, sign-ins or data.
 ## Status
 
 Phases 2 to 4 are **planned and not built**. The workspace features below do not exist in the
-code yet, and Task 11 (the isolated-launch gate) has not been run, so the app has never been
-started, signed in to GitHub or checked on a device.
+code yet. The tooling of Task 11 (the isolated-launch gate) is written, but its live runs have
+not happened, so the app has never been started, signed in to GitHub or checked on a device.
 
 | Phase | What | Status |
 | --- | --- | --- |
 | 0. Base | Desktop Plus merged onto GitHub Desktop 3.7.1; type checks, lint and unit tests recorded in [`docs/pro-max/BASES.md`](docs/pro-max/BASES.md) | Merged and baseline recorded |
-| 1. Identity and isolation | Own name, bundle ID, URL schemes, keychain names, OAuth App, original icon, no auto-update or telemetry, restricted repository import, macOS only | Done in source; the first isolated launch and coexistence checks (Task 11) are pending |
+| 1. Identity and isolation | Own name, bundle ID, URL schemes, keychain names, OAuth App, original icon, no auto-update or telemetry, restricted repository import, macOS only | Done in source; the preflight guard, the isolated-launch wrapper and the coexistence verifier are written but have not been run, so the first isolated launch and the coexistence checks (Task 11) are pending |
 | 2. Workspace | Tabs, one to three split panes, live refresh of visible repositories, background badges | Planned |
 | 3. Multi-window | A repository open in several windows, moving tabs between windows | Planned |
 | 4. Design pass | Visual design of the new surfaces (tab bar, pane header), checked against reference apps | Planned |
@@ -82,13 +82,26 @@ it, Phase 1 changed:
 ## Build and run on macOS
 
 > [!WARNING]
-> **Build or launch nothing until Task 11 has landed.** A stock Desktop Plus build registers GitHub
-> Desktop's own URL schemes and would take over its links. The Pro Max source no longer does, but
-> that has not been confirmed on a running app. Task 11 adds a preflight guard to the build, start
-> and end-to-end scripts and an isolated-launch wrapper (`script/pro-max/run-isolated.sh`, with a
-> temporary `--user-data-dir`, a fake `HOME` and `XDG_CONFIG_HOME`, and the importer pointed at a
-> fixture). Until the wrapper exists, run only the static commands below. From then on every
-> launch, including the first one that tests the gate itself, goes through the wrapper.
+> **Nothing has been built or launched yet, and the first launch has not been cleared.** A stock
+> Desktop Plus build registers GitHub Desktop's own URL schemes and would take over its links. The
+> Pro Max source no longer does, but that has not been confirmed on a running app.
+>
+> - `start`, `start:prod`, `build:dev`, `build:prod`, `package` and every `test:e2e*` script in
+>   `package.json` now run `npm run preflight` first and stop if it fails.
+> - A launch for testing goes through `script/pro-max/run-isolated.sh <command>`: it runs the
+>   preflight, then runs the command with `HOME` and `XDG_CONFIG_HOME` in a fresh temporary
+>   directory and `PROMAX_IMPORT_SOURCE` pointing at a copy of the fake profile in
+>   `script/pro-max/fixtures`, and removes the directory afterwards (`PROMAX_KEEP_TMP=1` keeps it).
+>   It launches nothing by itself, and a launch still needs its own temporary `--user-data-dir`
+>   (the end-to-end fixtures set one). Where Electron puts its files under the temporary `HOME`
+>   is one of the things the first isolated launch has to confirm.
+> - `script/pro-max/verify-coexistence.sh` checks the result against the real machine (URL scheme
+>   registrations, net-log, keychain item attributes, running processes, and the metadata of GitHub
+>   Desktop's profile while it is closed). It reads only, and it must be run from your own shell.
+>
+> **The wrapper and the verifier are written and checked statically only (shell syntax, and their
+> parsing against made-up data). Neither has been run against the real machine, and no launch has
+> been made through the wrapper.** Task 11's live part does that; until it reports, launch nothing.
 
 Static checks that never start the app:
 
@@ -105,8 +118,9 @@ npm run preflight                       # scan tracked files for GitHub Desktop 
 `npm run preflight` fails when the tree contains a URL scheme, bundle ID, host, name or hardcoded
 OAuth credential belonging to GitHub Desktop or Desktop Plus. It only reads files.
 
-Once Task 11's wrapper exists, building and running goes through it (these commands exist in
-`package.json` today, but must not be run yet):
+These commands exist in `package.json`, each guarded by the preflight. Nothing has been run with
+them yet; the first run goes through `script/pro-max/run-isolated.sh` (for example
+`script/pro-max/run-isolated.sh npm run test:e2e:unpackaged`), and so does every later launch:
 
 1. **Development:** `npm ci`, then `npm run build:dev` (webpack plus `script/build.ts`, into `out/`
    and `dist/`), then `npm start` (launches the built development app and compiles renderer
@@ -128,7 +142,7 @@ Updating is manual: pull and rebuild. There is no auto-update.
 ## Coexisting with GitHub Desktop
 
 Everything below is set in the source and covered by unit tests and the preflight scan. None of
-it has been observed in a running app yet; Task 11 does that.
+it has been observed in a running app yet; the live part of Task 11 does that.
 
 | Concern | How Pro Max keeps its own |
 | --- | --- |
@@ -169,7 +183,7 @@ observed in a real launch yet.
   there is nothing to import from.
 - **Development, unpackaged, test and `--user-data-dir` launches** never use GitHub Desktop's real
   data folder unless `PROMAX_IMPORT_SOURCE` names a profile folder explicitly (that is how the
-  tests, and the planned isolated tooling, use a fixture). A `PROMAX_IMPORT_SOURCE` that is the
+  tests and `script/pro-max/run-isolated.sh` use a fixture). A `PROMAX_IMPORT_SOURCE` that is the
   real GitHub Desktop profile in any spelling (different letter case, a symlink) counts as the real
   profile, so GitHub Desktop must be closed for it. A fixture elsewhere is imported even while
   GitHub Desktop is open, but it must not overlap the app's own user-data folder: the importer
