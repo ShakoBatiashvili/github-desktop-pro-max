@@ -51,8 +51,8 @@ body:
       label: Log files
       description:
         Attach a log file from a day you experienced the issue. To open the log
-        folder, choose `Help` > `Show Logs`. Remove tokens and other secrets
-        first.
+        folder, choose `Help` > `Show Logs in Finder`. Remove tokens and other
+        secrets first.
   - type: textarea
     id: screenshots
     attributes:

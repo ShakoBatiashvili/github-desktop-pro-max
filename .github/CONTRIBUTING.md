@@ -24,8 +24,8 @@ tree) and what is planned.
 
 Open an issue in this repository and fill in the bug report template. A good report says what you
 did, what you expected and what happened, and includes the app version, your macOS version and
-the log files from **Help** > **Show Logs**. Remove tokens and other secrets from anything you
-attach.
+the log files from **Help** > **Show Logs in Finder**. Remove tokens and other secrets from
+anything you attach.
 
 ### Suggesting enhancements
 
