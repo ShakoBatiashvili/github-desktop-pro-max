@@ -1,29 +1,44 @@
-# Developer OAuth App
+# OAuth App
 
-Because GitHub Desktop uses [OAuth web application flow](https://developer.github.com/v3/oauth/#web-application-flow)
-to interact with the GitHub API and perform actions on behalf of a user, it
-needs to be bundled with a Client ID and Secret.
+GitHub Desktop Pro Max uses the [OAuth web application flow](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#web-application-flow)
+to sign in to GitHub on behalf of a user, so a build needs the Client ID and
+Secret of an OAuth App. **No Client ID or secret is bundled with the source
+code.** You register your own OAuth App and the build reads its credentials from
+a git-ignored file.
 
-For external contributors, we have bundled a developer OAuth application
-with the Desktop application so that you can complete the sign in flow locally
-without needing to configure your own application.
+## Register the OAuth App
 
-These are listed in [app/app-info.ts](https://github.com/desktop/desktop/blob/85cf9dbae5055cc4f0de9fb4f7046cd32607e877/app/app-info.ts#L9-L10).
+On GitHub, go to Settings > Developer settings > OAuth Apps > New OAuth App.
 
-**DO NOT TRUST THIS CLIENT ID AND SECRET! THIS IS ONLY FOR TESTING PURPOSES!!**
+ - **Authorization callback URL:** `x-github-desktop-pro-max-auth://oauth`. This
+   one callback is used by development and production builds alike, so a single
+   OAuth App is enough.
+ - Leave "Allow wildcard matching" and "Enable Device Flow" unchecked.
+ - Leave "Expire user access tokens" unchecked: the app requests plain
+   long-lived tokens (see "Short-lived credentials" below).
 
-The limitation with this developer application is that **this will not work
-with GitHub Enterprise**. You will see  sign-in will fail on the OAuth callback
-due to the credentials not being present there.
+## Provide the Client ID and Secret
 
-## Provide your own Client ID and Secret
-
-The OAuth client ID and Client Secret are bundled into the application with
-webpack. If you want to provide your own Client ID and Client Secret, set these
-environment variables:
+The OAuth client ID and client secret are bundled into the application with
+webpack. `app/app-info.ts` reads them at build time from `.env.local` in the
+repository root (git-ignored; `.env.example` shows the format) or from the
+environment, which wins over the file:
 
  - `DESKTOP_OAUTH_CLIENT_ID`
  - `DESKTOP_OAUTH_CLIENT_SECRET`
+
+There are no fallback values: a missing value becomes the empty string, the app
+logs a warning at startup, and GitHub OAuth sign-in cannot work. Signing in with
+a personal access token does not need an OAuth App.
+
+**A built app contains the client secret** (`__OAUTH_SECRET__` is inlined into
+the JavaScript bundles). Never distribute or upload `out/`, `dist/` or a built
+`.app`.
+
+OAuth sign-in for Bitbucket, GitLab, Codeberg and Gitea is shown as unavailable,
+because no OAuth apps are registered for them. The build accepts
+`DESKTOP_OAUTH_CLIENT_ID_<PROVIDER>` and `DESKTOP_OAUTH_CLIENT_SECRET_<PROVIDER>`
+(`BITBUCKET`, `GITLAB`, `CODEBERG`, `GITEA`) to enable one.
 
 ## Repository account assignments
 
@@ -185,6 +200,14 @@ Desktop retains the identity but cannot verify account attribution until sign-in
 repository author-email rules still apply.
 
 ## Short-lived credentials (preview)
+
+> **Pro Max:** `enableShortLivedTokens()` returns `false` and
+> `shouldRequestShortLivedTokens()` resolves `false` without any network call, so
+> new GitHub.com sign-ins request plain long-lived tokens, matching an OAuth App
+> with "Expire user access tokens" unchecked. The renewal code described below
+> stays in the tree so that expiring tokens can be switched on later, together
+> with the checkbox, once it can be tested against live GitHub. The rest of this
+> section describes that code as inherited from upstream.
 
 Development builds and builds started with `GITHUB_DESKTOP_PREVIEW_FEATURES=1`
 request `offline_access` in addition to Desktop's existing OAuth scopes for
