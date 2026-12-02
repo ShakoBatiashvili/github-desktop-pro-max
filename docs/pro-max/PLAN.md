@@ -185,6 +185,9 @@ Order matters: T1.1 to T1.8 are code changes only; T1.9 is the gate; only then d
 1. **A GitHub OAuth App**, created whenever you like (about 2 minutes): GitHub > Settings > Developer settings > OAuth Apps > New.
    Homepage URL: `https://github.com/ShakoBatiashvili/github-desktop-pro-max`. Authorization callback URL:
    `x-github-desktop-pro-max-auth://oauth` (the **one** callback is used by dev and production builds, so a single app is enough).
+   Leave "Allow wildcard matching" and "Enable Device Flow" unchecked, and leave **"Expire user access tokens" unchecked** for v1:
+   upstream's default path uses long-lived tokens, and the expiring-token path is gated behind a `central.github.com` rollout flag
+   that T1.6 removes. The code can handle refresh tokens, so this can be switched on later once it can be tested against live GitHub.
    Then put `DESKTOP_OAUTH_CLIENT_ID` and `DESKTOP_OAUTH_CLIENT_SECRET` in `github-desktop-pro-max/.env.local`
    (`.env.example` shows the format; `.env*` is git-ignored). Without them everything else is built and tested; only live
    GitHub sign-in is unverified.
