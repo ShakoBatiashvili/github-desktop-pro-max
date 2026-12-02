@@ -41,9 +41,9 @@ const toPosixPath = (path: string) => path.split(sep).join('/')
 /** Same heuristic git uses: a NUL byte in the first 8000 bytes. */
 const looksBinary = (buffer: Buffer) => buffer.subarray(0, 8000).includes(0)
 
-async function listTrackedFiles() {
+async function listTrackedFiles(root: string) {
   const { stdout } = await execFileAsync('git', ['ls-files', '-z'], {
-    cwd: repositoryRoot,
+    cwd: root,
     maxBuffer: 256 * 1024 * 1024,
   })
   return stdout.split('\0').filter(path => path.length > 0)
@@ -55,10 +55,11 @@ async function listTrackedFiles() {
  * binaries, and `'binary'` when `reportBinary` is set and the file is binary.
  */
 async function readTextFile(
+  root: string,
   path: string,
   reportBinary = false
 ): Promise<IPreflightFile | 'binary' | undefined> {
-  const absolutePath = join(repositoryRoot, path)
+  const absolutePath = join(root, path)
 
   try {
     if (!(await lstat(absolutePath)).isFile()) {
@@ -104,15 +105,24 @@ async function findInfoPlists(directory: string): Promise<string[]> {
   return found
 }
 
-async function main() {
+/**
+ * Runs the preflight on the git repository at `root`, writing what it finds
+ * with `log` (and unscannable files with `logError`), and returns the exit
+ * code: 0 when there is nothing to report, 1 otherwise.
+ */
+export async function runPreflight(
+  root: string,
+  log: (line: string) => void = console.log,
+  logError: (line: string) => void = console.error
+): Promise<number> {
   const files: IPreflightFile[] = []
-  const trackedPaths = await listTrackedFiles()
+  const trackedPaths = await listTrackedFiles(root)
 
   for (const path of trackedPaths) {
     if (lockfileNames.has(basename(path))) {
       continue
     }
-    const file = await readTextFile(path)
+    const file = await readTextFile(root, path)
     if (file !== undefined && file !== 'binary') {
       files.push(file)
     }
@@ -122,10 +132,10 @@ async function main() {
   // Built plists are the final word on which URL schemes and bundle IDs ship.
   // A binary plist cannot be scanned, so it fails the check rather than pass.
   const unscannable: string[] = []
-  const plistPaths = await findInfoPlists(join(repositoryRoot, 'dist'))
+  const plistPaths = await findInfoPlists(join(root, 'dist'))
   for (const plistPath of plistPaths) {
-    const path = toPosixPath(relative(repositoryRoot, plistPath))
-    const file = await readTextFile(path, true)
+    const path = toPosixPath(relative(root, plistPath))
+    const file = await readTextFile(root, path, true)
     if (file === 'binary') {
       unscannable.push(path)
     } else if (file !== undefined) {
@@ -139,39 +149,46 @@ async function main() {
   const pathHits = findForbiddenPaths(trackedPaths, defaultRules)
 
   for (const hit of contentHits) {
-    console.log(`${hit.path}:${hit.line} ${hit.rule}`)
+    log(`${hit.path}:${hit.line} ${hit.rule}`)
   }
   for (const hit of pathHits) {
-    console.log(`${hit.path}:path ${hit.rule}`)
+    log(`${hit.path}:path ${hit.rule}`)
   }
   for (const path of unscannable) {
-    console.error(`${path}: binary Info.plist cannot be scanned`)
+    logError(`${path}: binary Info.plist cannot be scanned`)
   }
 
   const scanned = `${trackedCount} tracked file(s) and ${trackedPaths.length} path name(s), ${plistPaths.length} built Info.plist file(s)`
   const hitRules = [...contentHits, ...pathHits].map(h => h.rule)
   if (hitRules.length === 0 && unscannable.length === 0) {
-    console.log(`preflight: OK (scanned ${scanned})`)
-    return
+    log(`preflight: OK (scanned ${scanned})`)
+    return 0
   }
 
   if (hitRules.length > 0) {
     const fileCount = new Set([...contentHits, ...pathHits].map(h => h.path))
       .size
-    console.log(
+    log(
       `\npreflight: ${hitRules.length} hit(s) in ${fileCount} file(s) (scanned ${scanned})`
     )
     for (const rule of defaultRules) {
       const count = hitRules.filter(id => id === rule.id).length
       if (count > 0) {
-        console.log(`  ${rule.id}: ${count}  (${rule.description})`)
+        log(`  ${rule.id}: ${count}  (${rule.description})`)
       }
     }
   }
-  process.exitCode = 1
+  return 1
 }
 
-main().catch(e => {
-  console.error(e)
-  process.exitCode = 2
-})
+// Only when run as a script (`npm run preflight`), not when a test imports it.
+if (require.main === module) {
+  runPreflight(repositoryRoot)
+    .then(code => {
+      process.exitCode = code
+    })
+    .catch(e => {
+      console.error(e)
+      process.exitCode = 2
+    })
+}
