@@ -484,9 +484,9 @@ button.mtab { cursor: pointer; }
 @keyframes pane-in { from { opacity: 0; transform: translateX(12px); } }
 .pane-head { display: flex; align-items: center; gap: 8px; height: 42px; flex: none; padding: 0 6px 0 12px; background: var(--surface-2); border-bottom: 1px solid var(--line-soft); }
 .pane.is-active .pane-head { background: var(--accent-soft); }
-.pane-repo { flex: 0 1 auto; min-width: 0; font-weight: 750; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The branch gives up its width long before the repository name does. */
-.pane-branch { flex: 1 1000 auto; min-width: 0; display: inline-flex; align-items: center; gap: 4px; color: var(--ink-3); font-weight: 500; overflow: hidden; white-space: nowrap; }
+/* The branch gives up its width before the repository name does; the name only shrinks once the branch is hidden. */
+.pane-repo { flex: 0 0 auto; max-width: 60%; min-width: 0; font-weight: 750; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pane-branch { flex: 1 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 4px; color: var(--ink-3); font-weight: 500; overflow: hidden; white-space: nowrap; }
 .pane-branch .icon { flex: none; }
 .pane-branch .icon { width: 14px; height: 14px; }
 .pane-branch-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -498,7 +498,7 @@ button.mtab { cursor: pointer; }
 }
 .pane-close .icon { width: 16px; height: 16px; }
 @media (hover: hover) { .pane-close:hover { background: var(--surface-3); color: var(--ink); } }
-@container (max-width: 250px) { .pane-branch { display: none; } .pane-live { margin-left: auto; } }
+@container (max-width: 250px) { .pane-branch { display: none; } .pane-repo { flex-shrink: 1; max-width: none; } .pane-live { margin-left: auto; } }
 .pane-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; display: flex; flex-direction: column; }
 .changes-title { padding: 10px 12px 6px; font-size: .75rem; font-weight: 650; color: var(--ink-3); }
 .changes { margin: 0; padding: 0 6px 8px; list-style: none; border-bottom: 1px solid var(--line-soft); }
