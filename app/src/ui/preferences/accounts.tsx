@@ -9,15 +9,51 @@ import { Avatar } from '../lib/avatar'
 import { IMenuItem, showContextualMenu } from '../../lib/menu-item'
 import { Octicon } from '../octicons'
 import * as octicons from '../octicons/octicons.generated'
+import {
+  isCodebergCloud,
+  isGitLabCloud,
+  isGiteaCloud,
+} from '../../lib/endpoint-capabilities'
+import { SelfHostedApiType } from '../../lib/stores/sign-in-store'
 
 interface IAccountsProps {
   readonly accounts: ReadonlyArray<Account>
 
   readonly onDotComSignIn: () => void
   readonly onEnterpriseSignIn: () => void
+  readonly onBitbucketSignIn: () => void
+  readonly onGitLabSignIn: () => void
+  readonly onCodebergSignIn: () => void
+  readonly onGiteaSignIn: () => void
+  readonly onSelfHostedSignIn: (apiType: SelfHostedApiType) => void
   readonly onLogout: (account: Account) => void
   readonly onManageRepositories: (account: Account) => void
 }
+
+const selfHostedProviderNames: Partial<Record<Account['apiType'], string>> = {
+  gitlab: 'GitLab',
+  forgejo: 'Forgejo',
+  gitea: 'Gitea',
+}
+
+const isSelfHostedAccount = (account: Account) =>
+  (account.apiType === 'gitlab' && !isGitLabCloud(account.endpoint)) ||
+  (account.apiType === 'forgejo' && !isCodebergCloud(account.endpoint)) ||
+  (account.apiType === 'gitea' && !isGiteaCloud(account.endpoint))
+
+/** Providers in the order their accounts are listed, by popularity. */
+const providerOrder: ReadonlyArray<Account['apiType']> = [
+  'dotcom',
+  'enterprise',
+  'bitbucket',
+  'gitlab',
+  'forgejo',
+  'gitea',
+]
+
+const compareProviders = (x: Account, y: Account) =>
+  providerOrder.indexOf(x.apiType) - providerOrder.indexOf(y.apiType) ||
+  Number(isSelfHostedAccount(x)) - Number(isSelfHostedAccount(y))
 
 /**
  * Get the host to show for an account: GitHub.com, or the Enterprise host
@@ -42,6 +78,10 @@ export function sortAccountsForDisplay(
     if (xDotCom !== isDotComAccount(y)) {
       return xDotCom ? -1 : 1
     }
+    const byProvider = compareProviders(x, y)
+    if (byProvider !== 0) {
+      return byProvider
+    }
     return getAccountHost(x).localeCompare(getAccountHost(y))
   })
 }
@@ -56,8 +96,7 @@ export class Accounts extends React.Component<IAccountsProps, {}> {
           <div className="accounts-header-text">
             <h2 id="accounts-heading">Accounts</h2>
             <p className="accounts-description">
-              Sign in to GitHub.com or GitHub Enterprise to access your
-              repositories.
+              Sign in to access your repositories.
             </p>
           </div>
           <Button
@@ -65,7 +104,7 @@ export class Accounts extends React.Component<IAccountsProps, {}> {
             onClick={this.showAddAccountMenu}
             ariaHaspopup="menu"
           >
-            <Octicon symbol={octicons.plus} />
+            <Octicon symbol={octicons.plus} className="mr" />
             {__DARWIN__ ? 'Add Account' : 'Add account'}
             <Octicon symbol={octicons.triangleDown} />
           </Button>
@@ -105,6 +144,7 @@ export class Accounts extends React.Component<IAccountsProps, {}> {
           <div className="login">
             @{account.login}
             <span className="host"> · {getAccountHost(account)}</span>
+            {this.renderSelfHostedProvider(account)}
           </div>
         </div>
         <Button
@@ -131,6 +171,7 @@ export class Accounts extends React.Component<IAccountsProps, {}> {
         label: 'GitHub Enterprise',
         action: () => this.props.onEnterpriseSignIn(),
       },
+      ...this.getOtherProviderMenuItems(),
     ]
     showContextualMenu(items)
   }
@@ -150,5 +191,39 @@ export class Accounts extends React.Component<IAccountsProps, {}> {
       ]
       showContextualMenu(items)
     }
+  }
+
+  private renderSelfHostedProvider(account: Account) {
+    if (!isSelfHostedAccount(account)) {
+      return null
+    }
+    return (
+      <span className="host">
+        {' '}
+        ({selfHostedProviderNames[account.apiType]})
+      </span>
+    )
+  }
+
+  private getOtherProviderMenuItems(): ReadonlyArray<IMenuItem> {
+    return [
+      { label: 'Bitbucket', action: () => this.props.onBitbucketSignIn() },
+      { label: 'GitLab', action: () => this.props.onGitLabSignIn() },
+      { label: 'Codeberg', action: () => this.props.onCodebergSignIn() },
+      { label: 'Gitea', action: () => this.props.onGiteaSignIn() },
+      { type: 'separator' },
+      {
+        label: __DARWIN__ ? 'Self-Hosted GitLab' : 'Self-hosted GitLab',
+        action: () => this.props.onSelfHostedSignIn('gitlab'),
+      },
+      {
+        label: __DARWIN__ ? 'Self-Hosted Forgejo' : 'Self-hosted Forgejo',
+        action: () => this.props.onSelfHostedSignIn('forgejo'),
+      },
+      {
+        label: __DARWIN__ ? 'Self-Hosted Gitea' : 'Self-hosted Gitea',
+        action: () => this.props.onSelfHostedSignIn('gitea'),
+      },
+    ]
   }
 }

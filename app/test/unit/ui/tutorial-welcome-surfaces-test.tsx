@@ -34,6 +34,7 @@ function createRepository() {
   const owner = new Owner('octocat', 'https://api.github.com', 1)
   const gitHubRepository = new GitHubRepository(
     'desktop',
+    'github',
     owner,
     42,
     false,
@@ -51,10 +52,10 @@ describe('tutorial welcome surfaces', () => {
       image => image.getAttribute('alt')
     )
 
-    assert.ok(screen.getByText('Welcome to GitHub Desktop'))
+    assert.ok(screen.getByText('Welcome to Desktop Plus'))
     assert.ok(
       screen.getByText(
-        'Use this tutorial to get comfortable with Git, GitHub, and GitHub Desktop.'
+        'Use this tutorial to get comfortable with Git, GitHub, and Desktop Plus.'
       )
     )
     assert.equal(definitions.length, 3)

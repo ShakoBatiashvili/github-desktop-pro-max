@@ -5,6 +5,7 @@ import { Repository } from '../../models/repository'
 import { IRemote } from '../../models/remote'
 import { envForRemoteOperation } from './environment'
 import { getSymbolicRef } from './refs'
+import memoizeOne from 'memoize-one'
 
 /**
  * List the remotes, sorted alphabetically by `name`, for a repository.
@@ -90,6 +91,17 @@ export async function getRemotes(
 
   return remotes
 }
+
+/**
+ * List the remotes, sorted alphabetically by `name`, for a repository path.
+ */
+export async function getRemotesFromPath(
+  path: string,
+  options?: Pick<IGitStringExecutionOptions, 'env'>
+): Promise<ReadonlyArray<IRemote>> {
+  return getRemotes(new Repository(path, -1, null, false), options)
+}
+export const memoizedGetRemotesFromPath = memoizeOne(getRemotesFromPath)
 
 /** Add a new remote with the given URL. */
 export async function addRemote(

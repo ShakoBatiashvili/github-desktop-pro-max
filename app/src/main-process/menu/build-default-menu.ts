@@ -1,20 +1,20 @@
-import { Menu, shell, app, BrowserWindow } from 'electron'
+import { Menu, shell, BrowserWindow } from 'electron'
 import { ensureItemIds } from './ensure-item-ids'
 import { MenuEvent } from './menu-event'
 import { truncateWithEllipsis } from '../../lib/truncate-with-ellipsis'
 import { getLogDirectoryPath } from '../../lib/logging/get-log-path'
 import { UNSAFE_openDirectory } from '../shell'
 import { MenuLabelsEvent } from '../../models/menu-labels'
+import { RepoType } from '../../models/github-repository'
 import * as ipcWebContents from '../ipc-webcontents'
 import { mkdir } from 'fs/promises'
 import { buildTestMenu } from './build-test-menu'
+import { assertNever } from '../../lib/fatal-error'
+import { getForgejoName } from '../../lib/forgejo-name'
 
 const createPullRequestLabel = __DARWIN__
   ? 'Create Pull Request'
   : 'Create &pull request'
-const showPullRequestLabel = __DARWIN__
-  ? 'View Pull Request on GitHub'
-  : 'View &pull request on GitHub'
 const defaultBranchNameValue = __DARWIN__ ? 'Default Branch' : 'default branch'
 const confirmRepositoryRemovalLabel = __DARWIN__ ? 'Remove…' : '&Remove…'
 const repositoryRemovalLabel = __DARWIN__ ? 'Remove' : '&Remove'
@@ -49,7 +49,10 @@ export function buildDefaultMenuTemplate({
   isForcePushForCurrentRepository = false,
   isStashedChangesVisible = false,
   askForConfirmationWhenStashingAllChanges = true,
+  gitHubRepositoryType,
+  gitHubRepositoryEndpoint,
   isChangesFilterVisible = true,
+  isViewModeSwitchesVisible = true,
 }: MenuLabelsEvent): Electron.MenuItemConstructorOptions[] {
   contributionTargetDefaultBranch = truncateWithEllipsis(
     contributionTargetDefaultBranch,
@@ -60,6 +63,10 @@ export function buildDefaultMenuTemplate({
     ? confirmRepositoryRemovalLabel
     : repositoryRemovalLabel
 
+  const showPullRequestLabel =
+    (__DARWIN__ ? 'View Pull Request ' : 'View &pull request ') +
+    onGithubLabel(gitHubRepositoryType, gitHubRepositoryEndpoint)
+
   const pullRequestLabel = hasCurrentPullRequest
     ? showPullRequestLabel
     : createPullRequestLabel
@@ -68,10 +75,10 @@ export function buildDefaultMenuTemplate({
 
   if (__DARWIN__) {
     template.push({
-      label: 'GitHub Desktop',
+      label: 'Desktop Plus',
       submenu: [
         {
-          label: 'About GitHub Desktop',
+          label: 'About Desktop Plus',
           click: emit('show-about'),
           id: 'about',
         },
@@ -81,6 +88,12 @@ export function buildDefaultMenuTemplate({
           id: 'preferences',
           accelerator: 'CmdOrCtrl+,',
           click: emit('show-preferences'),
+        },
+        {
+          label: 'Repository Options…',
+          id: 'repository-preferences',
+          accelerator: 'CmdOrCtrl+Shift+,',
+          click: emit('show-repository-preferences'),
         },
         separator,
         {
@@ -112,6 +125,12 @@ export function buildDefaultMenuTemplate({
         click: emit('create-repository'),
         accelerator: 'CmdOrCtrl+N',
       },
+      {
+        label: __DARWIN__ ? 'New Window' : 'New window',
+        id: 'new-window',
+        click: emit('open-new-window'),
+        accelerator: 'CmdOrCtrl+Alt+N',
+      },
       separator,
       {
         label: __DARWIN__ ? 'Add Local Repository…' : 'Add &local repository…',
@@ -139,6 +158,12 @@ export function buildDefaultMenuTemplate({
         id: 'preferences',
         accelerator: 'CmdOrCtrl+,',
         click: emit('show-preferences'),
+      },
+      {
+        label: 'Repository options…',
+        id: 'repository-preferences',
+        accelerator: 'CmdOrCtrl+Shift+,',
+        click: emit('show-repository-preferences'),
       },
       separator,
       {
@@ -191,6 +216,12 @@ export function buildDefaultMenuTemplate({
         click: emit('show-history'),
       },
       {
+        label: __DARWIN__ ? 'Show Compare' : 'Compare',
+        id: 'show-compare',
+        accelerator: 'CmdOrCtrl+3',
+        click: emit('show-compare'),
+      },
+      {
         label: __DARWIN__ ? 'Show Repository List' : 'Repository &list',
         id: 'show-repository-list',
         accelerator: 'CmdOrCtrl+T',
@@ -232,6 +263,13 @@ export function buildDefaultMenuTemplate({
         id: 'toggle-changes-filter',
         accelerator: 'CmdOrCtrl+L',
         click: emit('toggle-changes-filter'),
+      },
+      {
+        label: `${
+          isViewModeSwitchesVisible ? 'Hide' : 'Show'
+        } View-Mode Toggles`,
+        id: 'toggle-view-mode-switches',
+        click: emit('toggle-view-mode-switches'),
       },
       {
         label: __DARWIN__ ? 'Toggle Full Screen' : 'Toggle &full screen',
@@ -340,7 +378,9 @@ export function buildDefaultMenuTemplate({
       separator,
       {
         id: 'view-repository-on-github',
-        label: __DARWIN__ ? 'View on GitHub' : '&View on GitHub',
+        label:
+          (__DARWIN__ ? 'View ' : '&View ') +
+          onGithubLabel(gitHubRepositoryType, gitHubRepositoryEndpoint),
         accelerator: 'CmdOrCtrl+Shift+G',
         click: emit('view-repository-on-github'),
       },
@@ -375,6 +415,7 @@ export function buildDefaultMenuTemplate({
           ? 'Open in GitHub Copilot'
           : 'Open in GitHub &Copilot',
         id: 'open-in-copilot-app',
+        visible: !__LINUX__,
         accelerator: 'CmdOrCtrl+Shift+J',
         click: emit('open-in-copilot-app'),
       },
@@ -387,9 +428,9 @@ export function buildDefaultMenuTemplate({
       separator,
       {
         id: 'create-issue-in-repository-on-github',
-        label: __DARWIN__
-          ? 'Create Issue on GitHub'
-          : 'Create &issue on GitHub',
+        label:
+          (__DARWIN__ ? 'Create Issue ' : 'Create &issue ') +
+          onGithubLabel(gitHubRepositoryType, gitHubRepositoryEndpoint),
         accelerator: 'CmdOrCtrl+I',
         click: emit('create-issue-in-repository-on-github'),
       },
@@ -405,6 +446,11 @@ export function buildDefaultMenuTemplate({
         label: __DARWIN__ ? 'Repository Settings…' : 'Repository &settings…',
         id: 'show-repository-settings',
         click: emit('show-repository-settings'),
+      },
+      {
+        id: 'manage-remotes',
+        label: __DARWIN__ ? 'Manage Remotes…' : 'Manage remotes…',
+        click: emit('manage-remotes'),
       },
     ],
   })
@@ -434,6 +480,13 @@ export function buildDefaultMenuTemplate({
       id: 'discard-all-changes',
       accelerator: 'CmdOrCtrl+Shift+Backspace',
       click: emit('discard-all-changes'),
+    },
+    {
+      label: __DARWIN__
+        ? 'Permanently Discard All Changes…'
+        : 'Permanently discard all changes…',
+      id: 'permanently-discard-all-changes',
+      click: emit('permanently-discard-all-changes'),
     },
     {
       label: askForConfirmationWhenStashingAllChanges
@@ -482,13 +535,17 @@ export function buildDefaultMenuTemplate({
     },
     separator,
     {
-      label: __DARWIN__ ? 'Compare on GitHub' : 'Compare on &GitHub',
+      label:
+        'Compare ' +
+        onGithubLabel(gitHubRepositoryType, gitHubRepositoryEndpoint),
       id: 'compare-on-github',
       accelerator: 'CmdOrCtrl+Shift+C',
       click: emit('compare-on-github'),
     },
     {
-      label: __DARWIN__ ? 'View Branch on GitHub' : 'View branch on GitHub',
+      label:
+        (__DARWIN__ ? 'View Branch ' : 'View branch ') +
+        onGithubLabel(gitHubRepositoryType, gitHubRepositoryEndpoint),
       id: 'branch-on-github',
       accelerator: 'CmdOrCtrl+Alt+B',
       click: emit('branch-on-github'),
@@ -532,19 +589,10 @@ export function buildDefaultMenuTemplate({
     label: __DARWIN__ ? 'Report Issue…' : 'Report issue…',
     click() {
       shell
-        .openExternal('https://github.com/desktop/desktop/issues/new/choose')
-        .catch(err => log.error('Failed opening issue creation page', err))
-    },
-  }
-
-  const contactSupportItem: Electron.MenuItemConstructorOptions = {
-    label: __DARWIN__ ? 'Contact GitHub Support…' : '&Contact GitHub support…',
-    click() {
-      shell
         .openExternal(
-          `https://github.com/contact?from_desktop_app=1&app_version=${app.getVersion()}`
+          'https://github.com/desktop-plus/desktop-plus/issues/new/choose'
         )
-        .catch(err => log.error('Failed opening contact support page', err))
+        .catch(err => log.error('Failed opening issue creation page', err))
     },
   }
 
@@ -586,7 +634,6 @@ export function buildDefaultMenuTemplate({
 
   const helpItems = [
     submitIssueItem,
-    contactSupportItem,
     showUserGuides,
     showKeyboardShortcuts,
     showLogsItem,
@@ -606,7 +653,7 @@ export function buildDefaultMenuTemplate({
         ...helpItems,
         separator,
         {
-          label: '&About GitHub Desktop',
+          label: '&About Desktop Plus',
           click: emit('show-about'),
           id: 'about',
         },
@@ -639,7 +686,7 @@ function getStashedChangesLabel(isStashedChangesVisible: boolean): string {
     return __DARWIN__ ? 'Hide Stashed Changes' : 'H&ide stashed changes'
   }
 
-  return __DARWIN__ ? 'Show Stashed Changes' : 'Sho&w stashed changes'
+  return __DARWIN__ ? 'Show Stashed Changes' : 'Show stashed changes'
 }
 
 type ClickHandler = (
@@ -686,6 +733,28 @@ function findClosestValue(arr: Array<number>, value: number) {
       ? current
       : previous
   })
+}
+
+function onGithubLabel(
+  gitHubRepositoryType: RepoType | null,
+  endpoint: string | null
+): string {
+  switch (gitHubRepositoryType) {
+    case 'github':
+      return 'on GitHub'
+    case 'bitbucket':
+      return 'on Bitbucket'
+    case 'gitlab':
+      return 'on GitLab'
+    case 'forgejo':
+      return `on ${getForgejoName(endpoint)}`
+    case 'gitea':
+      return 'on Gitea'
+    case null:
+      return 'in your browser'
+    default:
+      assertNever(gitHubRepositoryType, `Unknown type: ${gitHubRepositoryType}`)
+  }
 }
 
 /**

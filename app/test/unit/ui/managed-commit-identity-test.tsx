@@ -46,6 +46,8 @@ describe('managed authorship preferences', () => {
       enableGitHookEnv: false,
       cacheGitHookEnv: true,
       selectedShell: 'bash',
+      showCommitAuthorInfo: false,
+      onShowCommitAuthorInfoChanged: () => {},
     }
   }
 

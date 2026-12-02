@@ -2,12 +2,15 @@ import * as Path from 'path'
 
 import { GitHubRepository, ForkedGitHubRepository } from './github-repository'
 import { IAheadBehind } from './branch'
+import { WorktreeEntry } from './worktree'
 import {
   WorkflowPreferences,
   ForkContributionTarget,
 } from './workflow-preferences'
+import { UpdateBranchStrategy } from '../lib/update-branch-strategy'
 import { assertNever, fatalError } from '../lib/fatal-error'
 import { createEqualityHash } from './equality-hash'
+import { EditorOverride } from './editor-override'
 import { IAccountIdentity } from './account'
 
 function getBaseName(path: string): string {
@@ -43,7 +46,14 @@ export class Repository {
     public readonly gitHubRepository: GitHubRepository | null,
     public readonly missing: boolean,
     public readonly alias: string | null = null,
+    /** The octicon name of the custom icon, or null for the default. */
+    public readonly icon: string | null = null,
+    /** The icon color (a palette color id or `#rrggbb`), or null for the default. */
+    public readonly iconColor: string | null = null,
+    public readonly groupName: string | null = null,
+    public readonly defaultBranch: string | null = null,
     public readonly workflowPreferences: WorkflowPreferences = {},
+    public readonly customEditorOverride: EditorOverride | null = null,
     /**
      * True if the repository is a tutorial repository created as part of the
      * onboarding flow. Tutorial repositories trigger a tutorial user experience
@@ -78,7 +88,13 @@ export class Repository {
       gitHubRepository?.hash,
       this.missing,
       this.alias,
+      this.icon,
+      this.iconColor,
+      this.groupName,
+      this.defaultBranch,
+      getCustomOverrideHash(this.customEditorOverride),
       this.workflowPreferences.forkContributionTarget,
+      this.workflowPreferences.updateBranchStrategy,
       this.isTutorialRepository,
       this.login
     )
@@ -188,6 +204,20 @@ export interface ILocalRepositoryState {
    * The number of uncommitted changes currently in the repository.
    */
   readonly changedFilesCount: number
+  /**
+   * The name of the currently checked out branch, or `undefined` if the
+   * branch name is not available (e.g. detached HEAD).
+   */
+  readonly branchName: string | null
+  /**
+   * The name of the default branch, or `undefined` if not available.
+   */
+  readonly defaultBranchName: string | null
+  /**
+   * The worktrees associated with this repository (including the main
+   * worktree), or an empty array when not loaded / the feature is disabled.
+   */
+  readonly worktrees: ReadonlyArray<WorktreeEntry>
 }
 
 /**
@@ -253,6 +283,19 @@ export function getForkContributionTarget(
 }
 
 /**
+ * Returns how the "Update from <default branch>" action should update the
+ * current branch.
+ */
+export function getUpdateBranchStrategy(
+  repository: Repository
+): UpdateBranchStrategy {
+  return (
+    repository.workflowPreferences.updateBranchStrategy ??
+    UpdateBranchStrategy.Merge
+  )
+}
+
+/**
  * Returns whether the fork is contributing to the parent
  */
 export function isForkedRepositoryContributingToParent(
@@ -261,5 +304,17 @@ export function isForkedRepositoryContributingToParent(
   return (
     isRepositoryWithForkedGitHubRepository(repository) &&
     getForkContributionTarget(repository) === ForkContributionTarget.Parent
+  )
+}
+
+function getCustomOverrideHash(
+  customEditorOverride: EditorOverride | null
+): string {
+  return createEqualityHash(
+    customEditorOverride?.selectedExternalEditor,
+    customEditorOverride?.useCustomEditor,
+    customEditorOverride?.customEditor?.path,
+    customEditorOverride?.customEditor?.arguments,
+    customEditorOverride?.useSystemDefaultProgram
   )
 }

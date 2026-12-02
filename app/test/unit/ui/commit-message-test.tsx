@@ -77,6 +77,7 @@ function createAccount() {
   return new Account(
     'mona',
     'https://api.github.com',
+    'dotcom',
     'token',
     [],
     '',
@@ -92,6 +93,7 @@ function createRepository() {
   const owner = new Owner('octocat', 'https://api.github.com', 1)
   const gitHubRepository = new GitHubRepository(
     'desktop',
+    'github',
     owner,
     99,
     false,
@@ -230,7 +232,12 @@ describe('CommitMessage', () => {
       original.gitHubRepository,
       false,
       null,
+      null,
+      null,
+      null,
+      null,
       {},
+      null,
       false,
       undefined,
       undefined,
@@ -601,6 +608,7 @@ describe('CommitMessage', () => {
           new Account(
             account.login,
             account.endpoint,
+            account.apiType,
             account.token,
             account.emails,
             account.avatarURL,
@@ -1112,7 +1120,12 @@ describe('CommitMessage', () => {
         null,
         false,
         null,
+        null,
+        null,
+        null,
+        null,
         {},
+        null,
         true
       )
       storeCommitMode(repository, 'copilot')
@@ -1135,6 +1148,7 @@ describe('CommitMessage', () => {
           new Account(
             account.login,
             account.endpoint,
+            account.apiType,
             account.token,
             [],
             '',
@@ -1150,6 +1164,7 @@ describe('CommitMessage', () => {
           new Account(
             account.login,
             account.endpoint,
+            account.apiType,
             account.token,
             [],
             '',

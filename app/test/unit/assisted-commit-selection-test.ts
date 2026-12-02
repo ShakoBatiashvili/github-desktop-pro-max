@@ -54,9 +54,10 @@ describe('assisted selection ownership', () => {
           branch: new Branch(
             ref.replace(/^refs\/heads\//, ''),
             null,
-            { sha },
+            { sha, author: { date: new Date() } },
             BranchType.Local,
-            ref
+            ref,
+            false
           ),
         },
       },

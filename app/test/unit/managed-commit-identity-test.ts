@@ -6,7 +6,16 @@ import { InMemoryStore, AsyncInMemoryStore } from '../helpers/stores'
 import { lookupPreferredEmail } from '../../src/lib/email'
 
 const endpoint = 'https://api.github.com'
-const alice = new Account('alice', endpoint, 'secret', [], '', 1, 'Alice')
+const alice = new Account(
+  'alice',
+  endpoint,
+  'dotcom',
+  'secret',
+  [],
+  '',
+  1,
+  'Alice'
+)
 
 describe('managed commit identities', () => {
   it('defaults to Git and retains credential-free overrides after sign-out and relaunch', async () => {
@@ -59,7 +68,16 @@ describe('managed commit identities', () => {
       { endpoint, login: 'alice', email: 'custom@example.com' },
     ])
     await store.addAccount(
-      new Account('ALICE', endpoint, 'new-token', [], '', 1, 'New profile name')
+      new Account(
+        'ALICE',
+        endpoint,
+        'dotcom',
+        'new-token',
+        [],
+        '',
+        1,
+        'New profile name'
+      )
     )
     assert.deepEqual(store.getCommitIdentitySettings().identities, [
       {
@@ -78,6 +96,7 @@ describe('managed commit identities', () => {
       new Account(
         'alice',
         endpoint,
+        'dotcom',
         'newer-token',
         [],
         '',
@@ -104,6 +123,7 @@ describe('managed commit identities', () => {
       const account = new Account(
         'alice',
         host,
+        host === endpoint ? 'dotcom' : 'enterprise',
         'token',
         [
           {
@@ -129,6 +149,36 @@ describe('managed commit identities', () => {
         .identities.find(i => i.endpoint === host)
       assert.equal(identity?.name, 'alice')
       assert.equal(identity?.email, lookupPreferredEmail(account))
+    }
+  })
+
+  it('keeps settings changed in another window when this window saves', async () => {
+    const data = new InMemoryStore()
+    const secure = new AsyncInMemoryStore()
+    const windowA = new AccountsStore(data, secure)
+    await windowA.addAccount(alice)
+    const windowB = new AccountsStore(data, secure)
+    await windowB.getAll()
+
+    windowB.updateCommitIdentitySettings('desktop', [
+      { endpoint, login: 'alice', email: 'work@example.com' },
+    ])
+    const bob = new Account('bob', endpoint, 'dotcom', 'token', [], '', 2, '')
+    await windowA.addAccount(bob)
+
+    for (const settings of [
+      windowA.getCommitIdentitySettings(),
+      windowB.getCommitIdentitySettings(),
+      new AccountsStore(data, secure).getCommitIdentitySettings(),
+    ]) {
+      assert.equal(settings.mode, 'desktop')
+      assert.deepEqual(
+        settings.identities.map(i => [i.login, i.email, i.emailOverridden]),
+        [
+          ['alice', 'work@example.com', true],
+          ['bob', lookupPreferredEmail(bob), false],
+        ]
+      )
     }
   })
 

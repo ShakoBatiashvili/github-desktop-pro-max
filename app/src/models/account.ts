@@ -14,6 +14,18 @@ export function accountEquals(x: Account, y: Account) {
   return x.endpoint === y.endpoint && x.id === y.id
 }
 
+export type AccountAPIType =
+  | 'dotcom'
+  | 'enterprise'
+  | 'bitbucket'
+  | 'gitlab'
+  | 'forgejo'
+  | 'gitea'
+
+export enum UnknownLogin {
+  InitialAuthFetch,
+}
+
 /**
  * Identifies an account by its endpoint and login without carrying any of its
  * credentials. Use this when an account needs to be referenced from data that
@@ -51,7 +63,17 @@ export function isSameAccount(
 export class Account {
   /** Create an account which can be used to perform unauthenticated API actions */
   public static anonymous(): Account {
-    return new Account('', getDotComAPIEndpoint(), '', [], '', -1, '', 'free')
+    return new Account(
+      '',
+      getDotComAPIEndpoint(),
+      'dotcom',
+      '',
+      [],
+      '',
+      -1,
+      '',
+      'free'
+    )
   }
 
   private _friendlyEndpoint: string | undefined = undefined
@@ -62,6 +84,7 @@ export class Account {
    * @param login The login name for this account
    * @param endpoint The server for this account - GitHub or a GitHub Enterprise instance
    * @param token The access token used to perform operations on behalf of this account
+   * @param apiType The API type of the provider this account belongs to.
    * @param emails The current list of email addresses associated with the account
    * @param avatarURL The profile URL to render for this account
    * @param id The GitHub.com or GitHub Enterprise database id for this account.
@@ -75,6 +98,7 @@ export class Account {
   public constructor(
     public readonly login: string,
     public readonly endpoint: string,
+    public readonly apiType: AccountAPIType,
     public readonly token: string,
     public readonly emails: ReadonlyArray<IAPIEmail>,
     public readonly avatarURL: string,
@@ -91,6 +115,7 @@ export class Account {
     return new Account(
       this.login,
       this.endpoint,
+      this.apiType,
       token,
       this.emails,
       this.avatarURL,
@@ -136,7 +161,7 @@ export class Account {
 export function getFriendlyEndpoint(endpoint: string): string {
   return endpoint === getDotComAPIEndpoint()
     ? 'GitHub.com'
-    : new URL(getHTMLURL(endpoint)).hostname
+    : new URL(getHTMLURL(endpoint)).host
 }
 
 /**
@@ -144,11 +169,11 @@ export function getFriendlyEndpoint(endpoint: string): string {
  * a GitHub Enteprise account.
  */
 export const isDotComAccount = (account: Account) =>
-  account.endpoint === getDotComAPIEndpoint()
+  account.apiType === 'dotcom'
 
 /**
  * Whether or not the given account is a GitHub Enterprise account (as opposed to
  * a GitHub.com account)
  */
 export const isEnterpriseAccount = (account: Account) =>
-  !isDotComAccount(account)
+  account.apiType === 'enterprise'

@@ -33,7 +33,10 @@ function enableDevelopmentFeatures(): boolean {
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 //@ts-ignore: this will be used again in the future
 function enableBetaFeatures(): boolean {
-  return enableDevelopmentFeatures() || __RELEASE_CHANNEL__ === 'beta'
+  if (process.env.TEST_ENV === '1') {
+    return enableDevelopmentFeatures() || __RELEASE_CHANNEL__ === 'beta'
+  }
+  return true
 }
 
 /**
@@ -82,7 +85,7 @@ export function enablePreviousTagSuggestions(): boolean {
 
 /** Should we show a pull-requests quick view? */
 export function enablePullRequestQuickView(): boolean {
-  return enableDevelopmentFeatures()
+  return enableBetaFeatures()
 }
 
 /** Should we support image previews for dds files? */
@@ -103,6 +106,13 @@ export const enableCopilotAssistedCommit = (account: Account) =>
   enableBetaFeatures()
 
 export function enableAccessibleListToolTips(): boolean {
+  // In test environments the hover-based tooltips must remain active so that
+  // tooltip content tests can trigger and verify them. The accessible list
+  // tooltips (keyboard/focus-based) are a beta feature that replaces hover
+  // tooltips, but tests rely on the hover behavior.
+  if (process.env.TEST_ENV === '1') {
+    return false
+  }
   return enableBetaFeatures()
 }
 

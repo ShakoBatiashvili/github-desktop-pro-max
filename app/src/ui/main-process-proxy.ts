@@ -237,8 +237,30 @@ export const checkForUpdates = invokeProxy('check-for-updates', 1)
 /** Tell the main process to quit the app and install updates */
 export const quitAndInstallUpdate = sendProxy('quit-and-install-updates', 0)
 
+/** Tell the main process to restart the app */
+export const restartApp = sendProxy('restart-app', 0)
+
 /** Tell the main process to quit the app */
 export const quitApp = sendProxy('quit-app', 0)
+
+/** Tell the main process to open a repository in a new application window */
+export const openRepositoryInNewWindow = sendProxy(
+  'open-repository-in-new-window',
+  1
+)
+
+/** Tell the main process to update the current window title */
+export const setWindowTitle = sendProxy('set-window-title', 1)
+
+/**
+ * Tell the main process which repository (if any) is currently selected in this
+ * window. This allows the main process to route CLI/second-instance
+ * `open-repository` actions to the window that already has the repository open.
+ */
+export const setWindowSelectedRepository = sendProxy(
+  'set-window-selected-repository',
+  1
+)
 
 /** Subscribes to auto updater error events originating from the main process */
 export function onAutoUpdaterError(
@@ -299,6 +321,12 @@ export const restoreWindow = sendProxy('unmaximize-window', 0)
 
 /** Tell the main process to close the window */
 export const closeWindow = sendProxy('close-window', 0)
+
+/** Tell the main process to resize the native window controls overlay */
+export const setTitleBarOverlayHeight = sendProxy(
+  'set-title-bar-overlay-height',
+  1
+)
 
 /** Tell the main process to get whether the window is maximized */
 export const isWindowMaximized = invokeProxy('is-window-maximized', 0)
@@ -415,14 +443,12 @@ export function reportUncaughtException(error: Error) {
   _reportUncaughtException(getIpcFriendlyError(error))
 }
 
-const _sendErrorReport = sendProxy('send-error-report', 3)
-
 export function sendErrorReport(
   error: Error,
   extra: Record<string, string>,
   nonFatal: boolean
 ) {
-  _sendErrorReport(getIpcFriendlyError(error), extra, nonFatal)
+  console.error('ERROR', error, extra, nonFatal)
 }
 
 export const updateAccounts = sendProxy('update-accounts', 1)
@@ -451,6 +477,22 @@ export const showOpenDialog = invokeProxy('show-open-dialog', 1)
 /** Tell the main process read/save the user GUID from/to file */
 export const saveGUID = invokeProxy('save-guid', 1)
 export const getGUID = invokeProxy('get-guid', 0)
+
+/** Tell the main process read/save the the title bar style */
+export const updateMainProcessConfig = invokeProxy(
+  'update-main-process-config',
+  1
+)
+export const getMainProcessConfig = invokeProxy('get-main-process-config', 0)
+
+/**
+ * Ask the main process whether the config directory was migrated from a
+ * previous app name during this launch. Returns the old name, or null.
+ */
+export const getConfigMigrationResult = invokeProxy(
+  'get-config-migration-result',
+  0
+)
 
 /** Tell the main process to show a notification */
 export const showNotification = invokeProxy('show-notification', 3)

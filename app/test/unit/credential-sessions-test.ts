@@ -21,6 +21,7 @@ const now = 1_800_000_000_000
 const account = new Account(
   'octocat',
   'https://api.github.com',
+  'dotcom',
   'old-access',
   [],
   '',
@@ -99,7 +100,7 @@ describe('CredentialSessions token refresh lifecycle events', () => {
             result.status === 'rejected' &&
             result.reason instanceof Error &&
             result.reason.message ===
-              'Unable to renew your GitHub session. Check your connection and try again shortly.'
+              'Unable to renew your session. Check your connection and try again shortly.'
         )
       )
       assert.deepEqual(refreshEvents, [
@@ -118,13 +119,19 @@ describe('CredentialSessions token refresh lifecycle events', () => {
     const pending = new Promise<IOAuthToken>(resolve => {
       complete = resolve
     })
-    const { sessions, refreshEvents } = setup(() => pending)
+    let started: () => void = () => {}
+    const renewalStarted = new Promise<void>(resolve => (started = resolve))
+    const { sessions, refreshEvents } = setup(() => {
+      started()
+      return pending
+    })
     sessions.restore(account, expiring)
     const tokens = Promise.all([
       sessions.getFreshToken(account),
       sessions.resolveToken(account.endpoint, account.token),
       sessions.createTokenGetter(account)(),
     ])
+    await renewalStarted
     assert.deepEqual(refreshEvents, [{ kind: 'attempt' }])
     complete(renewed)
     await tokens
@@ -198,9 +205,15 @@ describe('CredentialSessions token refresh lifecycle events', () => {
         complete = () =>
           rejected ? reject(new OAuthRefreshRejectedError()) : resolve(renewed)
       })
-      const { sessions, refreshEvents } = setup(() => pending)
+      let started: () => void = () => {}
+      const renewalStarted = new Promise<void>(resolve => (started = resolve))
+      const { sessions, refreshEvents } = setup(() => {
+        started()
+        return pending
+      })
       sessions.restore(account, expiring)
       const failure = assert.rejects(sessions.getFreshToken(account))
+      await renewalStarted
       sessions.retire(account)
       complete()
       await failure
@@ -218,12 +231,18 @@ describe('CredentialSessions token refresh lifecycle events', () => {
     const pending = new Promise<IOAuthToken>(resolve => {
       complete = resolve
     })
-    const { sessions, refreshEvents } = setup(() => pending)
+    let started: () => void = () => {}
+    const renewalStarted = new Promise<void>(resolve => (started = resolve))
+    const { sessions, refreshEvents } = setup(() => {
+      started()
+      return pending
+    })
     sessions.restore(account, expiring)
     const failure = assert.rejects(
       sessions.getFreshToken(account),
       AccountRequiresSignInError
     )
+    await renewalStarted
     const replacement = await sessions.add(account, {
       ...renewed,
       accessToken: 'replacement-access',
@@ -348,9 +367,15 @@ describe('CredentialSessions token refresh lifecycle events', () => {
     const pending = new Promise<IOAuthToken>((_resolve, reject) => {
       fail = reject
     })
-    const { sessions, refreshEvents } = setup(() => pending)
+    let started: () => void = () => {}
+    const renewalStarted = new Promise<void>(resolve => (started = resolve))
+    const { sessions, refreshEvents } = setup(() => {
+      started()
+      return pending
+    })
     sessions.restore(account, expiring)
     const request = assert.rejects(sessions.getFreshToken(account))
+    await renewalStarted
     sessions.retire(account)
     fail(new OAuthTokenRequestError('timeout'))
     await request
@@ -807,6 +832,7 @@ describe('CredentialSessions', () => {
     const other = new Account(
       'hubot',
       account.endpoint,
+      'dotcom',
       'hubot-access',
       [],
       '',
@@ -1001,7 +1027,7 @@ describe('CredentialSessions', () => {
 
       await assert.rejects(sessions.leaseToken(account, 'git'), {
         message:
-          'Unable to renew your GitHub session. Check your connection and try again shortly.',
+          'Unable to renew your session. Check your connection and try again shortly.',
       })
       assert.deepEqual(signedOut, [])
     })
@@ -1017,6 +1043,301 @@ describe('CredentialSessions', () => {
         AccountRequiresSignInError
       )
       assert.deepEqual(signedOut, [account])
+    })
+  })
+
+  describe('Several logins on one endpoint', () => {
+    const other = new Account(
+      'hubot',
+      account.endpoint,
+      'dotcom',
+      'other-access',
+      [],
+      '',
+      2,
+      'Hubot'
+    )
+    const otherExpiring: IOAuthToken = {
+      ...expiring,
+      accessToken: other.token,
+      refreshToken: 'other-refresh',
+    }
+    const otherRenewed: IOAuthToken = {
+      ...renewed,
+      accessToken: 'other-new-access',
+      refreshToken: 'other-new-refresh',
+    }
+
+    function setupLogins(
+      renew = async (_endpoint: string, refreshToken: string) =>
+        refreshToken === expiring.refreshToken ? renewed : otherRenewed
+    ) {
+      const secure = new AsyncInMemoryStore()
+      const signedOut: Account[] = []
+      const renewals: Array<[string, string, string]> = []
+      const sessions: CredentialSessions = new CredentialSessions(
+        secure,
+        {
+          requireSignIn: async a => {
+            sessions.retire(a)
+            signedOut.push(a)
+            return a
+          },
+          onTokenRenewed: (a, token) =>
+            renewals.push([a.endpoint, token, a.login]),
+          onSignedIn: () => {},
+        },
+        renew,
+        () => now,
+        async () => true
+      )
+      return { sessions, secure, signedOut, renewals }
+    }
+
+    const storedCredential = async (secure: AsyncInMemoryStore, a: Account) =>
+      deserializeAccountCredential(
+        await secure.getItem(getKeyForAccount(a), a.login)
+      )
+
+    it('keeps every restored login usable', async () => {
+      const { sessions, renewals } = setupLogins()
+      sessions.restore(account, expiring)
+      sessions.restore(other, { accessToken: other.token })
+
+      assert.equal(
+        await sessions.resolveToken(account.endpoint, account.token),
+        renewed.accessToken
+      )
+      assert.equal(
+        await sessions.resolveToken(other.endpoint, other.token),
+        other.token
+      )
+      assert.equal(await sessions.getFreshToken(other), other.token)
+      const lease = await sessions.leaseToken(other, 'git')
+      assert.equal(lease.token, other.token)
+      lease.release()
+      assert.deepEqual(await sessions.createTokenGetter(other)(), {
+        accessToken: other.token,
+        expiresAt: undefined,
+      })
+      assert.equal(sessions.isRefreshable(account), true)
+      assert.equal(sessions.isRefreshable(other), false)
+      assert.deepEqual(renewals, [
+        [account.endpoint, renewed.accessToken, account.login],
+      ])
+    })
+
+    it('renews each login without touching the other', async () => {
+      const { sessions, secure, renewals } = setupLogins()
+      sessions.restore(account, expiring)
+      sessions.restore(other, otherExpiring)
+      const otherToken = sessions.trackToken(other)
+
+      assert.equal(await sessions.getFreshToken(account), renewed.accessToken)
+      assert.equal(otherToken(), other.token)
+      assert.deepEqual(await storedCredential(secure, account), renewed)
+      assert.equal(await storedCredential(secure, other), null)
+
+      assert.equal(
+        await sessions.resolveToken(other.endpoint, other.token),
+        otherRenewed.accessToken
+      )
+      assert.equal(otherToken(), otherRenewed.accessToken)
+      assert.deepEqual(await storedCredential(secure, other), otherRenewed)
+      assert.equal(
+        await sessions.resolveToken(account.endpoint, account.token),
+        renewed.accessToken
+      )
+      assert.deepEqual(renewals, [
+        [account.endpoint, renewed.accessToken, account.login],
+        [other.endpoint, otherRenewed.accessToken, other.login],
+      ])
+    })
+
+    it('signs out only the login whose renewal is rejected', async () => {
+      const { sessions, signedOut } = setupLogins(async (_, refreshToken) => {
+        if (refreshToken === expiring.refreshToken) {
+          throw new OAuthRefreshRejectedError()
+        }
+        return otherRenewed
+      })
+      sessions.restore(account, expiring)
+      sessions.restore(other, otherExpiring)
+
+      await assert.rejects(
+        sessions.getFreshToken(account),
+        OAuthRefreshRejectedError
+      )
+      assert.deepEqual(signedOut, [account])
+      assert.equal(
+        await sessions.getFreshToken(other),
+        otherRenewed.accessToken
+      )
+      await assert.rejects(
+        sessions.resolveToken(account.endpoint, account.token),
+        AccountRequiresSignInError
+      )
+    })
+
+    it('signs out only the login whose token is rejected', async () => {
+      const { sessions, signedOut } = setupLogins()
+      sessions.restore(account, { accessToken: account.token })
+      sessions.restore(other, { accessToken: other.token })
+
+      await sessions.invalidateToken(other.endpoint, 'obsolete')
+      assert.deepEqual(signedOut, [])
+      await sessions.invalidateToken(other.endpoint, other.token)
+      assert.deepEqual(signedOut, [other])
+      assert.equal(await sessions.getFreshToken(account), account.token)
+      await sessions.invalidateToken(other.endpoint, other.token)
+      assert.deepEqual(signedOut, [other])
+    })
+
+    it('retires one login without affecting the other', async () => {
+      const { sessions } = setupLogins()
+      sessions.restore(account, { accessToken: account.token })
+      sessions.restore(other, otherExpiring)
+      const accountToken = sessions.trackToken(account)
+      const otherToken = sessions.trackToken(other)
+      const otherLease = await sessions.leaseToken(other, 'git', 0)
+
+      sessions.retire(account)
+
+      assert.equal(accountToken(), null)
+      assert.equal(otherToken(), other.token)
+      await assert.rejects(
+        sessions.getFreshToken(account),
+        AccountRequiresSignInError
+      )
+      assert.throws(
+        () => sessions.createTokenGetter(account),
+        AccountRequiresSignInError
+      )
+      otherLease.release()
+      assert.deepEqual(await sessions.createTokenGetter(other)(), {
+        accessToken: otherRenewed.accessToken,
+        expiresAt: otherRenewed.expiresAt,
+      })
+    })
+
+    it('replaces only the session of a login that signs in again', async () => {
+      const { sessions, secure } = setupLogins()
+      const original = await sessions.add(account, expiring)
+      const second = await sessions.add(other, { accessToken: other.token })
+      const again = await sessions.add(account.withToken('again'), {
+        accessToken: 'again',
+      })
+
+      assert.throws(
+        () => sessions.createTokenGetter(original),
+        AccountRequiresSignInError
+      )
+      await assert.rejects(
+        sessions.resolveToken(account.endpoint, account.token),
+        AccountRequiresSignInError
+      )
+      assert.equal(
+        (await sessions.createTokenGetter(again)()).accessToken,
+        'again'
+      )
+      assert.equal(
+        (await sessions.createTokenGetter(second)()).accessToken,
+        other.token
+      )
+      assert.deepEqual(await storedCredential(secure, account), {
+        accessToken: 'again',
+      })
+      assert.deepEqual(await storedCredential(secure, other), {
+        accessToken: other.token,
+      })
+    })
+
+    it('saves different logins without waiting for each other', async t => {
+      const { sessions, secure } = setupLogins()
+      let release!: () => void
+      const gate = new Promise<void>(resolve => (release = resolve))
+      const setItem = secure.setItem.bind(secure)
+      t.mock.method(
+        secure,
+        'setItem',
+        async (key: string, login: string, value: string) => {
+          if (login === account.login) {
+            await gate
+          }
+          return setItem(key, login, value)
+        }
+      )
+
+      let addedAccount = false
+      const addingAccount = sessions
+        .add(account, expiring)
+        .then(() => (addedAccount = true))
+      const addedOther = await sessions.add(other, otherExpiring)
+      assert.equal(addedOther.token, other.token)
+      assert.equal(addedAccount, false)
+
+      release()
+      await addingAccount
+      assert.deepEqual(await storedCredential(secure, account), expiring)
+      assert.deepEqual(await storedCredential(secure, other), otherExpiring)
+      assert.equal(await sessions.getFreshToken(other, 0), other.token)
+      assert.equal(await sessions.getFreshToken(account, 0), account.token)
+    })
+
+    it("never resolves a token to another login's current token", async () => {
+      const { sessions, renewals } = setupLogins()
+      sessions.restore(account, expiring)
+      sessions.restore(other, otherExpiring)
+
+      assert.equal(
+        await sessions.resolveToken(
+          account.endpoint,
+          account.token,
+          other.login
+        ),
+        account.token
+      )
+      assert.deepEqual(renewals, [])
+      assert.equal(
+        await sessions.resolveToken(
+          account.endpoint,
+          account.token,
+          account.login
+        ),
+        renewed.accessToken
+      )
+    })
+
+    it('resolves an empty token only for the login that names it', async () => {
+      const { sessions, signedOut } = setupLogins()
+      const missing = sessions.restore(account.withToken(''), null)
+      sessions.restore(other, { accessToken: other.token })
+
+      assert.equal(
+        await sessions.resolveToken(account.endpoint, '', other.login),
+        ''
+      )
+      assert.deepEqual(signedOut, [])
+
+      await assert.rejects(
+        sessions.resolveToken(account.endpoint, '', account.login),
+        AccountRequiresSignInError
+      )
+      assert.deepEqual(signedOut, [missing])
+      assert.equal(await sessions.getFreshToken(other), other.token)
+    })
+
+    it('signs out every login without a credential when an empty token has no login', async () => {
+      const { sessions, signedOut } = setupLogins()
+      const missing = sessions.restore(account.withToken(''), null)
+      sessions.restore(other, { accessToken: other.token })
+
+      await assert.rejects(
+        sessions.resolveToken(account.endpoint, ''),
+        AccountRequiresSignInError
+      )
+      assert.deepEqual(signedOut, [missing])
+      assert.equal(await sessions.getFreshToken(other), other.token)
     })
   })
 })

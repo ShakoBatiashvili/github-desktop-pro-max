@@ -11,6 +11,7 @@ function makeAccount(): Account {
   return new Account(
     'octo',
     'https://enterprise.example.com/api/v3',
+    'enterprise',
     'token',
     [],
     'https://avatars.githubusercontent.com/u/2',

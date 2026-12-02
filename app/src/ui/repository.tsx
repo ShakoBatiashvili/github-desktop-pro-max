@@ -7,7 +7,7 @@ import { Changes, ChangesSidebar } from './changes'
 import { NoChanges } from './changes/no-changes'
 import { MultipleSelection } from './changes/multiple-selection'
 import { FilesChangedBadge } from './changes/files-changed-badge'
-import { SelectedCommits, CompareSidebar } from './history'
+import { SelectedCommits, CompareSidebar, CommitGraphSidebar } from './history'
 import { Resizable } from './resizable'
 import { TabBar } from './tab-bar'
 import {
@@ -15,6 +15,7 @@ import {
   RepositorySectionTab,
   ChangesSelectionKind,
   IConstrainedValue,
+  HistoryTabMode,
   CommitOptions,
 } from '../lib/app-state'
 import { Dispatcher } from './dispatcher'
@@ -36,6 +37,8 @@ import { PullRequestSuggestedNextAction } from '../models/pull-request'
 import { clamp } from '../lib/clamp'
 import { Emoji } from '../lib/emoji'
 import { PopupType } from '../models/popup'
+import { Branch } from '../models/branch'
+import { BranchSortOrder } from '../models/branch-sort-order'
 import { isAssistedCommitRepositoryLocked } from '../models/assisted-commit-run'
 import { isRepositoryAffectedByAssistedCommit } from '../lib/git/repository-operation'
 import { CommitIdentityMode } from '../lib/managed-commit-identity'
@@ -48,6 +51,7 @@ interface IRepositoryViewProps {
   readonly emoji: Map<string, Emoji>
   readonly sidebarWidth: IConstrainedValue
   readonly commitSummaryWidth: IConstrainedValue
+  readonly commitGraphBranchListWidth: IConstrainedValue
   readonly stashedFilesWidth: IConstrainedValue
   readonly issuesStore: IssuesStore
   readonly gitHubUserStore: GitHubUserStore
@@ -56,8 +60,16 @@ interface IRepositoryViewProps {
   readonly hideWhitespaceInChangesDiff: boolean
   readonly hideWhitespaceInHistoryDiff: boolean
   readonly showSideBySideDiff: boolean
+  readonly showDiffMinimap: boolean
+  readonly wrapDiffLines: boolean
+  readonly fileTreeView: boolean
+  readonly historyFileTreeView: boolean
+
+  /** Whether the list/tree and list/graph view mode switches are shown */
+  readonly showViewModeSwitches: boolean
   readonly showDiffCheckMarks: boolean
   readonly preferAbsoluteDates: boolean
+  readonly showConventionalCommitBadges: boolean
   readonly askForConfirmationOnDiscardChanges: boolean
   readonly askForConfirmationOnCommitFilteredChanges: boolean
   readonly askForConfirmationOnDiscardStash: boolean
@@ -65,8 +77,15 @@ interface IRepositoryViewProps {
   readonly focusCommitMessage: boolean
   readonly commitSpellcheckEnabled: boolean
   readonly showCommitLengthWarning: boolean
+  readonly showCommitAuthorInfo: boolean
   readonly accounts: ReadonlyArray<Account>
   readonly shouldShowGenerateCommitMessageCallOut: boolean
+
+  /**
+   * Whether the user has disabled Copilot commit message generation by
+   * selecting "None" as the model. When true, the Copilot button is hidden.
+   */
+  readonly commitMessageGenerationDisabled: boolean
 
   /**
    * A value indicating whether or not the application is currently presenting
@@ -112,14 +131,20 @@ interface IRepositoryViewProps {
   readonly aheadBehindStore: AheadBehindStore
   readonly onCherryPick: (
     repository: Repository,
-    commits: ReadonlyArray<CommitOneLine>
+    commits: ReadonlyArray<CommitOneLine>,
+    sourceBranch?: Branch
   ) => void
+
+  readonly branchSortOrder: BranchSortOrder
 
   /** The user's preference of pull request suggested next action to use **/
   readonly pullRequestSuggestedNextAction?: PullRequestSuggestedNextAction
 
   /** Whether or not to show the changes filter */
   readonly showChangesFilter: boolean
+
+  /** Whether or not to show the Compare tab */
+  readonly showCompareTab: boolean
 
   /**
    * Whether or not to skip blocking commit hooks when creating commits
@@ -155,6 +180,7 @@ interface IRepositoryViewState {
 const enum Tab {
   Changes = 0,
   History = 1,
+  Compare = 2,
 }
 
 export class RepositoryView extends React.Component<
@@ -168,11 +194,14 @@ export class RepositoryView extends React.Component<
   // the Compare list is rendered.
   private forceCompareListScrollTop: boolean = false
 
+  private readonly historySidebarRef = React.createRef<CompareSidebar>()
+  private readonly commitGraphSidebarRef = React.createRef<CommitGraphSidebar>()
   private readonly changesSidebarRef = React.createRef<ChangesSidebar>()
   private readonly compareSidebarRef = React.createRef<CompareSidebar>()
 
   private focusHistoryNeeded: boolean = false
   private focusChangesNeeded: boolean = false
+  private focusCompareNeeded: boolean = false
 
   public constructor(props: IRepositoryViewProps) {
     super(props)
@@ -189,6 +218,10 @@ export class RepositoryView extends React.Component<
 
   public setFocusChangesNeeded(): void {
     this.focusChangesNeeded = true
+  }
+
+  public setFocusCompareNeeded(): void {
+    this.focusCompareNeeded = true
   }
 
   public scrollCompareListToTop(): void {
@@ -219,11 +252,7 @@ export class RepositoryView extends React.Component<
   }
 
   private renderTabs(): JSX.Element {
-    const selectedTab =
-      this.props.state.selectedSection === RepositorySectionTab.Changes
-        ? Tab.Changes
-        : Tab.History
-
+    const selectedTab = this.sectionToTab(this.props.state.selectedSection)
     return (
       <TabBar selectedIndex={selectedTab} onTabClicked={this.onTabClicked}>
         <span className="with-indicator" id="changes-tab">
@@ -234,8 +263,53 @@ export class RepositoryView extends React.Component<
         <div className="with-indicator" id="history-tab">
           <span>History</span>
         </div>
+
+        {this.props.showCompareTab && (
+          <div className="with-indicator" id="compare-tab">
+            <span>Compare</span>
+          </div>
+        )}
       </TabBar>
     )
+  }
+
+  private sectionToTab(section: RepositorySectionTab): Tab {
+    switch (section) {
+      case RepositorySectionTab.Changes:
+        return Tab.Changes
+      case RepositorySectionTab.History:
+        return Tab.History
+      case RepositorySectionTab.Compare:
+        return Tab.Compare
+      default:
+        return assertNever(section, 'Unknown repository section')
+    }
+  }
+
+  private tabToSection(tab: Tab): RepositorySectionTab {
+    switch (tab) {
+      case Tab.Changes:
+        return RepositorySectionTab.Changes
+      case Tab.History:
+        return RepositorySectionTab.History
+      case Tab.Compare:
+        return RepositorySectionTab.Compare
+      default:
+        return assertNever(tab, 'Unknown tab')
+    }
+  }
+
+  private nextSection(section: RepositorySectionTab): RepositorySectionTab {
+    switch (section) {
+      case RepositorySectionTab.Changes:
+        return RepositorySectionTab.History
+      case RepositorySectionTab.History:
+        return RepositorySectionTab.Compare
+      case RepositorySectionTab.Compare:
+        return RepositorySectionTab.Changes
+      default:
+        return assertNever(section, 'Unknown repository section')
+    }
   }
 
   private onShowCommitProgress = () => {
@@ -287,6 +361,8 @@ export class RepositoryView extends React.Component<
         aheadBehind={this.props.state.aheadBehind}
         branch={branchName}
         commitAuthor={this.props.state.commitAuthor}
+        commitAuthorNameOrigin={this.props.state.commitAuthorNameOrigin}
+        commitAuthorEmailOrigin={this.props.state.commitAuthorEmailOrigin}
         emoji={this.props.emoji}
         mostRecentLocalCommit={mostRecentLocalCommit}
         issuesStore={this.props.issuesStore}
@@ -309,6 +385,9 @@ export class RepositoryView extends React.Component<
         shouldShowGenerateCommitMessageCallOut={
           this.props.shouldShowGenerateCommitMessageCallOut
         }
+        commitMessageGenerationDisabled={
+          this.props.commitMessageGenerationDisabled
+        }
         commitToAmend={this.props.state.commitToAmend}
         isPushPullFetchInProgress={this.props.state.isPushPullFetchInProgress}
         focusCommitMessage={this.props.focusCommitMessage}
@@ -321,6 +400,9 @@ export class RepositoryView extends React.Component<
         accounts={this.props.accounts}
         isShowingModal={this.props.isShowingModal}
         isShowingFoldout={this.props.isShowingFoldout}
+        askForConfirmationOnDiscardStash={
+          this.props.askForConfirmationOnDiscardStash
+        }
         externalEditorLabel={this.props.externalEditorLabel}
         onOpenInExternalEditor={this.props.onOpenInExternalEditor}
         onChangesListScrolled={this.onChangesListScrolled}
@@ -330,11 +412,86 @@ export class RepositoryView extends React.Component<
         }
         commitSpellcheckEnabled={this.props.commitSpellcheckEnabled}
         showCommitLengthWarning={this.props.showCommitLengthWarning}
+        showCommitAuthorInfo={this.props.showCommitAuthorInfo}
         showChangesFilter={this.props.showChangesFilter}
+        fileTreeView={this.props.fileTreeView}
+        showViewModeSwitches={this.props.showViewModeSwitches}
         skipCommitHooks={this.props.skipCommitHooks}
         signOffCommits={this.props.signOffCommits}
         allowEmptyCommit={this.props.allowEmptyCommit}
         onUpdateCommitOptions={this.props.onUpdateCommitOptions}
+      />
+    )
+  }
+
+  private renderHistorySidebar(): JSX.Element {
+    const { repository, dispatcher, state, emoji } = this.props
+    const {
+      remote,
+      compareState,
+      branchesState,
+      commitSelection: { shas },
+      commitLookup,
+      localCommitSHAs,
+      localTags,
+      tagsToPush,
+      multiCommitOperationState: mcos,
+    } = state
+    const { tip } = branchesState
+    const currentBranch = tip.kind === TipState.Valid ? tip.branch : null
+    const currentTipSha =
+      tip.kind === TipState.Valid
+        ? tip.branch.tip.sha
+        : tip.kind === TipState.Detached
+        ? tip.currentSha
+        : null
+    const scrollTop =
+      this.forceCompareListScrollTop ||
+      this.previousSection !== RepositorySectionTab.History
+        ? this.state.compareListScrollTop
+        : undefined
+    this.previousSection = RepositorySectionTab.History
+    this.forceCompareListScrollTop = false
+
+    return (
+      <CommitGraphSidebar
+        ref={this.commitGraphSidebarRef}
+        repository={repository}
+        isLocalRepository={remote === null}
+        compareState={compareState}
+        commitGraphBranchListWidth={this.props.commitGraphBranchListWidth}
+        selectedCommitShas={shas}
+        shasToHighlight={compareState.shasToHighlight}
+        currentBranch={currentBranch}
+        currentTipSha={currentTipSha}
+        allBranches={branchesState.allBranches}
+        emoji={emoji}
+        commitLookup={commitLookup}
+        localCommitSHAs={localCommitSHAs}
+        localTags={localTags}
+        dispatcher={dispatcher}
+        onRevertCommit={this.onRevertCommit}
+        onRevertCommits={this.onRevertCommits}
+        onAmendCommit={this.onAmendCommit}
+        onViewCommitOnGitHub={this.props.onViewCommitOnGitHub}
+        onCompareListScrolled={this.onCompareListScrolled}
+        onCherryPick={this.props.onCherryPick}
+        compareListScrollTop={scrollTop}
+        tagsToPush={tagsToPush}
+        isMultiCommitOperationInProgress={mcos !== null}
+        isAssistedCommitRepositoryLocked={
+          isRepositoryAffectedByAssistedCommit(repository.path) ||
+          isAssistedCommitRepositoryLocked(
+            this.props.state.changesState.assistedCommit
+          )
+        }
+        preferAbsoluteDates={this.props.preferAbsoluteDates}
+        showConventionalCommitBadges={this.props.showConventionalCommitBadges}
+        showViewModeSwitches={this.props.showViewModeSwitches}
+        askForConfirmationOnCheckoutCommit={
+          this.props.askForConfirmationOnCheckoutCommit
+        }
+        accounts={this.props.accounts}
       />
     )
   }
@@ -357,18 +514,20 @@ export class RepositoryView extends React.Component<
     const currentBranch = tip.kind === TipState.Valid ? tip.branch : null
     const scrollTop =
       this.forceCompareListScrollTop ||
-      this.previousSection === RepositorySectionTab.Changes
+      this.previousSection !== RepositorySectionTab.Compare
         ? this.state.compareListScrollTop
         : undefined
-    this.previousSection = RepositorySectionTab.History
+    this.previousSection = RepositorySectionTab.Compare
     this.forceCompareListScrollTop = false
 
     return (
       <CompareSidebar
         ref={this.compareSidebarRef}
+        isCompareView={true}
         repository={repository}
         isLocalRepository={remote === null}
         compareState={compareState}
+        branchSortOrder={this.props.branchSortOrder}
         selectedCommitShas={shas}
         shasToHighlight={compareState.shasToHighlight}
         currentBranch={currentBranch}
@@ -378,6 +537,7 @@ export class RepositoryView extends React.Component<
         localTags={localTags}
         dispatcher={dispatcher}
         onRevertCommit={this.onRevertCommit}
+        onRevertCommits={this.onRevertCommits}
         onAmendCommit={this.onAmendCommit}
         onViewCommitOnGitHub={this.props.onViewCommitOnGitHub}
         onCompareListScrolled={this.onCompareListScrolled}
@@ -397,6 +557,7 @@ export class RepositoryView extends React.Component<
         }
         accounts={this.props.accounts}
         preferAbsoluteDates={this.props.preferAbsoluteDates}
+        showConventionalCommitBadges={this.props.showConventionalCommitBadges}
       />
     )
   }
@@ -407,6 +568,8 @@ export class RepositoryView extends React.Component<
     if (selectedSection === RepositorySectionTab.Changes) {
       return this.renderChangesSidebar()
     } else if (selectedSection === RepositorySectionTab.History) {
+      return this.renderHistorySidebar()
+    } else if (selectedSection === RepositorySectionTab.Compare) {
       return this.renderCompareSidebar()
     } else {
       return assertNever(selectedSection, 'Unknown repository section')
@@ -446,18 +609,23 @@ export class RepositoryView extends React.Component<
       this.props.state.selectedSection === RepositorySectionTab.History
     ) {
       this.props.dispatcher.updateCompareForm(this.props.repository, {
-        showBranchList: false,
+        showBranchList: true,
       })
     }
   }
 
   private renderStashedChangesContent(): JSX.Element | null {
     const { changesState } = this.props.state
-    const { selection, stashEntry } = changesState
+    const { selection } = changesState
 
-    if (selection.kind !== ChangesSelectionKind.Stash || stashEntry === null) {
+    if (
+      selection.kind !== ChangesSelectionKind.Stash ||
+      selection.selectedStashEntry === null
+    ) {
       return null
     }
+
+    const stashEntry = selection.selectedStashEntry
 
     if (stashEntry.files.kind === StashedChangesLoadStates.Loaded) {
       return (
@@ -473,6 +641,9 @@ export class RepositoryView extends React.Component<
             this.props.askForConfirmationOnDiscardStash
           }
           showSideBySideDiff={this.props.showSideBySideDiff}
+          showDiffMinimap={this.props.showDiffMinimap}
+          wrapDiffLines={this.props.wrapDiffLines}
+          fileTreeView={this.props.fileTreeView}
           onOpenBinaryFile={this.onOpenBinaryFile}
           onOpenSubmodule={this.onOpenSubmodule}
           onChangeImageDiffType={this.onChangeImageDiffType}
@@ -528,6 +699,10 @@ export class RepositoryView extends React.Component<
         onViewCommitOnGitHub={this.props.onViewCommitOnGitHub}
         hideWhitespaceInDiff={this.props.hideWhitespaceInHistoryDiff}
         showSideBySideDiff={this.props.showSideBySideDiff}
+        showDiffMinimap={this.props.showDiffMinimap}
+        wrapDiffLines={this.props.wrapDiffLines}
+        fileTreeView={this.props.historyFileTreeView}
+        showViewModeSwitches={this.props.showViewModeSwitches}
         onOpenBinaryFile={this.onOpenBinaryFile}
         onOpenSubmodule={this.onOpenSubmodule}
         onChangeImageDiffType={this.onChangeImageDiffType}
@@ -628,6 +803,8 @@ export class RepositoryView extends React.Component<
           imageDiffType={this.props.imageDiffType}
           hideWhitespaceInDiff={this.props.hideWhitespaceInChangesDiff}
           showSideBySideDiff={this.props.showSideBySideDiff}
+          showDiffMinimap={this.props.showDiffMinimap}
+          wrapDiffLines={this.props.wrapDiffLines}
           showDiffCheckMarks={this.props.showDiffCheckMarks}
           onOpenBinaryFile={this.onOpenBinaryFile}
           onOpenSubmodule={this.onOpenSubmodule}
@@ -660,6 +837,8 @@ export class RepositoryView extends React.Component<
       return this.renderContentForChanges()
     } else if (selectedSection === RepositorySectionTab.History) {
       return this.renderContentForHistory()
+    } else if (selectedSection === RepositorySectionTab.Compare) {
+      return this.renderContentForHistory()
     } else {
       return assertNever(selectedSection, 'Unknown repository section')
     }
@@ -677,6 +856,10 @@ export class RepositoryView extends React.Component<
 
   private onRevertCommit = (commit: Commit) => {
     this.props.dispatcher.revertCommit(this.props.repository, commit)
+  }
+
+  private onRevertCommits = (commits: ReadonlyArray<Commit>) => {
+    this.props.dispatcher.revertCommits(this.props.repository, commits)
   }
 
   private onAmendCommit = (commit: Commit, isLocalCommit: boolean) => {
@@ -703,7 +886,17 @@ export class RepositoryView extends React.Component<
 
     if (this.focusHistoryNeeded) {
       this.focusHistoryNeeded = false
-      this.compareSidebarRef.current?.focusHistory()
+      this.historySidebarRef.current?.focusHistory()
+      this.commitGraphSidebarRef.current?.focusHistory()
+    }
+
+    // Changing sections is asynchronous, so wait until the Compare sidebar is actually rendered
+    if (
+      this.focusCompareNeeded &&
+      this.props.state.selectedSection === RepositorySectionTab.Compare
+    ) {
+      this.focusCompareNeeded = false
+      this.compareSidebarRef.current?.focusBranchFilter()
     }
   }
 
@@ -726,30 +919,46 @@ export class RepositoryView extends React.Component<
   }
 
   private changeTab() {
-    const section =
-      this.props.state.selectedSection === RepositorySectionTab.History
-        ? RepositorySectionTab.Changes
-        : RepositorySectionTab.History
+    const section = this.nextSection(this.props.state.selectedSection)
 
     this.props.dispatcher.changeRepositorySection(
       this.props.repository,
       section
     )
+
+    if (section === RepositorySectionTab.Changes) {
+      this.focusChangesNeeded = true
+    }
+    this.focusCompareNeeded = section === RepositorySectionTab.Compare
+    if (section === RepositorySectionTab.Compare) {
+      this.props.dispatcher.updateCompareForm(this.props.repository, {
+        filterText: '',
+        showBranchList: true,
+      })
+    }
   }
 
   private onTabClicked = (tab: Tab) => {
-    const section =
-      tab === Tab.History
-        ? RepositorySectionTab.History
-        : RepositorySectionTab.Changes
+    const section = this.tabToSection(tab)
 
     this.props.dispatcher.changeRepositorySection(
       this.props.repository,
       section
     )
+    if (section === RepositorySectionTab.Changes) {
+      this.focusChangesNeeded = true
+    }
+    this.focusCompareNeeded = section === RepositorySectionTab.Compare
     if (!!section) {
       this.props.dispatcher.updateCompareForm(this.props.repository, {
-        showBranchList: false,
+        filterText: '',
+        showBranchList: true,
+      })
+    }
+    if (section === RepositorySectionTab.History) {
+      this.props.dispatcher.setCommitSearchQuery(this.props.repository, '')
+      this.props.dispatcher.executeCompare(this.props.repository, {
+        kind: HistoryTabMode.History,
       })
     }
   }

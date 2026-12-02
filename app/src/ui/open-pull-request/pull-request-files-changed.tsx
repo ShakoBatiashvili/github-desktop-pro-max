@@ -19,12 +19,14 @@ import {
   RevealInFileManagerLabel,
 } from '../lib/context-menu'
 import { revealInFileManager } from '../../lib/app-shell'
-import { writeClipboardText } from '../main-process-proxy'
 import { IConstrainedValue } from '../../lib/app-state'
 import { clamp } from '../../lib/clamp'
 import { getDotComAPIEndpoint } from '../../lib/api'
 import { createCommitURL } from '../../lib/commit-url'
 import { DiffOptions } from '../diff/diff-options'
+import { assertNever } from '../../lib/fatal-error'
+import { getForgejoName } from '../../lib/forgejo-name'
+import { GitHubRepository } from '../../models/github-repository'
 
 interface IPullRequestFilesChangedProps {
   readonly repository: Repository
@@ -44,6 +46,12 @@ interface IPullRequestFilesChangedProps {
 
   /** Whether we should display side by side diffs. */
   readonly showSideBySideDiff: boolean
+
+  /** Whether we should display the diff minimap. */
+  readonly showDiffMinimap: boolean
+
+  /** Whether text diff lines should wrap within the viewport. */
+  readonly wrapDiffLines: boolean
 
   /** Whether we should hide whitespace in diff. */
   readonly hideWhitespaceInDiff: boolean
@@ -80,7 +88,9 @@ export class PullRequestFilesChanged extends React.Component<
   public constructor(props: IPullRequestFilesChangedProps) {
     super(props)
 
-    this.state = { showSideBySideDiff: props.showSideBySideDiff }
+    this.state = {
+      showSideBySideDiff: props.showSideBySideDiff,
+    }
   }
 
   private onOpenFile = (path: string) => {
@@ -110,6 +120,14 @@ export class PullRequestFilesChanged extends React.Component<
     this.setState({ showSideBySideDiff })
   }
 
+  private onShowDiffMinimapChanged = (showDiffMinimap: boolean) => {
+    return this.props.dispatcher.onShowDiffMinimapChanged(showDiffMinimap)
+  }
+
+  private onWrapDiffLinesChanged = (wrapDiffLines: boolean) => {
+    return this.props.dispatcher.onWrapDiffLinesChanged(wrapDiffLines)
+  }
+
   private onDiffOptionsOpened = () => {
     this.props.dispatcher.incrementMetric('diffOptionsViewedCount')
   }
@@ -128,6 +146,28 @@ export class PullRequestFilesChanged extends React.Component<
 
   private onFileListSizeReset = () => {
     this.props.dispatcher.resetPullRequestFileListWidth()
+  }
+
+  private getViewOnGitHubLabel(gitHubRepository: GitHubRepository) {
+    switch (gitHubRepository.type) {
+      case 'github':
+        return gitHubRepository.endpoint !== getDotComAPIEndpoint()
+          ? 'View on GitHub Enterprise'
+          : 'View on GitHub'
+      case 'bitbucket':
+        return 'View on Bitbucket'
+      case 'gitlab':
+        return 'View on GitLab'
+      case 'forgejo':
+        return `View on ${getForgejoName(gitHubRepository.endpoint)}`
+      case 'gitea':
+        return 'View on Gitea'
+      default:
+        assertNever(
+          gitHubRepository.type,
+          `Unknown type: ${gitHubRepository.type}`
+        )
+    }
   }
 
   private onViewOnGitHub = (file: CommittedFileChange) => {
@@ -190,7 +230,7 @@ export class PullRequestFilesChanged extends React.Component<
       },
       {
         label: openInExternalEditor,
-        action: () => dispatcher.openInExternalEditor(fullPath),
+        action: () => dispatcher.openInExternalEditor(repository, fullPath),
         enabled: fileExistsOnDisk,
       },
       {
@@ -201,22 +241,22 @@ export class PullRequestFilesChanged extends React.Component<
       { type: 'separator' },
       {
         label: CopyFilePathLabel,
-        action: () => writeClipboardText(fullPath),
+        action: () => dispatcher.copyPathToClipboard(fullPath),
       },
       {
         label: CopyRelativeFilePathLabel,
-        action: () => writeClipboardText(Path.normalize(file.path)),
+        action: () => dispatcher.copyPathToClipboard(Path.normalize(file.path)),
       },
       { type: 'separator' },
     ]
 
     const { nonLocalCommitSHA } = this.props
     const { gitHubRepository } = repository
-    const isEnterprise =
-      gitHubRepository && gitHubRepository.endpoint !== getDotComAPIEndpoint()
 
     items.push({
-      label: `View on GitHub${isEnterprise ? ' Enterprise' : ''}`,
+      label: gitHubRepository
+        ? this.getViewOnGitHubLabel(gitHubRepository)
+        : 'No remote',
       action: () => this.onViewOnGitHub(file),
       enabled: nonLocalCommitSHA !== null && gitHubRepository !== null,
     })
@@ -231,6 +271,14 @@ export class PullRequestFilesChanged extends React.Component<
     )
   }
 
+  private onFileSelectionChanged = (
+    files: ReadonlyArray<CommittedFileChange>
+  ) => {
+    if (files.length > 0) {
+      this.onFileSelected(files[0])
+    }
+  }
+
   private onRowDoubleClick = (row: number) => {
     const files = this.props.files
     const file = files[row]
@@ -239,7 +287,7 @@ export class PullRequestFilesChanged extends React.Component<
   }
 
   private renderHeader() {
-    const { hideWhitespaceInDiff } = this.props
+    const { hideWhitespaceInDiff, showDiffMinimap } = this.props
     const { showSideBySideDiff } = this.state
     return (
       <div className="files-changed-header">
@@ -252,6 +300,10 @@ export class PullRequestFilesChanged extends React.Component<
           onHideWhitespaceChangesChanged={this.onHideWhitespaceInDiffChanged}
           showSideBySideDiff={showSideBySideDiff}
           onShowSideBySideDiffChanged={this.onShowSideBySideDiffChanged}
+          showDiffMinimap={showDiffMinimap}
+          onShowDiffMinimapChanged={this.onShowDiffMinimapChanged}
+          wrapDiffLines={this.props.wrapDiffLines}
+          onWrapDiffLinesChanged={this.onWrapDiffLinesChanged}
           onDiffOptionsOpened={this.onDiffOptionsOpened}
         />
       </div>
@@ -272,8 +324,8 @@ export class PullRequestFilesChanged extends React.Component<
       >
         <FileList
           files={files}
-          onSelectedFileChanged={this.onFileSelected}
-          selectedFile={selectedFile}
+          onSelectionChanged={this.onFileSelectionChanged}
+          selectedFiles={selectedFile ? [selectedFile] : []}
           availableWidth={clamp(fileListWidth)}
           onContextMenu={this.onFileContextMenu}
           onRowDoubleClick={this.onRowDoubleClick}
@@ -302,6 +354,8 @@ export class PullRequestFilesChanged extends React.Component<
         readOnly={true}
         hideWhitespaceInDiff={hideWhitespaceInDiff}
         showSideBySideDiff={showSideBySideDiff}
+        showDiffMinimap={this.props.showDiffMinimap}
+        wrapDiffLines={this.props.wrapDiffLines}
         showDiffCheckMarks={false}
         onOpenBinaryFile={this.onOpenBinaryFile}
         onChangeImageDiffType={this.onChangeImageDiffType}

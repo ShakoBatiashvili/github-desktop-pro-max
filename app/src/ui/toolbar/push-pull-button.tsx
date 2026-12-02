@@ -29,7 +29,12 @@ import { FoldoutType, IConstrainedValue } from '../../lib/app-state'
 import { ForcePushBranchState } from '../../lib/rebase'
 import { PushPullButtonDropDown } from './push-pull-button-dropdown'
 import { AriaLiveContainer } from '../accessibility/aria-live-container'
+import { assertNever } from '../../lib/fatal-error'
+import { GitHubRepository } from '../../models/github-repository'
+import { getForgejoName } from '../../lib/forgejo-name'
 import { formatCompactNumber } from '../../lib/format-number'
+import { showContextualMenu } from '../../lib/menu-item'
+import { PopupType } from '../../models/popup'
 
 export const DropdownItemClassName = 'push-pull-dropdown-item'
 
@@ -120,6 +125,7 @@ interface IPushPullButtonState {
 export enum DropdownItemType {
   Fetch = 'fetch',
   ForcePush = 'force-push',
+  ResetAndPull = 'reset-and-pull',
 }
 
 export type DropdownItem = {
@@ -181,6 +187,20 @@ export const forcePushIcon: OcticonSymbolVariant = {
       '0 0 0 .772-1.228L5.53 1.22a.75.75 0 0 0-1.06 0L.22 5.47A.75.75 0 0 0 0 6zm0 ' +
       '3a.75.75 0 0 0 1.28.53l2.97-2.97V14a.75.75 0 1 0 1.5 0V6.56l2.97 2.97a.75.75 ' +
       '0 0 0 1.06-1.06L5.53 4.22a.75.75 0 0 0-1.06 0L.22 8.47A.75.75 0 0 0 0 9z',
+  ],
+}
+
+/**
+ * A "double arrow" pointing down for force pull, which is not currently an Octicon in the `octicons` package.
+ */
+export const resetAndPullIcon: OcticonSymbolVariant = {
+  w: 10,
+  h: 16,
+  p: [
+    'M0 10a.75.75 0 0 1 .974-.714L4.469 12.78a.75.75 0 0 0 1.06 0l3.478-3.478a.75.75 ' +
+      '0 0 1 .772 1.228L5.53 14.78a.75.75 0 0 1-1.06 0L.22 10.53A.75.75 0 0 1 0 ' +
+      '10zm0-3a.75.75 0 0 1 1.28-.53l2.97 2.97V2a.75.75 0 1 1 1.5 0v7.44l2.97-2.97a.75.75 ' +
+      '0 0 1 1.06 1.06L5.53 11.78a.75.75 0 0 1-1.06 0L.22 7.53A.75.75 0 0 1 0 7z',
   ],
 }
 
@@ -248,6 +268,7 @@ export class PushPullButton extends React.Component<
     return {
       className: 'push-pull-button',
       style: ToolbarButtonStyle.Subtitle,
+      onContextMenu: this.onContextMenu,
     }
   }
 
@@ -264,7 +285,38 @@ export class PushPullButton extends React.Component<
       dropdownState: this.props.isDropdownOpen ? 'open' : 'closed',
       enableFocusTrap: this.props.enableFocusTrap,
       onDropdownStateChanged: this.props.onDropdownStateChanged,
+      onContextMenu: this.onContextMenu,
     }
+  }
+
+  private onContextMenu = async (
+    event: React.MouseEvent<HTMLButtonElement>
+  ) => {
+    event.preventDefault()
+
+    const { dispatcher, repository, tipState, remoteName } = this.props
+    if (tipState !== TipState.Valid || remoteName === null) {
+      return
+    }
+
+    const remotes = await dispatcher.getRemotes(repository)
+    if (remotes.length < 2) {
+      return
+    }
+
+    showContextualMenu([
+      {
+        label: __DARWIN__ ? 'Push to Other Remote…' : 'Push to other remote…',
+        action: () => {
+          this.closeDropdown()
+          dispatcher.showPopup({
+            type: PopupType.PushToRemote,
+            repository,
+            remotes,
+          })
+        },
+      },
+    ])
   }
 
   private closeDropdown() {
@@ -351,6 +403,11 @@ export class PushPullButton extends React.Component<
     this.setState({ actionInProgress: 'force push' })
   }
 
+  private resetAndPull = () => {
+    this.closeDropdown()
+    this.props.dispatcher.resetAndPull(this.props.repository)
+  }
+
   private pull = () => {
     this.closeDropdown()
     this.props.dispatcher.pull(this.props.repository)
@@ -393,6 +450,7 @@ export class PushPullButton extends React.Component<
           remoteName={this.props.remoteName}
           fetch={this.fetch}
           forcePushWithLease={this.forcePushWithLease}
+          resetAndPull={this.resetAndPull}
           askForConfirmationOnForcePush={
             this.props.askForConfirmationOnForcePush
           }
@@ -464,9 +522,8 @@ export class PushPullButton extends React.Component<
     }
 
     if (aheadBehind === null) {
-      const isGitHubRepository = repository.gitHubRepository !== null
       return this.publishBranchButton(
-        isGitHubRepository,
+        repository.gitHubRepository,
         this.push,
         this.props.shouldNudge
       )
@@ -555,13 +612,12 @@ export class PushPullButton extends React.Component<
   }
 
   private publishBranchButton(
-    isGitHub: boolean,
+    gitHubRepository: GitHubRepository | null,
     onClick: () => void,
     shouldNudge: boolean
   ) {
-    const description = isGitHub
-      ? 'Publish this branch to GitHub'
-      : 'Publish this branch to the remote'
+    const description =
+      'Publish this branch ' + this.getToRemoteLabel(gitHubRepository)
 
     const className = classNames(
       this.defaultDropdownProps().className,
@@ -584,6 +640,30 @@ export class PushPullButton extends React.Component<
         ])}
       />
     )
+  }
+
+  private getToRemoteLabel(gitHubRepository: GitHubRepository | null) {
+    if (gitHubRepository === null) {
+      return 'to the remote'
+    }
+
+    switch (gitHubRepository.type) {
+      case 'github':
+        return 'to GitHub'
+      case 'bitbucket':
+        return 'to Bitbucket'
+      case 'gitlab':
+        return 'to GitLab'
+      case 'forgejo':
+        return `to ${getForgejoName(gitHubRepository.endpoint)}`
+      case 'gitea':
+        return 'to Gitea'
+      default:
+        assertNever(
+          gitHubRepository.type,
+          `Unknown repo type: ${gitHubRepository.type}`
+        )
+    }
   }
 
   private fetchButton(
@@ -620,6 +700,10 @@ export class PushPullButton extends React.Component<
 
     if (forcePushBranchState !== ForcePushBranchState.NotAvailable) {
       dropdownItemTypes.push(DropdownItemType.ForcePush)
+    }
+
+    if (aheadBehind.ahead > 0) {
+      dropdownItemTypes.push(DropdownItemType.ResetAndPull)
     }
 
     return (
@@ -679,6 +763,7 @@ export class PushPullButton extends React.Component<
         onClick={onClick}
         dropdownContentRenderer={this.getDropdownContentRenderer([
           DropdownItemType.Fetch,
+          DropdownItemType.ResetAndPull,
         ])}
       >
         {renderAheadBehind(aheadBehind, numTagsToPush)}

@@ -1,4 +1,5 @@
 #!/usr/bin/env ts-node
+/* eslint-disable no-sync */
 
 import * as Path from 'path'
 import { spawnSync, SpawnSyncOptions } from 'child_process'
@@ -26,6 +27,11 @@ const playwrightCliPath = Path.join(
   'cli.js'
 )
 
+/** Check if the caller has set the OFFLINE environment variable */
+function isOffline() {
+  return process.env.OFFLINE === '1'
+}
+
 for (const args of getAppInstallCommands()) {
   const appInstall = getNpmCommand(args)
   const result = spawnSync(appInstall.executable, appInstall.args, options)
@@ -45,14 +51,17 @@ if (result.status !== 0) {
   process.exit(result.status || 1)
 }
 
-result = spawnSync(
-  'git',
-  ['submodule', 'update', '--recursive', '--init'],
-  options
-)
+// Offline (Flatpak) builds have no network, so submodules must be fetched beforehand.
+if (!isOffline()) {
+  result = spawnSync(
+    'git',
+    ['submodule', 'update', '--recursive', '--init'],
+    options
+  )
 
-if (result.status !== 0) {
-  process.exit(result.status || 1)
+  if (result.status !== 0) {
+    process.exit(result.status || 1)
+  }
 }
 
 const compileScript = getNpmCommand(['run', 'compile:script'])

@@ -989,7 +989,7 @@ describe('AppStore assisted commit runs', () => {
       await writeFile(join(repository.path, 'other'), 'new unselected\n')
       reader = h.appStore._loadStatus(repository)
       await h.appStore._refreshRepository(repository)
-      await h.appStore['refreshIndicatorForRepository'](repository)
+      await h.appStore['refreshIndicatorForRepository'](repository, false)
       await h.appStore['updateChangesWorkingDirectoryDiff'](repository)
       return wholeSelectionResponse(analysis)
     })
@@ -1132,6 +1132,7 @@ describe('AppStore assisted commit runs', () => {
                   new Account(
                     account.login,
                     account.endpoint,
+                    account.apiType,
                     account.token,
                     account.emails,
                     account.avatarURL,
@@ -1387,6 +1388,7 @@ describe('AppStore assisted commit runs', () => {
     const local = await h.register(source)
     const github = new GitHubRepository(
       'synthetic',
+      'github',
       new Owner('synthetic-owner', 'https://api.github.com', 99),
       123,
       false,
@@ -1398,7 +1400,12 @@ describe('AppStore assisted commit runs', () => {
       github,
       false,
       null,
+      null,
+      null,
+      local.groupName,
+      local.defaultBranch,
       {},
+      null,
       false,
       local.gitDir,
       local.mainWorktreePath,
@@ -1504,7 +1511,12 @@ describe('AppStore assisted commit runs', () => {
       null,
       false,
       'New alias',
+      null,
+      null,
+      repository.groupName,
+      repository.defaultBranch,
       {},
+      null,
       false,
       repository.gitDir
     )
@@ -1662,6 +1674,7 @@ describe('AppStore assisted commit first-click and message validation', () => {
     const local = await h.register(source)
     const github = new GitHubRepository(
       'synthetic',
+      'github',
       new Owner('synthetic-owner', 'https://api.github.com', 99),
       123,
       false,
@@ -1673,7 +1686,12 @@ describe('AppStore assisted commit first-click and message validation', () => {
       github,
       false,
       null,
+      null,
+      null,
+      local.groupName,
+      local.defaultBranch,
       {},
+      null,
       false,
       local.gitDir,
       local.mainWorktreePath,
@@ -1736,6 +1754,7 @@ describe('AppStore assisted commit first-click and message validation', () => {
     const local = await h.register(source)
     const github = new GitHubRepository(
       'synthetic',
+      'github',
       new Owner('synthetic-owner', 'https://api.github.com', 99),
       123,
       false,
@@ -1747,7 +1766,12 @@ describe('AppStore assisted commit first-click and message validation', () => {
       github,
       false,
       null,
+      null,
+      null,
+      local.groupName,
+      local.defaultBranch,
       {},
+      null,
       false,
       local.gitDir,
       local.mainWorktreePath,
@@ -1784,6 +1808,7 @@ describe('AppStore assisted commit first-click and message validation', () => {
     const local = await h.register(source)
     const github = new GitHubRepository(
       'synthetic',
+      'github',
       new Owner('synthetic-owner', 'https://api.github.com', 99),
       123,
       false,
@@ -1795,7 +1820,12 @@ describe('AppStore assisted commit first-click and message validation', () => {
       github,
       false,
       null,
+      null,
+      null,
+      local.groupName,
+      local.defaultBranch,
       {},
+      null,
       false,
       local.gitDir,
       local.mainWorktreePath,
@@ -1832,6 +1862,7 @@ describe('AppStore assisted commit first-click and message validation', () => {
     const local = await h.register(source)
     const github = new GitHubRepository(
       'synthetic',
+      'github',
       new Owner('synthetic-owner', 'https://api.github.com', 99),
       123,
       false,
@@ -1843,7 +1874,12 @@ describe('AppStore assisted commit first-click and message validation', () => {
       github,
       false,
       null,
+      null,
+      null,
+      local.groupName,
+      local.defaultBranch,
       {},
+      null,
       false,
       local.gitDir,
       local.mainWorktreePath,

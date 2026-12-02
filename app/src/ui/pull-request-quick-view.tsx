@@ -10,6 +10,9 @@ import { Octicon } from './octicons'
 import * as octicons from './octicons/octicons.generated'
 import classNames from 'classnames'
 import { Emoji } from '../lib/emoji'
+import { GitHubRepository } from '../models/github-repository'
+import { getForgejoName } from '../lib/forgejo-name'
+import { assertNever } from '../lib/fatal-error'
 
 /**
  * The max height of the visible quick view card is 556 (500 for scrollable
@@ -173,11 +176,33 @@ export class PullRequestQuickView extends React.Component<
           onClick={this.onViewOnGitHub}
           role="link"
         >
-          View on GitHub
-          <Octicon symbol={octicons.linkExternal} />
+          {this.getViewOnGitHubLabel(
+            this.props.pullRequest.base.gitHubRepository
+          )}
+          <Octicon symbol={octicons.linkExternal} className="ml" />
         </Button>
       </header>
     )
+  }
+
+  private getViewOnGitHubLabel(gitHubRepository: GitHubRepository): string {
+    switch (gitHubRepository.type) {
+      case 'github':
+        return 'View on GitHub'
+      case 'bitbucket':
+        return 'View on Bitbucket'
+      case 'gitlab':
+        return 'View on GitLab'
+      case 'forgejo':
+        return `View on ${getForgejoName(gitHubRepository.endpoint)}`
+      case 'gitea':
+        return 'View on Gitea'
+      default:
+        assertNever(
+          gitHubRepository.type,
+          `Unknown repo type: ${gitHubRepository.type}`
+        )
+    }
   }
 
   private renderPRStatus(isDraft: boolean) {

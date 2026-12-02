@@ -4,8 +4,17 @@ import { Account } from '../../models/account'
 import { GitConfigUserForm } from '../lib/git-config-user-form'
 import { Row } from '../lib/row'
 import { RadioGroup } from '../lib/radio-group'
+import { LinkButton } from '../lib/link-button'
 import { assertNever } from '../../lib/fatal-error'
+import {
+  IConfigValueOrigin,
+  getOriginFilePath,
+  formatConfigScope,
+  formatConfigPath,
+} from '../../lib/git/config'
+import { showItemInFolder } from '../main-process-proxy'
 import memoizeOne from 'memoize-one'
+import { UpdateBranchStrategy } from '../../lib/update-branch-strategy'
 import { IManagedCommitIdentity } from '../../lib/managed-commit-identity'
 
 interface IGitConfigProps {
@@ -14,13 +23,19 @@ interface IGitConfigProps {
   readonly account: Account | null
 
   readonly gitConfigLocation: GitConfigLocation
+  readonly updateBranchStrategy: UpdateBranchStrategy
   readonly name: string
   readonly email: string
   readonly globalName: string
   readonly globalEmail: string
   readonly isLoadingGitConfig: boolean
 
+  readonly nameOrigin?: IConfigValueOrigin | null
+  readonly emailOrigin?: IConfigValueOrigin | null
+  readonly repositoryPath: string
+
   readonly onGitConfigLocationChanged: (value: GitConfigLocation) => void
+  readonly onUpdateBranchStrategyChanged: (value: UpdateBranchStrategy) => void
   readonly onNameChanged: (name: string) => void
   readonly onEmailChanged: (email: string) => void
 }
@@ -40,6 +55,22 @@ export class GitConfig extends React.Component<IGitConfigProps> {
   private onGitConfigLocationChanged = (value: GitConfigLocation) => {
     this.props.onGitConfigLocationChanged(value)
   }
+
+  private onUpdateBranchStrategyChanged = (value: UpdateBranchStrategy) => {
+    this.props.onUpdateBranchStrategyChanged(value)
+  }
+
+  private renderUpdateBranchStrategyLabel = (key: UpdateBranchStrategy) => {
+    switch (key) {
+      case UpdateBranchStrategy.Merge:
+        return 'Merge the default branch into my current branch'
+      case UpdateBranchStrategy.Rebase:
+        return 'Rebase my current branch onto the default branch'
+      default:
+        return assertNever(key, `Unknown update branch strategy: ${key}`)
+    }
+  }
+
   private renderConfigOptionLabel = (key: GitConfigLocation) => {
     switch (key) {
       case GitConfigLocation.Global:
@@ -51,11 +82,36 @@ export class GitConfig extends React.Component<IGitConfigProps> {
     }
   }
 
+  private renderUpdateBranchStrategy() {
+    return (
+      <div className="advanced-section update-branch-strategy">
+        <h2 id="update-branch-strategy-heading">
+          When updating from the default branch, I wish to
+        </h2>
+        <Row>
+          <RadioGroup<UpdateBranchStrategy>
+            ariaLabelledBy="update-branch-strategy-heading"
+            selectedKey={this.props.updateBranchStrategy}
+            radioButtonKeys={[
+              UpdateBranchStrategy.Merge,
+              UpdateBranchStrategy.Rebase,
+            ]}
+            onSelectionChanged={this.onUpdateBranchStrategyChanged}
+            renderRadioButtonLabelContents={
+              this.renderUpdateBranchStrategyLabel
+            }
+          />
+        </Row>
+      </div>
+    )
+  }
+
   public render() {
     const identity = this.props.managedCommitIdentity
     if (this.props.managedCommitIdentityEnabled) {
       return (
         <DialogContent>
+          {this.renderUpdateBranchStrategy()}
           <h2>GitHub Desktop manages this repository's commit identity</h2>
           {identity === undefined ? (
             <p role="alert">
@@ -82,7 +138,8 @@ export class GitConfig extends React.Component<IGitConfigProps> {
       GitConfigLocation.Global
 
     return (
-      <DialogContent>
+      <DialogContent className="git-config-tab">
+        {this.renderUpdateBranchStrategy()}
         <div className="advanced-section">
           <h2 id="git-config-heading">For this repository I wish to</h2>
           <Row>
@@ -112,7 +169,73 @@ export class GitConfig extends React.Component<IGitConfigProps> {
             isLoadingGitConfig={this.props.isLoadingGitConfig}
           />
         </div>
+        {this.renderConfigOrigin()}
       </DialogContent>
+    )
+  }
+
+  private onRevealNameConfigFile = () => {
+    if (this.props.nameOrigin) {
+      showItemInFolder(
+        getOriginFilePath(this.props.nameOrigin, this.props.repositoryPath)
+      )
+    }
+  }
+
+  private onRevealEmailConfigFile = () => {
+    if (this.props.emailOrigin) {
+      showItemInFolder(
+        getOriginFilePath(this.props.emailOrigin, this.props.repositoryPath)
+      )
+    }
+  }
+
+  private renderOriginEntry(
+    key: string,
+    origin: IConfigValueOrigin,
+    onReveal: () => void
+  ) {
+    const repoPath = this.props.repositoryPath
+    return (
+      <div className="config-origin-card">
+        <div className="config-origin-key">
+          {key} = {origin.value}
+        </div>
+        <div className="config-origin-detail">
+          Scope: {formatConfigScope(origin)}
+        </div>
+        <div className="config-origin-detail">
+          File:{' '}
+          <LinkButton onClick={onReveal}>
+            {formatConfigPath(origin, repoPath)}
+          </LinkButton>
+        </div>
+      </div>
+    )
+  }
+
+  private renderConfigOrigin() {
+    const { nameOrigin, emailOrigin } = this.props
+    if (!nameOrigin && !emailOrigin) {
+      return null
+    }
+
+    return (
+      <div className="config-origin-hint">
+        <h2>Resolved effective identity</h2>
+        {nameOrigin &&
+          this.renderOriginEntry(
+            'user.name',
+            nameOrigin,
+            this.onRevealNameConfigFile
+          )}
+        {emailOrigin &&
+          this.renderOriginEntry(
+            'user.email',
+            emailOrigin,
+            this.onRevealEmailConfigFile
+          )}
+      </div>
     )
   }
 }

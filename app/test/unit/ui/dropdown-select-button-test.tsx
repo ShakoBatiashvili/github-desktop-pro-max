@@ -67,16 +67,18 @@ it('preserves the highlighted merge operation when History preview finishes load
     currentBranch: new Branch(
       'main',
       null,
-      { sha: '1111111' },
+      { sha: '1111111', author: { date: new Date() } },
       BranchType.Local,
-      'refs/heads/main'
+      'refs/heads/main',
+      false
     ),
     comparisonBranch: new Branch(
       'topic',
       null,
-      { sha: '2222222' },
+      { sha: '2222222', author: { date: new Date() } },
       BranchType.Local,
-      'refs/heads/topic'
+      'refs/heads/topic',
+      false
     ),
     commitsBehind: 2,
   }

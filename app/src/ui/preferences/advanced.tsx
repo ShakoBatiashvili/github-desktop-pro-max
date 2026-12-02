@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { ENABLE_TELEMETRY } from '../../lib/telemetry-flag'
 import { DialogContent } from '../dialog'
 import { Checkbox, CheckboxValue } from '../lib/checkbox'
 import { LinkButton } from '../lib/link-button'
@@ -10,10 +11,14 @@ interface IAdvancedPreferencesProps {
   readonly optOutOfUsageTracking: boolean
   readonly useExternalCredentialHelper: boolean
   readonly repositoryIndicatorsEnabled: boolean
+  readonly hideWindowOnQuit: boolean
+  readonly autoInstallUpdates: boolean
   readonly onUseWindowsOpenSSHChanged: (checked: boolean) => void
   readonly onOptOutofReportingChanged: (checked: boolean) => void
   readonly onUseExternalCredentialHelperChanged: (checked: boolean) => void
   readonly onRepositoryIndicatorsEnabledChanged: (enabled: boolean) => void
+  readonly onHideWindowOnQuitChanged: (enabled: boolean) => void
+  readonly onAutoInstallUpdatesChanged: (enabled: boolean) => void
 }
 
 interface IAdvancedPreferencesState {
@@ -74,10 +79,22 @@ export class Advanced extends React.Component<
     this.props.onUseWindowsOpenSSHChanged(event.currentTarget.checked)
   }
 
+  private onHideWindowOnQuitChanged = (
+    event: React.FormEvent<HTMLInputElement>
+  ) => {
+    this.props.onHideWindowOnQuitChanged(event.currentTarget.checked)
+  }
+
+  private onAutoInstallUpdatesChanged = (
+    event: React.FormEvent<HTMLInputElement>
+  ) => {
+    this.props.onAutoInstallUpdatesChanged(event.currentTarget.checked)
+  }
+
   private reportDesktopUsageLabel() {
     return (
       <span>
-        Help GitHub Desktop improve by submitting{' '}
+        Help Desktop Plus improve by submitting{' '}
         <LinkButton uri={SamplesURL}>usage stats</LinkButton>
       </span>
     )
@@ -86,6 +103,7 @@ export class Advanced extends React.Component<
   public render() {
     return (
       <DialogContent>
+        {!__DARWIN__ && this.renderAppSettings()}
         <div className="advanced-section">
           <h2>Background updates</h2>
           <Checkbox
@@ -111,18 +129,20 @@ export class Advanced extends React.Component<
             </p>
           </div>
         </div>
-        <div className="advanced-section">
-          <h2>Usage</h2>
-          <Checkbox
-            label={this.reportDesktopUsageLabel()}
-            value={
-              this.state.optOutOfUsageTracking
-                ? CheckboxValue.Off
-                : CheckboxValue.On
-            }
-            onChange={this.onReportingOptOutChanged}
-          />
-        </div>
+        {ENABLE_TELEMETRY && (
+          <div className="advanced-section">
+            <h2>Usage</h2>
+            <Checkbox
+              label={this.reportDesktopUsageLabel()}
+              value={
+                this.state.optOutOfUsageTracking
+                  ? CheckboxValue.Off
+                  : CheckboxValue.On
+              }
+              onChange={this.onReportingOptOutChanged}
+            />
+          </div>
+        )}
         <h2>Network and credentials</h2>
         {this.renderSSHSettings()}
         <div className="advanced-section">
@@ -169,6 +189,64 @@ export class Advanced extends React.Component<
           onChange={this.onUseWindowsOpenSSHChanged}
         />
       </div>
+    )
+  }
+
+  private renderAppSettings() {
+    return (
+      <div className="advanced-section">
+        <h2>App</h2>
+        <Checkbox
+          label="Hide window instead of quitting"
+          value={
+            this.props.hideWindowOnQuit ? CheckboxValue.On : CheckboxValue.Off
+          }
+          onChange={this.onHideWindowOnQuitChanged}
+        />
+        <div className="settings-description mb">
+          <p>
+            When the window is closed, the app will continue running in the
+            background. Use {this.quitKeyCombination()} to completely quit the
+            app.
+          </p>
+        </div>
+        {__WIN32__ && this.renderAutoInstallUpdates()}
+      </div>
+    )
+  }
+
+  private quitKeyCombination() {
+    if (__DARWIN__) {
+      return 'Cmd+Q'
+    }
+    if (__WIN32__) {
+      return 'Alt+F4'
+    }
+    return 'Ctrl+Q'
+  }
+
+  private renderAutoInstallUpdates() {
+    return (
+      <>
+        <Checkbox
+          label="Automatically download and install updates"
+          value={
+            this.props.autoInstallUpdates ? CheckboxValue.On : CheckboxValue.Off
+          }
+          onChange={this.onAutoInstallUpdatesChanged}
+          ariaDescribedBy="auto-install-updates-description"
+        />
+        <div
+          id="auto-install-updates-description"
+          className="settings-description"
+        >
+          <p>
+            Updates are downloaded in the background and installed the next time
+            the app restarts. You can check for updates manually from the About
+            dialog.
+          </p>
+        </div>
+      </>
     )
   }
 }

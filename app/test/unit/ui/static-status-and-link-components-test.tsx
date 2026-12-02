@@ -21,6 +21,7 @@ function createForkRepository() {
   const parentOwner = new Owner('github', 'https://api.github.com', 2)
   const parent = new GitHubRepository(
     'desktop',
+    'github',
     parentOwner,
     2,
     false,
@@ -28,6 +29,7 @@ function createForkRepository() {
   )
   const fork = new GitHubRepository(
     'desktop',
+    'github',
     owner,
     1,
     false,
@@ -46,6 +48,7 @@ describe('static status and link components', () => {
   it('renders repo ruleset links with the expected ruleset url', () => {
     const repository = new GitHubRepository(
       'desktop',
+      'github',
       new Owner('desktop', 'https://api.github.com', 1),
       1,
       false,

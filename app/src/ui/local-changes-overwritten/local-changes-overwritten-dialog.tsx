@@ -137,9 +137,9 @@ export class LocalChangesOverwrittenDialog extends React.Component<
   }
 
   private onSubmit = async () => {
-    const { hasExistingStash, repository, dispatcher, retryAction } = this.props
+    const { repository, dispatcher, retryAction } = this.props
 
-    if (hasExistingStash) {
+    if (!this.canStashChanges) {
       // When there's an existing stash we don't let the user stash the changes
       // and we only show a "Close" button on the modal. In that case, the
       // "Close" button submits the dialog and should only dismiss it.
@@ -153,8 +153,7 @@ export class LocalChangesOverwrittenDialog extends React.Component<
     // tell createStashForCurrentBranch not to show a confirmation dialog which
     // would disrupt the async flow (since you can't await a dialog).
     const createdStash = await dispatcher.createStashForCurrentBranch(
-      repository,
-      false
+      repository
     )
 
     this.props.onDismissed()
@@ -199,6 +198,7 @@ export class LocalChangesOverwrittenDialog extends React.Component<
         return 'push'
       case RetryActionType.CherryPick:
       case RetryActionType.CreateBranchForCherryPick:
+      case RetryActionType.CherryPickToBranches:
         return 'cherry-pick'
       case RetryActionType.Squash:
         return 'squash'
@@ -206,6 +206,10 @@ export class LocalChangesOverwrittenDialog extends React.Component<
         return 'reorder'
       case RetryActionType.DiscardChanges:
         return 'discard changes'
+      case RetryActionType.StashChanges:
+        return 'stash changes'
+      case RetryActionType.ResetAndPull:
+        return 'reset and pull'
       case RetryActionType.PopStash:
         return 'restore stashed changes'
       default:

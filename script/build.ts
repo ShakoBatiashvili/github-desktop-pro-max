@@ -67,14 +67,23 @@ import { verifyInjectedSassVariables } from './validate-sass/validate-all'
 import { join } from 'path'
 import assert from 'assert'
 import { copyCopilotDependency } from './copilot'
+import { removeCurlVersionRequirements } from './remove-curl-version-requirements'
+import { pruneCopilotDependency } from './copilot-prune'
+import { assertRelocatableSymlinks } from './verify-symlinks'
 import { getNpmCommand } from './npm'
 
+// Always use ad-hoc code signing ('-'), even for published builds, to avoid "app is damaged" error.
+// This is the friendliest non-paid option.
+// https://wiki.freepascal.org/Code_Signing_for_macOS#Ad_hoc_signing
+const isDesktopPlus = true
 const isPublishableBuild = isPublishable()
 const isDevelopmentBuild = getChannel() === 'development'
+const useAdHocSigning = isDesktopPlus || isDevelopmentBuild
 const shouldSkipPackaging = process.env.DESKTOP_SKIP_PACKAGE === '1'
+const isOfflineBuild = process.env.OFFLINE === '1'
 
 const projectRoot = path.join(__dirname, '..')
-const entitlementsSuffix = isDevelopmentBuild ? '-dev' : ''
+const entitlementsSuffix = useAdHocSigning ? '-dev' : ''
 const entitlementsPath = `${projectRoot}/script/entitlements${entitlementsSuffix}.plist`
 const extendInfoPath = `${projectRoot}/script/info.plist`
 const outRoot = path.join(projectRoot, 'out')
@@ -134,6 +143,13 @@ verifyInjectedSassVariables(outRoot)
 
     console.log('Packaging…')
     return packageApp()
+  })
+  .then(appPaths => {
+    console.log('Verifying symlinks…')
+    for (const appPath of appPaths) {
+      assertRelocatableSymlinks(appPath)
+    }
+    return appPaths
   })
   .catch(err => {
     console.error(err)
@@ -201,21 +217,21 @@ async function packageApp() {
   return packager({
     name: getExecutableName(),
     platform: toPackagePlatform(process.platform),
-    arch: toPackageArch(process.env.TARGET_ARCH),
+    arch: toPackageArch(process.env.npm_config_arch),
     asar: false, // TODO: Probably wanna enable this down the road.
     out: getDistRoot(),
-    // Packager probes for a sibling .icon file and requires macOS 26 to compile
-    // it. Use a distinct basename so older build hosts use the prebuilt ICNS.
-    icon: join(
-      iconPath,
-      process.platform === 'darwin' ? 'icon-logo-legacy.icns' : 'icon-logo'
-    ),
+    icon: getIcon(),
     extraResource: [assetsCarPath],
     dir: outRoot,
     overwrite: true,
     tmpdir: false,
-    derefSymlinks: true,
+    // Windows' git has no symlinks to preserve.
+    derefSymlinks: process.platform === 'win32',
     prune: false, // We'll prune them ourselves below.
+    // @electron/get re-downloads SHASUMS256.txt on every run, even when the
+    // Electron zip is already in its cache, so validating it would defeat the
+    // prepopulated cache that offline builds (Flatpak) rely on.
+    download: { unsafelyDisableChecksums: isOfflineBuild },
     ignore: [
       new RegExp('/node_modules/electron($|/)'),
       new RegExp('/node_modules/@electron/packager($|/)'),
@@ -233,13 +249,13 @@ async function packageApp() {
         hardenedRuntime: true,
         entitlements: entitlementsPath,
       }),
-      type: isPublishableBuild ? 'distribution' : 'development',
+      type: useAdHocSigning ? 'development' : 'distribution',
       // For development, we will use '-' as the identifier so that codesign
       // will sign the app to run locally. We need to disable 'identity-validation'
       // or otherwise it will replace '-' with one of the regular codesigning
       // identities in our system.
-      identity: isDevelopmentBuild ? '-' : undefined,
-      identityValidation: !isDevelopmentBuild,
+      identity: useAdHocSigning ? '-' : undefined,
+      identityValidation: !useAdHocSigning,
     },
     osxNotarize,
     protocols: [
@@ -265,6 +281,23 @@ async function packageApp() {
       InternalName: getProductName(),
     },
   })
+}
+
+function getIcon() {
+  switch (process.platform) {
+    case 'darwin':
+      // Packager probes for a sibling .icon file and requires macOS 26 to compile
+      // it. Use a distinct basename so older build hosts use the prebuilt ICNS.
+      return path.join(getIconDirectory(), 'icon-logo-legacy.icns')
+    case 'win32':
+      return path.join(getIconDirectory(), 'icon-logo')
+    case 'linux':
+      // this setting only works for macOS and Windows, so let's clear it now to ensure
+      // the app is working as expected
+      return undefined
+    default:
+      throw new Error(`Unsupported platform: ${process.platform}`)
+  }
 }
 
 function removeAndCopy(source: string, destination: string) {
@@ -389,6 +422,7 @@ function copyDependencies() {
     process.platform,
     getDistArchitecture()
   )
+  pruneCopilotDependency(path.join(outRoot, 'copilot'))
 
   // Dev builds for macOS require a SSH wrapper to use SSH_ASKPASS
   if (process.platform === 'darwin' && isDevelopmentBuild) {
@@ -413,6 +447,11 @@ function copyDependencies() {
     recursive: true,
     verbatimSymlinks: true,
   })
+
+  if (process.platform === 'linux') {
+    // Avoids ld.so warnings on distros without libcurl symbol versioning
+    removeCurlVersionRequirements(gitDir)
+  }
 
   console.log('  Copying desktop credential helper…')
   const mingw = getDistArchitecture() === 'x64' ? 'ucrt64' : 'clangarm64'
@@ -449,7 +488,7 @@ function copyDependencies() {
 
   console.log('  Copying process-proxy binary')
   cpSync(
-    getProxyCommandPath(),
+    getProxyCommandPath(process.platform, getDistArchitecture()),
     path.resolve(
       outRoot,
       process.platform === 'win32' ? 'process-proxy.exe' : 'process-proxy'
@@ -511,7 +550,7 @@ function generateLicenseMetadata(outRoot: string) {
   )
 
   const licenseText = readFileSync(chooseALicenseLicense, 'utf8')
-  const licenseWithHeader = `GitHub Desktop uses licensing information provided by choosealicense.com.
+  const licenseWithHeader = `Desktop Plus uses licensing information provided by choosealicense.com.
 
 The bundle in available-licenses.json has been generated from a source list provided at https://github.com/github/choosealicense.com, which is made available under the below license:
 

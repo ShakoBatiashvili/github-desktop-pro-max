@@ -184,7 +184,7 @@ describe('OAuth API integration', () => {
           },
         })
     )
-    const api = new API(endpoint, 'test-token', undefined, false)
+    const api = new API(endpoint, 'test-token', 'octocat', undefined, false)
 
     await api.fetchUserCopilotInfo()
 
@@ -216,6 +216,7 @@ describe('OAuth API integration', () => {
           getOAuthAuthorizationURL(
             apiEndpoint,
             'csrf-state',
+            'code-challenge',
             undefined,
             shortLived
           )
@@ -280,7 +281,7 @@ describe('OAuth API integration', () => {
         return Response.json(userResponse)
       }
     )
-    const api = new API(endpoint, 'stale-snapshot')
+    const api = new API(endpoint, 'stale-snapshot', 'octocat')
     await api.fetchAccount()
     await api.fetchAccount()
     assert.strictEqual(provider.mock.callCount(), 2)
@@ -310,7 +311,7 @@ describe('OAuth API integration', () => {
       }
     )
     await assert.rejects(
-      new API(endpoint, 'stale-snapshot').fetchAccount(),
+      new API(endpoint, 'stale-snapshot', 'octocat').fetchAccount(),
       /Bad credentials/
     )
     assert.strictEqual(provider.mock.callCount(), 1)
@@ -330,6 +331,7 @@ describe('OAuth API integration', () => {
     const account = new Account(
       'octocat',
       endpoint,
+      'dotcom',
       'current-token',
       [],
       '',
@@ -367,7 +369,7 @@ describe('OAuth API integration', () => {
       Response.json(userResponse)
     )
     await assert.rejects(
-      new API(endpoint, 'stale-snapshot').fetchAccount(),
+      new API(endpoint, 'stale-snapshot', 'octocat').fetchAccount(),
       /Sign in required/
     )
     assert.strictEqual(fetchMock.mock.callCount(), 0)
@@ -388,7 +390,7 @@ describe('OAuth API integration', () => {
         Response.json({ message: 'Not authorized' }, { status: 401, headers })
       )
       await assert.rejects(
-        new API(endpoint, 'stale-snapshot').fetchAccount(),
+        new API(endpoint, 'stale-snapshot', 'octocat').fetchAccount(),
         /Not authorized/
       )
       assert.strictEqual(fetchMock.mock.callCount(), 1)
@@ -411,7 +413,7 @@ describe('OAuth API integration', () => {
         return Response.json(userResponse)
       }
     )
-    const api = new API(endpoint, 'snapshot')
+    const api = new API(endpoint, 'snapshot', 'octocat')
     await api.fetchAccount()
     restorePrevious()
     await api.fetchAccount()
@@ -749,6 +751,7 @@ describe('OAuth sign-in integration', { timeout: 10_000 }, () => {
     const replacement = new Account(
       'other',
       endpoint,
+      'dotcom',
       'replacement-token',
       [],
       '',

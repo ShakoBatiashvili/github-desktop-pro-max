@@ -59,9 +59,10 @@ describe('standalone assisted coordinator', () => {
             branch: new Branch(
               ref.replace(/^refs\/heads\//, ''),
               null,
-              { sha },
+              { sha, author: { date: new Date() } },
               BranchType.Local,
-              ref
+              ref,
+              false
             ),
           },
         }))

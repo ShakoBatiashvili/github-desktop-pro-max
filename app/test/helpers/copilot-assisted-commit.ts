@@ -58,6 +58,7 @@ export function makeCopilotAccount(): Account {
   return new Account(
     'monalisa',
     getDotComAPIEndpoint(),
+    'dotcom',
     'synthetic-token',
     [],
     '',

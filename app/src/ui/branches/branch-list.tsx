@@ -11,6 +11,7 @@ import { TextBox } from '../lib/text-box'
 
 import {
   groupBranches,
+  isLocalOnlyBranch,
   IBranchListItem,
   BranchGroupIdentifier,
 } from './group-branches'
@@ -19,10 +20,12 @@ import { SelectionDirection, ClickSource } from '../lib/list'
 import { generateBranchContextMenuItems } from './branch-list-item-context-menu'
 import { showContextualMenu } from '../../lib/menu-item'
 import { SectionFilterList } from '../lib/section-filter-list'
+import { Octicon } from '../octicons'
+import * as octicons from '../octicons/octicons.generated'
 import memoizeOne from 'memoize-one'
-import { getAuthors } from '../../lib/git/log'
 import { Repository } from '../../models/repository'
 import { formatDate } from '../../lib/format-date'
+import { BranchSortOrder } from '../../models/branch-sort-order'
 
 const RowHeight = 30
 
@@ -48,6 +51,11 @@ interface IBranchListProps {
    * See IBranchesState.recentBranches
    */
   readonly recentBranches: ReadonlyArray<Branch>
+
+  /**
+   * The sort order for branch lists in the current user preferences.
+   */
+  readonly branchSortOrder: BranchSortOrder
 
   /**
    * The currently selected branch in the list, see the onSelectionChanged prop.
@@ -129,24 +137,34 @@ interface IBranchListProps {
   /** Optional: Callback for if rename context menu should exist */
   readonly onRenameBranch?: (branchName: string) => void
 
+  /** Optional: Callback for if set as default branch context menu should exist */
+  readonly onSetAsDefaultBranch?: (branchName: string) => void
+
+  /** Optional: Callback for if duplicate branch context menu should exist */
+  readonly onDuplicateBranch?: (branch: Branch) => void
+
   /** Optional: Callback for if delete context menu should exist */
   readonly onDeleteBranch?: (branchName: string) => void
 
+  /**
+   * Optional: Callback for if the "delete unused local branches" context menu
+   * should exist. It is only shown when the right-clicked branch is local-only
+   * and the repository has at least three local-only branches.
+   */
+  readonly onDeleteUnusedLocalBranches?: () => void
+
   /** Optional: Callback to checkout a branch in a new worktree */
   readonly onCheckoutInNewWorktree?: (branch: Branch) => void
-}
 
-interface IBranchListState {
-  readonly commitAuthorDates: ReadonlyMap<string, Date>
-}
+  /** Optional: Callback if option to fetch branches should exist */
+  readonly onPullSingleBranch?: (branchName: string) => void
 
-const commitDateCache = new Map<string, Date>()
+  /** Optional: Forces the rows to re-render whenever it changes (by reference) */
+  readonly invalidationProps?: unknown
+}
 
 /** The Branches list component. */
-export class BranchList extends React.Component<
-  IBranchListProps,
-  IBranchListState
-> {
+export class BranchList extends React.Component<IBranchListProps> {
   private branchFilterList: SectionFilterList<IBranchListItem> | null = null
 
   private getGroups = memoizeOne(groupBranches)
@@ -158,7 +176,7 @@ export class BranchList extends React.Component<
   )
 
   /**
-   * Generate a new object any time groups or commitAuthorDates changes
+   * Generate a new object any time groups changes
    * in order to force the list to re-render.
    *
    * Note, change is determined by reference equality. This opaque object
@@ -172,12 +190,12 @@ export class BranchList extends React.Component<
   private getInvalidationProp = memoizeOne(
     (
       _groups: ReturnType<typeof groupBranches>,
-      _commitAuthorDates: IBranchListState['commitAuthorDates']
+      _invalidationProps: unknown
     ) => ({})
   )
 
   private get invalidationProp() {
-    return this.getInvalidationProp(this.groups, this.state.commitAuthorDates)
+    return this.getInvalidationProp(this.groups, this.props.invalidationProps)
   }
 
   private get groups() {
@@ -185,7 +203,8 @@ export class BranchList extends React.Component<
       this.props.defaultBranch,
       this.props.currentBranch,
       this.props.allBranches,
-      this.props.recentBranches
+      this.props.recentBranches,
+      this.props.branchSortOrder
     )
   }
 
@@ -193,62 +212,11 @@ export class BranchList extends React.Component<
     return this.getSelectedItem(this.groups, this.props.selectedBranch)
   }
 
-  public constructor(props: IBranchListProps) {
-    super(props)
-    this.state = {
-      commitAuthorDates: new Map<string, Date>(),
-    }
-  }
-
   public selectNextItem(focus: boolean = false, direction: SelectionDirection) {
     if (this.branchFilterList !== null) {
       this.branchFilterList.selectNextItem(focus, direction)
     }
   }
-
-  public componentDidUpdate(prevProps: IBranchListProps) {
-    if (prevProps.allBranches !== this.props.allBranches) {
-      this.populateCommitDates()
-    }
-  }
-
-  private populateCommitDates = () => {
-    const cached = new Map<string, Date>()
-    const missing = new Array<string>()
-    const uniqShas = new Set(this.props.allBranches.map(b => b.tip.sha))
-
-    for (const sha of uniqShas) {
-      const date = commitDateCache.get(sha)
-      if (date) {
-        cached.set(sha, date)
-      } else {
-        missing.push(sha)
-      }
-    }
-
-    // Clean up the cache
-    for (const sha of commitDateCache.keys()) {
-      if (!uniqShas.has(sha)) {
-        commitDateCache.delete(sha)
-      }
-    }
-
-    this.setState({ commitAuthorDates: cached })
-
-    if (missing.length > 0) {
-      getAuthors(this.props.repository, missing)
-        .then(x => {
-          x.forEach(({ date }, i) => commitDateCache.set(missing[i], date))
-          this.populateCommitDates()
-        })
-        .catch(e => log.error(`Failed to populate commit dates`, e))
-    }
-  }
-
-  public componentDidMount() {
-    this.populateCommitDates()
-  }
-
   public render() {
     return (
       <SectionFilterList<IBranchListItem>
@@ -286,12 +254,21 @@ export class BranchList extends React.Component<
   ) => {
     event.preventDefault()
 
-    const { onRenameBranch, onDeleteBranch, onCheckoutInNewWorktree } =
-      this.props
+    const {
+      onRenameBranch,
+      onDeleteBranch,
+      onDeleteUnusedLocalBranches: onDeleteUnusedLocalBranches,
+      onCheckoutInNewWorktree,
+      onSetAsDefaultBranch,
+      onDuplicateBranch,
+      onPullSingleBranch,
+    } = this.props
 
     if (
       onRenameBranch === undefined &&
       onDeleteBranch === undefined &&
+      onSetAsDefaultBranch === undefined &&
+      onDuplicateBranch === undefined &&
       onCheckoutInNewWorktree === undefined
     ) {
       return
@@ -299,10 +276,29 @@ export class BranchList extends React.Component<
 
     const { branch } = item
 
+    // Only offer "delete unused local branches" when right-clicking a local-only
+    // branch and the repository has at least three local-only branches.
+    const localOnlyBranchCount =
+      this.props.allBranches.filter(isLocalOnlyBranch).length
+    const canDeleteUnusedLocalBranches =
+      onDeleteUnusedLocalBranches !== undefined &&
+      isLocalOnlyBranch(branch) &&
+      localOnlyBranchCount >= 3
+
     const items = generateBranchContextMenuItems({
       branch,
+      gitHubRepository: this.props.repository.gitHubRepository,
       onRenameBranch,
+      onSetAsDefaultBranch:
+        branch.nameWithoutRemote === this.props.defaultBranch?.name
+          ? undefined
+          : onSetAsDefaultBranch,
+      onDuplicateBranch,
       onDeleteBranch,
+      onDeleteUnusedLocalBranches: canDeleteUnusedLocalBranches
+        ? onDeleteUnusedLocalBranches
+        : undefined,
+      onPullSingleBranch,
       onCheckoutInNewWorktree,
     })
 
@@ -316,18 +312,14 @@ export class BranchList extends React.Component<
   }
 
   private renderItem = (item: IBranchListItem, matches: IMatches) => {
-    return this.props.renderBranch(
-      item,
-      matches,
-      this.state.commitAuthorDates.get(item.branch.tip.sha)
-    )
+    return this.props.renderBranch(item, matches, item.branch.tip.author.date)
   }
 
   private renderRowFocusTooltip = (
     item: IBranchListItem
   ): JSX.Element | string | null => {
     const { tip, name } = item.branch
-    const authorDate = this.state.commitAuthorDates.get(tip.sha)
+    const authorDate = tip.author.date
 
     const absoluteDate = authorDate ? formatDate(authorDate) : null
 
@@ -359,10 +351,7 @@ export class BranchList extends React.Component<
   }
 
   private getItemAriaLabel = (item: IBranchListItem) => {
-    return this.props.getBranchAriaLabel(
-      item,
-      this.state.commitAuthorDates.get(item.branch.tip.sha)
-    )
+    return this.props.getBranchAriaLabel(item, item.branch.tip.author.date)
   }
 
   private getGroupAriaLabel = (group: number) => {
@@ -404,7 +393,11 @@ export class BranchList extends React.Component<
 
   private onRenderNewButton = () => {
     return this.props.canCreateNewBranch ? (
-      <Button className="new-branch-button" onClick={this.onCreateNewBranch}>
+      <Button
+        className="new-branch-button button-with-icon"
+        onClick={this.onCreateNewBranch}
+      >
+        <Octicon symbol={octicons.plus} className="mr" />
         {__DARWIN__ ? 'New Branch' : 'New branch'}
       </Button>
     ) : null

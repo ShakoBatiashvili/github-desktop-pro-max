@@ -12,6 +12,8 @@ import {
 } from '../lib/app-state'
 import { Dispatcher } from './dispatcher'
 import { AppStore, GitHubUserStore, IssuesStore } from '../lib/stores'
+import { getAutoInstallUpdates } from '../lib/auto-install-updates'
+import { DisabledCopilotModel } from '../lib/stores/copilot-store'
 import { assertNever } from '../lib/fatal-error'
 import { shell } from '../lib/app-shell'
 import { updateStore, UpdateStatus } from './lib/update-store'
@@ -31,9 +33,15 @@ import {
   Repository,
   getGitHubHtmlUrl,
   getNonForkGitHubRepository,
+  getUpdateBranchStrategy,
   isRepositoryWithGitHubRepository,
 } from '../models/repository'
+import { getNonGitHubUrl } from '../lib/repository-remote-url'
 import { Branch } from '../models/branch'
+import {
+  getDiffFontFamilyCssValue,
+  getDiffLineHeight,
+} from '../models/diff-font'
 import { PreferencesTab } from '../models/preferences'
 import { findItemByAccessKey, itemIsSelectable } from '../models/app-menu'
 import { Account, isDotComAccount } from '../models/account'
@@ -44,9 +52,17 @@ import { CloningRepository } from '../models/cloning-repository'
 import { TitleBar, ZoomInfo, FullScreenInfo } from './window'
 
 import { RepositoriesList } from './repositories-list'
+import { getKnownGroupNames } from './repositories-list'
+import { Resizable } from './resizable'
 import { RepositoryView } from './repository'
 import { RenameBranch } from './rename-branch'
 import { DeleteBranch, DeleteRemoteBranch } from './delete-branch'
+import {
+  CantDeleteCurrentBranch,
+  CantDeleteCurrentBranchUncommittedChanges,
+  DeleteUnusedLocalBranches,
+} from './delete-branch'
+import { CantDeleteMainBranch } from './delete-branch/cant-delete-main-branch'
 import { CloningRepositoryView } from './cloning-repository'
 import {
   Toolbar,
@@ -59,6 +75,7 @@ import {
 } from './toolbar'
 import { iconForRepository, OcticonSymbol } from './octicons'
 import * as octicons from './octicons/octicons.generated'
+import { getCustomRepositoryIconProps } from './octicons/repository-icon'
 import {
   showCertificateTrustDialog,
   sendReady,
@@ -66,12 +83,16 @@ import {
   selectAllWindowContents,
   installWindowsCLI,
   uninstallWindowsCLI,
+  openRepositoryInNewWindow,
+  setWindowTitle,
+  setWindowSelectedRepository,
 } from './main-process-proxy'
 import { DiscardChanges } from './discard-changes'
 import { Welcome } from './welcome'
 import { AppMenuBar } from './app-menu'
 import { UpdateAvailable, renderBanner } from './banners'
 import { Preferences } from './preferences'
+import { ConfirmRestart } from './preferences/confirm-restart'
 import { CopilotSettingsDialog } from './preferences/copilot-settings-dialog'
 import { CopilotCustomProvidersDialog } from './preferences/copilot-custom-providers-dialog'
 import { EditCopilotBYOKProviderDialog } from './copilot/edit-byok-provider-dialog'
@@ -81,6 +102,7 @@ import type { IBYOKProvider } from '../lib/copilot/byok'
 import { getConflictResolutionModelDisplay } from '../lib/copilot/conflict-resolution-model'
 import { OpenWithExternalEditor } from './open-with-external-editor/open-with-external-editor'
 import { RepositorySettings } from './repository-settings'
+import { RepositorySettingsTab } from './repository-settings/repository-settings'
 import { RepositoryAccountDialog } from './repository-account/repository-account-dialog'
 import { ConfirmAccountSignOut } from './repository-account/confirm-account-sign-out'
 import { ManageAccountRepositoriesDialog } from './repository-account/manage-account-repositories-dialog'
@@ -118,9 +140,10 @@ import { PushNeedsPullWarning } from './push-needs-pull'
 import { getCurrentBranchForcePushState } from '../lib/rebase'
 import { Banner, BannerType } from '../models/banner'
 import { StashAndSwitchBranch } from './stash-changes/stash-and-switch-branch-dialog'
-import { OverwriteStash } from './stash-changes/overwrite-stashed-changes-dialog'
 import { ConfirmDiscardStashDialog } from './stashing/confirm-discard-stash'
+import { RenameStashDialog } from './stashing/rename-stash-dialog'
 import { ConfirmCheckoutCommitDialog } from './checkout/confirm-checkout-commit'
+import { ConfirmDeletePushedTagDialog } from './tag/confirm-delete-pushed-tag'
 import { CreateTutorialRepositoryDialog } from './no-repositories/create-tutorial-repository-dialog'
 import { ConfirmExitTutorial } from './tutorial'
 import { TutorialStep, isValidTutorialStep } from '../models/tutorial-step'
@@ -128,6 +151,7 @@ import { WorkflowPushRejectedDialog } from './workflow-push-rejected/workflow-pu
 import { SAMLReauthRequiredDialog } from './saml-reauth-required/saml-reauth-required'
 import { CreateForkDialog } from './forks/create-fork-dialog'
 import { findContributionTargetDefaultBranch } from '../lib/branch'
+import { UpdateBranchStrategy } from '../lib/update-branch-strategy'
 import {
   GitHubRepository,
   hasWritePermission,
@@ -148,6 +172,10 @@ import { CommitDragElement } from './drag-elements/commit-drag-element'
 import classNames from 'classnames'
 import { MoveToApplicationsFolder } from './move-to-applications-folder'
 import { ChangeRepositoryAlias } from './change-repository-alias/change-repository-alias-dialog'
+import { SnoozeRepository } from './snooze-repository/snooze-repository-dialog'
+import { SnoozedRepositoriesDialog } from './snoozed-repositories/snoozed-repositories-dialog'
+import { CreateRepositoryGroup } from './create-repository-group/create-repository-group-dialog'
+import { DeleteRepositoryGroup } from './delete-repository-group/delete-repository-group-dialog'
 import { ThankYou } from './thank-you'
 import {
   getUserContributions,
@@ -161,7 +189,9 @@ import { DragType, DropTargetSelector } from '../models/drag-drop'
 import { dragAndDropManager } from '../lib/drag-and-drop-manager'
 import { MultiCommitOperation } from './multi-commit-operation/multi-commit-operation'
 import { WarnLocalChangesBeforeUndo } from './undo/warn-local-changes-before-undo'
+import { WarnUndoPushedCommit } from './undo/warn-undo-pushed-commit'
 import { WarningBeforeReset } from './reset/warning-before-reset'
+import { WarnResetToPushedCommit } from './reset/warn-reset-to-pushed-commit'
 import { InvalidatedToken } from './invalidated-token/invalidated-token'
 import { MultiCommitOperationKind } from '../models/multi-commit-operation'
 import { AddSSHHost } from './ssh/add-ssh-host'
@@ -177,6 +207,7 @@ import * as ipcRenderer from '../lib/ipc-renderer'
 import { DiscardChangesRetryDialog } from './discard-changes/discard-changes-retry-dialog'
 import { PullRequestReview } from './notifications/pull-request-review'
 import { getRepositoryType } from '../lib/git'
+import { getCommitsBetweenCommits } from '../lib/git'
 import { SSHUserPassword } from './ssh/ssh-user-password'
 import { showContextualMenu } from '../lib/menu-item'
 import { UnreachableCommitsDialog } from './history/unreachable-commits-dialog'
@@ -225,6 +256,14 @@ import { AddWorktreeDialog } from './worktrees/add-worktree-dialog'
 import { RenameWorktreeDialog } from './worktrees/rename-worktree-dialog'
 import { DeleteWorktreeDialog } from './worktrees/delete-worktree-dialog'
 import { DeleteWorktreeFailedDialog } from './worktrees/delete-worktree-failed-dialog'
+import { PullBranchDeletedDialog } from './pull-branch-deleted/pull-branch-deleted-dialog'
+import { ManageRemotesDialog } from './manage-remotes/manage-remotes-dialog'
+import { AddRemoteDialog } from './manage-remotes/add-remote-dialog'
+import { PushToRemoteDialog } from './push-to-remote/push-to-remote-dialog'
+import {
+  getEditorOverrideLabel,
+  SystemDefaultProgramLabel,
+} from '../models/editor-override'
 import { IDeleteWorktreeOptions, WorktreeEntry } from '../models/worktree'
 import { shouldShowWorktreeDropdown } from '../lib/worktree-dropdown'
 import { isAssistedCommitRepositoryLocked } from '../models/assisted-commit-run'
@@ -461,6 +500,8 @@ export class App extends React.Component<IAppProps, IAppState> {
     }
 
     switch (name) {
+      case 'open-new-window':
+        return this.openRepositoryInNewWindow(this.getRepository())
       case 'push':
         return this.push()
       case 'force-push':
@@ -473,6 +514,8 @@ export class App extends React.Component<IAppProps, IAppState> {
         return this.showChanges(true)
       case 'show-history':
         return this.showHistory(true)
+      case 'show-compare':
+        return this.showCompare(true)
       case 'choose-repository':
         return this.chooseRepository()
       case 'add-local-repository':
@@ -494,11 +537,15 @@ export class App extends React.Component<IAppProps, IAppState> {
       case 'delete-branch':
         return this.deleteBranch()
       case 'discard-all-changes':
-        return this.discardAllChanges()
+        return this.discardAllChanges(false)
+      case 'permanently-discard-all-changes':
+        return this.discardAllChanges(true)
       case 'stash-all-changes':
         return this.stashAllChanges()
       case 'show-preferences':
         return this.props.dispatcher.showPopup({ type: PopupType.Preferences })
+      case 'show-repository-preferences':
+        return this.showRepositoryPreferences()
       case 'open-working-directory':
         return this.openCurrentRepositoryWorkingDirectory()
       case 'update-branch-with-contribution-target-branch':
@@ -507,7 +554,7 @@ export class App extends React.Component<IAppProps, IAppState> {
         )
         return this.updateBranchWithContributionTargetBranch()
       case 'compare-to-branch':
-        return this.showHistory(false, true)
+        return this.showCompare(true)
       case 'merge-branch':
         this.props.dispatcher.recordMenuInitiatedMerge()
         return this.mergeBranch()
@@ -519,6 +566,8 @@ export class App extends React.Component<IAppProps, IAppState> {
         return this.showRebaseDialog()
       case 'show-repository-settings':
         return this.showRepositorySettings()
+      case 'manage-remotes':
+        return this.showManageRemotes()
       case 'view-repository-on-github':
         return this.viewRepositoryOnGitHub()
       case 'compare-on-github':
@@ -548,6 +597,9 @@ export class App extends React.Component<IAppProps, IAppState> {
       case 'open-external-editor':
         return this.openCurrentRepositoryInExternalEditor()
       case 'open-in-copilot-app':
+        if (__LINUX__) {
+          return
+        }
         if (this.state.selectedState?.type === SelectionType.Repository) {
           return this.props.dispatcher.openInCopilotApp(
             this.state.selectedState.repository.path
@@ -570,6 +622,8 @@ export class App extends React.Component<IAppProps, IAppState> {
         return this.resizeActiveResizable('decrease-active-resizable-width')
       case 'toggle-changes-filter':
         return this.toggleChangesFilterVisibility()
+      case 'toggle-view-mode-switches':
+        return this.props.dispatcher.toggleViewModeSwitchesVisibility()
       default:
         if (isTestMenuEvent(name)) {
           return showTestUI(
@@ -665,6 +719,15 @@ export class App extends React.Component<IAppProps, IAppState> {
       return
     }
 
+    // macOS builds are ad-hoc signed, so Squirrel.Mac can't apply updates
+    if (!__WIN32__) {
+      return
+    }
+
+    if (inBackground && !getAutoInstallUpdates()) {
+      return
+    }
+
     if (isWindowsAndNoLongerSupportedByElectron()) {
       log.error(
         `Can't check for updates on Windows 8.1 or older. Next available update only supports Windows 10 and later`
@@ -682,7 +745,7 @@ export class App extends React.Component<IAppProps, IAppState> {
     updateStore.checkForUpdates(inBackground, skipGuidCheck)
   }
 
-  private updateBranchWithContributionTargetBranch() {
+  private async updateBranchWithContributionTargetBranch() {
     const { selectedState } = this.state
     if (
       selectedState == null ||
@@ -701,6 +764,13 @@ export class App extends React.Component<IAppProps, IAppState> {
       return
     }
 
+    await this.props.dispatcher.fetch(repository, FetchType.UserInitiatedTask)
+
+    if (getUpdateBranchStrategy(repository) === UpdateBranchStrategy.Rebase) {
+      await this.rebaseOntoContributionTargetBranch(repository)
+      return
+    }
+
     this.props.dispatcher.initializeMergeOperation(
       repository,
       false,
@@ -712,6 +782,42 @@ export class App extends React.Component<IAppProps, IAppState> {
       repository,
       contributionTargetDefaultBranch,
       mergeStatus
+    )
+  }
+
+  private async rebaseOntoContributionTargetBranch(repository: Repository) {
+    // Re-read the repo state after the fetch so the force-push warning and the
+    // rebase progress reflect the just-fetched commits on the default branch.
+    const state = this.props.repositoryStateManager.get(repository)
+
+    const contributionTargetDefaultBranch = findContributionTargetDefaultBranch(
+      repository,
+      state.branchesState
+    )
+    if (contributionTargetDefaultBranch === null) {
+      return
+    }
+
+    const { tip } = state.branchesState
+    if (tip.kind !== TipState.Valid) {
+      return
+    }
+
+    const commits = await getCommitsBetweenCommits(
+      repository,
+      contributionTargetDefaultBranch.tip.sha,
+      tip.branch.tip.sha
+    )
+
+    if (commits === null) {
+      return
+    }
+
+    await this.props.dispatcher.startRebase(
+      repository,
+      contributionTargetDefaultBranch,
+      tip.branch,
+      commits
     )
   }
 
@@ -750,8 +856,35 @@ export class App extends React.Component<IAppProps, IAppState> {
       branchTip.branch.upstreamWithoutRemote
     )
 
-    const url = `${htmlURL}/${view}/${urlEncodedBranchName}`
-    this.props.dispatcher.openInBrowser(url)
+    const repoType = state.repository.gitHubRepository?.type ?? 'github'
+    const baseBranch =
+      state.repository.defaultBranch ??
+      state.state.branchesState.defaultBranch?.nameWithoutRemote ??
+      'main'
+    const URLS = {
+      github: {
+        tree: `${htmlURL}/tree/${urlEncodedBranchName}`,
+        compare: `${htmlURL}/compare/${urlEncodedBranchName}`,
+      },
+      bitbucket: {
+        tree: `${htmlURL}/src/${urlEncodedBranchName}`,
+        compare: `${htmlURL}/branches/compare/${urlEncodedBranchName}..`,
+      },
+      gitlab: {
+        tree: `${htmlURL}/tree/${urlEncodedBranchName}`,
+        compare: `${htmlURL}/compare/${baseBranch}...${urlEncodedBranchName}`,
+      },
+      forgejo: {
+        tree: `${htmlURL}/src/branch/${urlEncodedBranchName}`,
+        compare: `${htmlURL}/compare/${baseBranch}...${urlEncodedBranchName}`,
+      },
+      gitea: {
+        tree: `${htmlURL}/src/branch/${urlEncodedBranchName}`,
+        compare: `${htmlURL}/compare/${baseBranch}...${urlEncodedBranchName}`,
+      },
+    }
+
+    this.props.dispatcher.openInBrowser(URLS[repoType][view])
   }
 
   private openCurrentRepositoryWorkingDirectory() {
@@ -809,7 +942,7 @@ export class App extends React.Component<IAppProps, IAppState> {
     }
   }
 
-  private discardAllChanges() {
+  private discardAllChanges(permanentlyDiscard: boolean) {
     const state = this.state.selectedState
 
     if (state == null || state.type !== SelectionType.Repository) {
@@ -824,6 +957,7 @@ export class App extends React.Component<IAppProps, IAppState> {
       files: workingDirectory.files,
       showDiscardChangesSetting: false,
       discardingAllChanges: true,
+      permanentlyDelete: permanentlyDiscard,
     })
   }
 
@@ -901,10 +1035,7 @@ export class App extends React.Component<IAppProps, IAppState> {
     this.props.dispatcher.showPopup({ type: PopupType.About })
   }
 
-  private async showHistory(
-    shouldFocusHistory: boolean,
-    showBranchList: boolean = false
-  ) {
+  private async showHistory(shouldFocusHistory: boolean) {
     const state = this.state.selectedState
     if (state == null || state.type !== SelectionType.Repository) {
       return
@@ -921,10 +1052,7 @@ export class App extends React.Component<IAppProps, IAppState> {
       RepositorySectionTab.History
     )
 
-    await this.props.dispatcher.updateCompareForm(state.repository, {
-      filterText: '',
-      showBranchList,
-    })
+    this.props.dispatcher.setCommitSearchQuery(state.repository, '')
 
     if (shouldFocusHistory) {
       this.repositoryViewRef.current?.setFocusHistoryNeeded()
@@ -946,6 +1074,29 @@ export class App extends React.Component<IAppProps, IAppState> {
 
     if (shouldFocusChanges) {
       this.repositoryViewRef.current?.setFocusChangesNeeded()
+    }
+  }
+
+  private async showCompare(shouldFocusCompare: boolean) {
+    const state = this.state.selectedState
+    if (state == null || state.type !== SelectionType.Repository) {
+      return
+    }
+
+    this.props.dispatcher.closeCurrentFoldout()
+
+    await this.props.dispatcher.changeRepositorySection(
+      state.repository,
+      RepositorySectionTab.Compare
+    )
+
+    this.props.dispatcher.updateCompareForm(state.repository, {
+      filterText: '',
+      showBranchList: true,
+    })
+
+    if (shouldFocusCompare) {
+      this.repositoryViewRef.current?.setFocusCompareNeeded()
     }
   }
 
@@ -1008,7 +1159,7 @@ export class App extends React.Component<IAppProps, IAppState> {
 
   private push(options?: { forceWithLease: boolean }) {
     const state = this.state.selectedState
-    if (state == null || state.type !== SelectionType.Repository) {
+    if (state?.type !== SelectionType.Repository) {
       return
     }
 
@@ -1095,10 +1246,53 @@ export class App extends React.Component<IAppProps, IAppState> {
     document.addEventListener('focus', this.onDocumentFocus, {
       capture: true,
     })
+
+    this.updateWindowTitle()
+    this.updateSelectedRepository()
+  }
+
+  public componentDidUpdate(prevProps: IAppProps, prevState: IAppState): void {
+    if (this.getWindowTitle(prevState) !== this.getWindowTitle()) {
+      this.updateWindowTitle()
+    }
+
+    if (
+      this.getSelectedRepositoryPath(prevState) !==
+      this.getSelectedRepositoryPath()
+    ) {
+      this.updateSelectedRepository()
+    }
   }
 
   private onDocumentFocus = (event: FocusEvent) => {
     this.props.dispatcher.appFocusedElementChanged()
+  }
+
+  private getWindowTitle(state: IAppState = this.state): string {
+    const repository = state.selectedState?.repository
+    if (repository) {
+      const repositoryTitle =
+        repository instanceof Repository
+          ? repository.alias ?? repository.name
+          : repository.name
+      return `${repositoryTitle} - Desktop Plus`
+    }
+
+    return 'Desktop Plus'
+  }
+
+  private updateWindowTitle() {
+    setWindowTitle(this.getWindowTitle())
+  }
+
+  private getSelectedRepositoryPath(
+    state: IAppState = this.state
+  ): string | null {
+    return state.selectedState?.repository.path ?? null
+  }
+
+  private updateSelectedRepository() {
+    setWindowSelectedRepository(this.getSelectedRepositoryPath())
   }
 
   /**
@@ -1332,6 +1526,18 @@ export class App extends React.Component<IAppProps, IAppState> {
     })
   }
 
+  private showManageRemotes() {
+    const repository = this.getRepository()
+
+    if (!repository || repository instanceof CloningRepository) {
+      return
+    }
+    this.props.dispatcher.showPopup({
+      type: PopupType.ManageRemotes,
+      repository,
+    })
+  }
+
   /**
    * Opens a browser to the issue creation page
    * of the current GitHub repository.
@@ -1379,10 +1585,33 @@ export class App extends React.Component<IAppProps, IAppState> {
    * Gets a label string for the currently selected external editor, or
    * `undefined` if the user has selected a custom editor.
    */
-  private get externalEditorLabel() {
+  private getExternalEditorLabel(repo: Repository | CloningRepository) {
+    if (repo instanceof Repository && repo.customEditorOverride) {
+      return getEditorOverrideLabel(repo.customEditorOverride)
+    }
+    return this.defaultExternalEditorLabel
+  }
+
+  private get defaultExternalEditorLabel() {
+    if (this.state.useSystemDefaultProgram) {
+      return SystemDefaultProgramLabel
+    }
     return this.state.useCustomEditor
       ? undefined
       : this.state.selectedExternalEditor ?? undefined
+  }
+
+  private getConflictsEditorLabel(repo: Repository): string | null {
+    const override = repo.customEditorOverride
+    const settings = override ?? this.state
+
+    if (settings.useSystemDefaultProgram) {
+      return SystemDefaultProgramLabel
+    }
+    if (settings.useCustomEditor && settings.customEditor) {
+      return __DARWIN__ ? 'External Editor' : 'external editor'
+    }
+    return override?.selectedExternalEditor ?? this.state.resolvedExternalEditor
   }
 
   private openCurrentRepositoryInExternalEditor() {
@@ -1399,8 +1628,8 @@ export class App extends React.Component<IAppProps, IAppState> {
    * on Windows.
    */
   private renderAppMenuBar() {
-    // We only render the app menu bar on Windows
-    if (!__WIN32__) {
+    // We do not render the app menu bar on macOS
+    if (__DARWIN__) {
       return null
     }
 
@@ -1451,9 +1680,9 @@ export class App extends React.Component<IAppProps, IAppState> {
       this.state.currentFoldout &&
       this.state.currentFoldout.type === FoldoutType.AppMenu
 
-    // As Linux still uses the classic Electron menu, we are opting out of the
-    // custom menu that is shown as part of the title bar below
-    if (__LINUX__) {
+    // We do not render the app menu bar on Linux when the user has selected
+    // the "native" menu option
+    if (__LINUX__ && this.state.titleBarStyle !== 'custom') {
       return null
     }
 
@@ -1461,12 +1690,12 @@ export class App extends React.Component<IAppProps, IAppState> {
     // the title bar when the menu bar is active. On other platforms we
     // never render the title bar while in full-screen mode.
     if (inFullScreen) {
-      if (!__WIN32__ || !menuBarActive) {
+      if (__DARWIN__ || !menuBarActive) {
         return null
       }
     }
 
-    const showAppIcon = __WIN32__ && !this.state.showWelcomeFlow
+    const showAppIcon = !__DARWIN__ && !this.state.showWelcomeFlow
     const inWelcomeFlow = this.state.showWelcomeFlow
     const inNoRepositoriesView = this.inNoRepositoriesViewState()
 
@@ -1657,6 +1886,31 @@ export class App extends React.Component<IAppProps, IAppState> {
             onDismissed={onPopupDismissedFn}
           />
         )
+      case PopupType.CantDeleteCurrentBranch:
+        return (
+          <CantDeleteCurrentBranch
+            key="cant-delete-current-branch"
+            branchToDelete={popup.branchToDelete}
+            blockedByBranch={popup.blockedByBranch}
+            onDismissed={onPopupDismissedFn}
+          />
+        )
+      case PopupType.CantDeleteMainBranch:
+        return (
+          <CantDeleteMainBranch
+            key="cant-delete-main-branch"
+            branchToDelete={popup.branchToDelete}
+            onDismissed={onPopupDismissedFn}
+          />
+        )
+      case PopupType.CantDeleteCurrentBranchUncommittedChanges:
+        return (
+          <CantDeleteCurrentBranchUncommittedChanges
+            key="cant-delete-current-branch-uncommitted-changes"
+            branchToDelete={popup.branchToDelete}
+            onDismissed={onPopupDismissedFn}
+          />
+        )
       case PopupType.DeleteBranch:
         return (
           <DeleteBranch
@@ -1665,6 +1919,17 @@ export class App extends React.Component<IAppProps, IAppState> {
             repository={popup.repository}
             branch={popup.branch}
             existsOnRemote={popup.existsOnRemote}
+            onDismissed={onPopupDismissedFn}
+            onDeleted={this.onBranchDeleted}
+          />
+        )
+      case PopupType.DeleteUnusedLocalBranches:
+        return (
+          <DeleteUnusedLocalBranches
+            key="delete-unused-local-branches"
+            dispatcher={this.props.dispatcher}
+            repository={popup.repository}
+            branches={popup.branches}
             onDismissed={onPopupDismissedFn}
             onDeleted={this.onBranchDeleted}
           />
@@ -1689,6 +1954,7 @@ export class App extends React.Component<IAppProps, IAppState> {
           popup.discardingAllChanges === undefined
             ? false
             : popup.discardingAllChanges
+        const permanentlyDelete = popup.permanentlyDelete ?? false
 
         return (
           <DiscardChanges
@@ -1701,6 +1967,7 @@ export class App extends React.Component<IAppProps, IAppState> {
             }
             showDiscardChangesSetting={showSetting}
             discardingAllChanges={discardingAllChanges}
+            permanentlyDelete={permanentlyDelete}
             onDismissed={onPopupDismissedFn}
             onConfirmDiscardChangesChanged={this.onConfirmDiscardChangesChanged}
           />
@@ -1759,6 +2026,7 @@ export class App extends React.Component<IAppProps, IAppState> {
             selectedExternalEditor={this.state.selectedExternalEditor}
             useWindowsOpenSSH={this.state.useWindowsOpenSSH}
             showCommitLengthWarning={this.state.showCommitLengthWarning}
+            showCommitAuthorInfo={this.state.showCommitAuthorInfo}
             notificationsEnabled={this.state.notificationsEnabled}
             optOutOfUsageTracking={this.state.optOutOfUsageTracking}
             useExternalCredentialHelper={this.state.useExternalCredentialHelper}
@@ -1767,16 +2035,34 @@ export class App extends React.Component<IAppProps, IAppState> {
             selectedShell={this.state.selectedShell}
             selectedTheme={this.state.selectedTheme}
             selectedTabSize={this.state.selectedTabSize}
+            showChangedFileCount={this.state.showChangedFileCount}
+            recentRepositoriesCount={this.state.recentRepositoriesCount}
+            selectedDiffFontSize={this.state.selectedDiffFontSize}
+            selectedDiffFontFamily={this.state.selectedDiffFontFamily}
             useCustomEditor={this.state.useCustomEditor}
+            useSystemDefaultProgram={this.state.useSystemDefaultProgram}
             customEditor={this.state.customEditor}
             useCustomShell={this.state.useCustomShell}
             customShell={this.state.customShell}
             copilotAppPath={this.state.copilotAppPath}
+            branchPresetScript={this.state.branchPresetScript}
+            titleBarStyle={this.state.titleBarStyle}
+            showWorktrees={this.state.showWorktrees}
+            showWorktreesInRepoList={this.state.showWorktreesInRepoList}
+            showCompareTab={this.state.showCompareTab}
+            showConventionalCommitBadges={
+              this.state.showConventionalCommitBadges
+            }
             repositoryIndicatorsEnabled={this.state.repositoryIndicatorsEnabled}
+            hideWindowOnQuit={this.state.hideWindowOnQuit}
+            autoInstallUpdates={getAutoInstallUpdates()}
             onEditGlobalGitConfig={this.editGlobalGitConfig}
             underlineLinks={this.state.underlineLinks}
             showDiffCheckMarks={this.state.showDiffCheckMarks}
             alwaysShowWorktreeList={this.state.alwaysShowWorktreeList}
+            showBranchNameInRepoList={this.state.showBranchNameInRepoList}
+            branchSortOrder={this.state.branchSortOrder}
+            copyPathNormalization={this.state.copyPathNormalization}
             selectedCopilotModelsByAccount={
               this.state.selectedCopilotModelsByAccount
             }
@@ -1951,6 +2237,7 @@ export class App extends React.Component<IAppProps, IAppState> {
             allBranches={branchesState.allBranches}
             repository={repository}
             targetCommit={popup.targetCommit}
+            baseBranch={popup.baseBranch}
             upstreamGitHubRepository={upstreamGhRepo}
             accounts={this.state.accounts}
             cachedRepoRulesets={this.state.cachedRepoRulesets}
@@ -2227,7 +2514,7 @@ export class App extends React.Component<IAppProps, IAppState> {
       }
       case PopupType.StashAndSwitchBranch: {
         const { repository, branchToCheckout } = popup
-        const { branchesState, changesState } =
+        const { branchesState } =
           this.props.repositoryStateManager.get(repository)
         const { tip } = branchesState
 
@@ -2236,7 +2523,6 @@ export class App extends React.Component<IAppProps, IAppState> {
         }
 
         const currentBranch = tip.branch
-        const hasAssociatedStash = changesState.stashEntry !== null
 
         return (
           <StashAndSwitchBranch
@@ -2245,19 +2531,7 @@ export class App extends React.Component<IAppProps, IAppState> {
             repository={popup.repository}
             currentBranch={currentBranch}
             branchToCheckout={branchToCheckout}
-            hasAssociatedStash={hasAssociatedStash}
-            onDismissed={onPopupDismissedFn}
-          />
-        )
-      }
-      case PopupType.ConfirmOverwriteStash: {
-        const { repository, branchToCheckout: branchToCheckout } = popup
-        return (
-          <OverwriteStash
-            key="overwrite-stash"
-            dispatcher={this.props.dispatcher}
-            repository={repository}
-            branchToCheckout={branchToCheckout}
+            onCheckedOut={popup.onCheckedOut}
             onDismissed={onPopupDismissedFn}
           />
         )
@@ -2278,6 +2552,19 @@ export class App extends React.Component<IAppProps, IAppState> {
           />
         )
       }
+      case PopupType.RenameStash: {
+        const { repository, stash } = popup
+
+        return (
+          <RenameStashDialog
+            key="rename-stash-dialog"
+            dispatcher={this.props.dispatcher}
+            repository={repository}
+            stash={stash}
+            onDismissed={onPopupDismissedFn}
+          />
+        )
+      }
       case PopupType.ConfirmCheckoutCommit: {
         const { repository, commit } = popup
 
@@ -2290,6 +2577,19 @@ export class App extends React.Component<IAppProps, IAppState> {
             }
             repository={repository}
             commit={commit}
+            onDismissed={onPopupDismissedFn}
+          />
+        )
+      }
+      case PopupType.ConfirmDeletePushedTag: {
+        const { repository, tagName } = popup
+
+        return (
+          <ConfirmDeletePushedTagDialog
+            key="confirm-delete-pushed-tag-dialog"
+            dispatcher={this.props.dispatcher}
+            repository={repository}
+            tagName={tagName}
             onDismissed={onPopupDismissedFn}
           />
         )
@@ -2376,14 +2676,8 @@ export class App extends React.Component<IAppProps, IAppState> {
         )
       }
       case PopupType.LocalChangesOverwritten:
-        const selectedState = this.state.selectedState
-
-        const existingStash =
-          selectedState !== null &&
-          selectedState.type === SelectionType.Repository
-            ? selectedState.state.changesState.stashEntry
-            : null
-
+        // Now that we support multiple stashes, lie to the dialog so that it always shows the "stash changes" option.
+        const existingStash = null
         return (
           <LocalChangesOverwrittenDialog
             repository={popup.repository}
@@ -2407,6 +2701,46 @@ export class App extends React.Component<IAppProps, IAppState> {
           <ChangeRepositoryAlias
             dispatcher={this.props.dispatcher}
             repository={popup.repository}
+            onDismissed={onPopupDismissedFn}
+          />
+        )
+      }
+      case PopupType.CreateRepositoryGroup: {
+        return (
+          <CreateRepositoryGroup
+            dispatcher={this.props.dispatcher}
+            repositories={popup.repositories}
+            preselectedRepositoryIds={popup.preselectedRepositoryIds}
+            editedGroupName={popup.editedGroupName}
+            onDismissed={onPopupDismissedFn}
+          />
+        )
+      }
+      case PopupType.DeleteRepositoryGroup: {
+        return (
+          <DeleteRepositoryGroup
+            dispatcher={this.props.dispatcher}
+            groupName={popup.groupName}
+            repositories={popup.repositories}
+            onDismissed={onPopupDismissedFn}
+          />
+        )
+      }
+      case PopupType.SnoozeRepository: {
+        return (
+          <SnoozeRepository
+            dispatcher={this.props.dispatcher}
+            repository={popup.repository}
+            onDismissed={onPopupDismissedFn}
+          />
+        )
+      }
+      case PopupType.SnoozedRepositories: {
+        return (
+          <SnoozedRepositoriesDialog
+            dispatcher={this.props.dispatcher}
+            repositories={this.state.repositories}
+            snoozedRepositories={this.state.snoozedRepositories}
             onDismissed={onPopupDismissedFn}
           />
         )
@@ -2526,6 +2860,7 @@ export class App extends React.Component<IAppProps, IAppState> {
             askForConfirmationOnForcePush={
               this.state.askForConfirmationOnForcePush
             }
+            branchSortOrder={this.state.branchSortOrder}
             accounts={this.state.accounts}
             cachedRepoRulesets={this.state.cachedRepoRulesets}
             shouldShowCopilotConflictResolutionCallOut={
@@ -2536,9 +2871,18 @@ export class App extends React.Component<IAppProps, IAppState> {
               copilotModels,
               this.state.byokProviders
             )}
-            openFileInExternalEditor={this.openFileInExternalEditor}
-            resolvedExternalEditor={this.state.resolvedExternalEditor}
+            conflictResolutionDisabled={
+              selectedCopilotModels['conflict-resolution'] ===
+              DisabledCopilotModel
+            }
+            openFileInExternalEditor={this.getOpenFileInExternalEditorHandler(
+              popup.repository
+            )}
+            resolvedExternalEditor={this.getConflictsEditorLabel(
+              popup.repository
+            )}
             openRepositoryInShell={this.openCurrentRepositoryInShell}
+            wrapDiffLines={this.state.wrapDiffLines}
           />
         )
       }
@@ -2556,11 +2900,35 @@ export class App extends React.Component<IAppProps, IAppState> {
           />
         )
       }
+      case PopupType.WarnUndoPushedCommit: {
+        const { repository, commit } = popup
+        return (
+          <WarnUndoPushedCommit
+            key="warn-undo-pushed-commit"
+            dispatcher={this.props.dispatcher}
+            repository={repository}
+            commit={commit}
+            onDismissed={onPopupDismissedFn}
+          />
+        )
+      }
       case PopupType.WarningBeforeReset: {
         const { repository, commit } = popup
         return (
           <WarningBeforeReset
             key="warning-before-reset"
+            dispatcher={this.props.dispatcher}
+            repository={repository}
+            commit={commit}
+            onDismissed={onPopupDismissedFn}
+          />
+        )
+      }
+      case PopupType.WarnResetToPushedCommit: {
+        const { repository, commit } = popup
+        return (
+          <WarnResetToPushedCommit
+            key="warn-reset-to-pushed-commit"
             dispatcher={this.props.dispatcher}
             repository={repository}
             commit={commit}
@@ -2703,6 +3071,7 @@ export class App extends React.Component<IAppProps, IAppState> {
 
         return (
           <UnreachableCommitsDialog
+            dispatcher={this.props.dispatcher}
             selectedShas={shas}
             shasInDiff={shasInDiff}
             commitLookup={commitLookup}
@@ -2761,8 +3130,11 @@ export class App extends React.Component<IAppProps, IAppState> {
             prRecentBaseBranches={prRecentBaseBranches}
             repository={repository}
             externalEditorLabel={externalEditorLabel}
+            showDiffMinimap={this.state.showDiffMinimap}
+            wrapDiffLines={this.state.wrapDiffLines}
             showSideBySideDiff={showSideBySideDiff}
             currentBranchHasPullRequest={currentBranchHasPullRequest}
+            branchSortOrder={this.state.branchSortOrder}
             onDismissed={onPopupDismissedFn}
             onOpenInExternalEditor={this.onOpenInExternalEditor}
           />
@@ -2834,6 +3206,9 @@ export class App extends React.Component<IAppProps, IAppState> {
             onDismissed={onPopupDismissedFn}
           />
         )
+      }
+      case PopupType.ConfirmRestart: {
+        return <ConfirmRestart onDismissed={onPopupDismissedFn} />
       }
       case PopupType.ConfirmCommitFilteredChanges: {
         return (
@@ -3078,6 +3453,57 @@ export class App extends React.Component<IAppProps, IAppState> {
             options={popup.options}
             onDeleteWorktree={this.onDeleteWorkTree}
             onSwitchToWorktree={this.onSwitchToWorktree}
+            onDismissed={onPopupDismissedFn}
+          />
+        )
+      }
+      case PopupType.PullBranchDeleted:
+        return (
+          <PullBranchDeletedDialog
+            key="pull-branch-deleted"
+            dispatcher={this.props.dispatcher}
+            repository={popup.repository}
+            branchName={popup.branchName}
+            onDismissed={onPopupDismissedFn}
+          />
+        )
+      case PopupType.ManageRemotes:
+        return (
+          <ManageRemotesDialog
+            key="manage-remotes"
+            repository={popup.repository}
+            dispatcher={this.props.dispatcher}
+            isTopMost={isTopMost}
+            onDismissed={onPopupDismissedFn}
+          />
+        )
+      case PopupType.AddRemote:
+        return (
+          <AddRemoteDialog
+            key="add-remote"
+            repository={popup.repository}
+            existingRemoteNames={popup.existingRemoteNames}
+            dispatcher={this.props.dispatcher}
+            onDismissed={onPopupDismissedFn}
+          />
+        )
+      case PopupType.PushToRemote: {
+        const { tip } = this.props.repositoryStateManager.get(
+          popup.repository
+        ).branchesState
+
+        if (tip.kind !== TipState.Valid) {
+          onPopupDismissedFn()
+          return null
+        }
+
+        return (
+          <PushToRemoteDialog
+            key="push-to-remote"
+            repository={popup.repository}
+            remotes={popup.remotes}
+            branch={tip.branch}
+            dispatcher={this.props.dispatcher}
             onDismissed={onPopupDismissedFn}
           />
         )
@@ -3438,23 +3864,59 @@ export class App extends React.Component<IAppProps, IAppState> {
         onSelectionChanged={this.onSelectionChanged}
         repositories={repositories}
         recentRepositories={this.state.recentRepositories}
+        snoozedRepositories={this.state.snoozedRepositories}
         localRepositoryStateLookup={this.state.localRepositoryStateLookup}
         askForConfirmationOnRemoveRepository={
           this.state.askForConfirmationOnRepositoryRemoval
         }
         onRemoveRepository={this.removeRepository}
         onViewOnGitHub={this.viewOnGitHub}
+        onOpenInNewWindow={this.openRepositoryInNewWindow}
         onOpenInShell={this.openInShell}
         onShowRepository={this.showRepository}
         onOpenInExternalEditor={this.openInExternalEditor}
-        externalEditorLabel={this.externalEditorLabel}
+        externalEditorLabel={this.defaultExternalEditorLabel}
         shellLabel={useCustomShell ? undefined : selectedShell}
         accounts={this.state.accounts}
         onChangeRepositoryAccount={this.changeRepositoryAccount}
         onShowRepositorySettings={this.showRepositorySettingsFor}
         dispatcher={this.props.dispatcher}
+        showChangedFileCount={this.state.showChangedFileCount}
+        showBranchNameInRepoList={this.state.showBranchNameInRepoList}
+        showWorktrees={this.state.showWorktrees}
+        showWorktreesInRepoList={this.state.showWorktreesInRepoList}
       />
     )
+  }
+
+  /**
+   * The repository list foldout covers the sidebar along with its resize
+   * handle, so it needs a handle of its own for that same sidebar width.
+   */
+  private renderResizableRepositoryList = (): JSX.Element => {
+    const { sidebarWidth } = this.state
+
+    return (
+      <Resizable
+        id="repository-list-resizable"
+        width={sidebarWidth.value}
+        maximumWidth={sidebarWidth.max}
+        minimumWidth={sidebarWidth.min}
+        onResize={this.onRepositoryListResize}
+        onReset={this.onRepositoryListSizeReset}
+        description="Repository list"
+      >
+        {this.renderRepositoryList()}
+      </Resizable>
+    )
+  }
+
+  private onRepositoryListResize = (width: number) => {
+    this.props.dispatcher.setSidebarWidth(width)
+  }
+
+  private onRepositoryListSizeReset = () => {
+    this.props.dispatcher.resetSidebarWidth()
   }
 
   private changeRepositoryAccount = async (
@@ -3475,7 +3937,10 @@ export class App extends React.Component<IAppProps, IAppState> {
    * Show the settings for a repository that may not be selected, without
    * changing the selection.
    */
-  private showRepositorySettingsFor = async (repository: Repository) => {
+  private showRepositorySettingsFor = async (
+    repository: Repository,
+    initialSelectedTab?: RepositorySettingsTab
+  ) => {
     const selected = this.state.selectedState?.repository
     // The dialog reads the remote from the repository's state, which is only
     // loaded once the repository has been refreshed.
@@ -3486,6 +3951,7 @@ export class App extends React.Component<IAppProps, IAppState> {
     this.props.dispatcher.showPopup({
       type: PopupType.RepositorySettings,
       repository,
+      initialSelectedTab,
     })
   }
 
@@ -3496,33 +3962,76 @@ export class App extends React.Component<IAppProps, IAppState> {
       return
     }
 
-    const url = getGitHubHtmlUrl(repository)
+    const { selectedState } = this.state
+    const loadedRemote =
+      selectedState?.type === SelectionType.Repository &&
+      selectedState.repository.id === repository.id
+        ? selectedState.state.remote
+        : undefined
+    const url =
+      getGitHubHtmlUrl(repository) ?? getNonGitHubUrl(repository, loadedRemote)
 
     if (url) {
       this.props.dispatcher.openInBrowser(url)
     }
   }
 
-  private openInShell = (repository: Repository | CloningRepository) => {
-    if (!(repository instanceof Repository)) {
-      return
-    }
-
-    this.props.dispatcher.openShell(repository.path)
-  }
-
-  private openFileInExternalEditor = (fullPath: string) => {
-    this.props.dispatcher.openInExternalEditor(fullPath)
-  }
-
-  private openInExternalEditor = (
-    repository: Repository | CloningRepository
+  private openInShell = (
+    repository: Repository | CloningRepository,
+    path?: string
   ) => {
     if (!(repository instanceof Repository)) {
       return
     }
 
-    this.props.dispatcher.openInExternalEditor(repository.path)
+    this.props.dispatcher.openShell(path ?? repository.path)
+  }
+
+  private openRepositoryInNewWindow = (
+    repository: Repository | CloningRepository | null,
+    path?: string
+  ) => {
+    if (!(repository instanceof Repository) || repository.missing) {
+      return
+    }
+
+    openRepositoryInNewWindow(path ?? repository.path)
+  }
+
+  private showRepositoryPreferences = () => {
+    const repository = this.getRepository()
+    if (repository instanceof Repository) {
+      this.props.dispatcher.showPopup({
+        type: PopupType.RepositorySettings,
+        repository,
+      })
+    }
+  }
+
+  private getOpenFileInExternalEditorHandler(repository: Repository) {
+    return (fullPath: string) =>
+      this.openFileInExternalEditor(repository, fullPath)
+  }
+
+  private openFileInExternalEditor = (
+    repository: Repository,
+    fullPath: string
+  ) => {
+    this.props.dispatcher.openInExternalEditor(repository, fullPath)
+  }
+
+  private openInExternalEditor = (
+    repository: Repository | CloningRepository,
+    path?: string
+  ) => {
+    if (!(repository instanceof Repository)) {
+      return
+    }
+
+    this.props.dispatcher.openInExternalEditor(
+      repository,
+      path ?? repository.path
+    )
   }
 
   private openRepositoryInSelectedEditor = async (
@@ -3548,15 +4057,20 @@ export class App extends React.Component<IAppProps, IAppState> {
     }
 
     const fullPath = Path.join(repository.path, path)
-    this.props.dispatcher.openInExternalEditor(fullPath)
+    const nonCloningRepository =
+      repository instanceof CloningRepository ? null : repository
+    this.props.dispatcher.openInExternalEditor(nonCloningRepository, fullPath)
   }
 
-  private showRepository = (repository: Repository | CloningRepository) => {
+  private showRepository = (
+    repository: Repository | CloningRepository,
+    path?: string
+  ) => {
     if (!(repository instanceof Repository)) {
       return
     }
 
-    shell.showFolderContents(repository.path)
+    shell.showFolderContents(path ?? repository.path)
   }
 
   private onRepositoryDropdownStateChanged = (newState: DropdownState) => {
@@ -3593,7 +4107,11 @@ export class App extends React.Component<IAppProps, IAppState> {
     if (repository) {
       const alias = repository instanceof Repository ? repository.alias : null
       icon = iconForRepository(repository)
+      icon = getCustomRepositoryIconProps(repository).symbol ?? icon
       title = alias ?? repository.name
+      if (selection?.type === SelectionType.Repository) {
+        title += this.getWorktreeSuffix(repository, selection.state.worktrees)
+      }
     } else if (this.state.repositories.length > 0) {
       icon = octicons.repo
       title = __DARWIN__ ? 'Select a Repository' : 'Select a repository'
@@ -3635,11 +4153,30 @@ export class App extends React.Component<IAppProps, IAppState> {
         foldoutStyle={foldoutStyle}
         onContextMenu={this.onRepositoryToolbarButtonContextMenu}
         onDropdownStateChanged={this.onRepositoryDropdownStateChanged}
-        dropdownContentRenderer={this.renderRepositoryList}
+        dropdownContentRenderer={this.renderResizableRepositoryList}
         dropdownState={currentState}
         enableFocusTrap={enableFocusTrap}
       />
     )
+  }
+
+  private getWorktreeSuffix(
+    repository: Repository | CloningRepository,
+    worktrees: readonly WorktreeEntry[]
+  ): string {
+    // If the worktrees dropdown is enabled, there is no need to add a suffix to the repository name
+    if (this.state.showWorktrees || !(repository instanceof Repository)) {
+      return ''
+    }
+    const isMainWorktree = worktrees.some(
+      worktree => worktree.path === repository.path && worktree.type === 'main'
+    )
+    if (isMainWorktree) {
+      return ''
+    } else {
+      const worktreeName = Path.basename(repository.path)
+      return ` (${worktreeName})`
+    }
   }
 
   private onRepositoryToolbarButtonContextMenu = () => {
@@ -3649,14 +4186,37 @@ export class App extends React.Component<IAppProps, IAppState> {
     }
 
     const onChangeRepositoryAlias = (repository: Repository) => {
-      this.props.dispatcher.showPopup({
-        type: PopupType.ChangeRepositoryAlias,
+      this.showRepositorySettingsFor(
         repository,
-      })
+        RepositorySettingsTab.Appearance
+      )
     }
 
     const onRemoveRepositoryAlias = (repository: Repository) => {
       this.props.dispatcher.changeRepositoryAlias(repository, null)
+    }
+
+    const onNewGroupForRepository = (repository: Repository) => {
+      const repositories = this.state.repositories.filter(
+        (r): r is Repository => r instanceof Repository
+      )
+
+      this.props.dispatcher.showPopup({
+        type: PopupType.CreateRepositoryGroup,
+        repositories,
+        preselectedRepositoryIds: [repository.id],
+      })
+    }
+
+    const onRemoveRepositoryGroupName = (repository: Repository) => {
+      this.props.dispatcher.changeRepositoryGroupName(repository, null)
+    }
+
+    const onAssignRepositoryGroupName = (
+      repository: Repository,
+      groupName: string
+    ) => {
+      this.props.dispatcher.changeRepositoryGroupName(repository, groupName)
     }
 
     const onCreateWorktree = (repository: Repository) => {
@@ -3670,8 +4230,16 @@ export class App extends React.Component<IAppProps, IAppState> {
       this.showWorktrees()
     }
 
+    const onSnoozeRepository = (repository: Repository) => {
+      this.props.dispatcher.showPopup({
+        type: PopupType.SnoozeRepository,
+        repository,
+      })
+    }
+
     const items = generateRepositoryListContextMenu({
       onRemoveRepository: this.removeRepository,
+      onSnoozeRepository: onSnoozeRepository,
       onShowRepository: this.showRepository,
       onOpenInShell: this.openInShell,
       onOpenInExternalEditor: this.openInExternalEditor,
@@ -3680,9 +4248,13 @@ export class App extends React.Component<IAppProps, IAppState> {
       accounts: this.state.accounts,
       onChangeRepositoryAccount: this.changeRepositoryAccount,
       onShowRepositorySettings: this.showRepositorySettingsFor,
-      externalEditorLabel: this.externalEditorLabel,
+      externalEditorLabel: this.getExternalEditorLabel(repository),
       onChangeRepositoryAlias: onChangeRepositoryAlias,
       onRemoveRepositoryAlias: onRemoveRepositoryAlias,
+      onNewGroupForRepository: onNewGroupForRepository,
+      onRemoveRepositoryGroupName: onRemoveRepositoryGroupName,
+      groupNames: getKnownGroupNames(this.state.repositories),
+      onAssignRepositoryGroupName: onAssignRepositoryGroupName,
       onViewOnGitHub: this.viewOnGitHub,
       onCreateWorktree,
       onShowWorktrees,
@@ -3690,6 +4262,7 @@ export class App extends React.Component<IAppProps, IAppState> {
       shellLabel: this.state.useCustomShell
         ? undefined
         : this.state.selectedShell,
+      onCopyRepoPath: path => this.props.dispatcher.copyPathToClipboard(path),
     })
 
     showContextualMenu(items)
@@ -3885,6 +4458,7 @@ export class App extends React.Component<IAppProps, IAppState> {
         dispatcher={this.props.dispatcher}
         isOpen={isOpen}
         branchDropdownWidth={this.state.branchDropdownWidth}
+        branchSortOrder={this.state.branchSortOrder}
         onDropDownStateChanged={this.onBranchDropdownStateChanged}
         repository={repository}
         repositoryState={selection.state}
@@ -3904,6 +4478,10 @@ export class App extends React.Component<IAppProps, IAppState> {
   }
 
   private renderWorktreeToolbarButton(): JSX.Element | null {
+    if (!this.state.showWorktrees) {
+      return null
+    }
+
     const selection = this.state.selectedState
 
     if (selection == null || selection.type !== SelectionType.Repository) {
@@ -4072,16 +4650,24 @@ export class App extends React.Component<IAppProps, IAppState> {
           emoji={state.emoji}
           sidebarWidth={state.sidebarWidth}
           commitSummaryWidth={state.commitSummaryWidth}
+          commitGraphBranchListWidth={state.commitGraphBranchListWidth}
           stashedFilesWidth={state.stashedFilesWidth}
           issuesStore={this.props.issuesStore}
           gitHubUserStore={this.props.gitHubUserStore}
+          branchSortOrder={state.branchSortOrder}
           onViewCommitOnGitHub={this.onViewCommitOnGitHub}
           imageDiffType={state.imageDiffType}
           hideWhitespaceInChangesDiff={state.hideWhitespaceInChangesDiff}
           hideWhitespaceInHistoryDiff={state.hideWhitespaceInHistoryDiff}
           showDiffCheckMarks={state.showDiffCheckMarks}
           preferAbsoluteDates={state.preferAbsoluteDates}
+          showConventionalCommitBadges={state.showConventionalCommitBadges}
           showSideBySideDiff={state.showSideBySideDiff}
+          showDiffMinimap={state.showDiffMinimap}
+          wrapDiffLines={state.wrapDiffLines}
+          fileTreeView={state.fileTreeView}
+          historyFileTreeView={state.historyFileTreeView}
+          showViewModeSwitches={state.showViewModeSwitches}
           focusCommitMessage={state.focusCommitMessage}
           askForConfirmationOnDiscardChanges={
             state.askForConfirmationOnDiscardChanges
@@ -4097,9 +4683,13 @@ export class App extends React.Component<IAppProps, IAppState> {
           }
           accounts={state.accounts}
           isExternalEditorAvailable={
-            state.useCustomEditor || state.selectedExternalEditor !== null
+            state.useCustomEditor ||
+            state.selectedExternalEditor !== null ||
+            state.useSystemDefaultProgram
           }
-          externalEditorLabel={this.externalEditorLabel}
+          externalEditorLabel={this.getExternalEditorLabel(
+            selectedState.repository
+          )}
           resolvedExternalEditor={state.resolvedExternalEditor}
           onOpenInExternalEditor={this.onOpenInExternalEditor}
           appMenu={state.appMenuState[0]}
@@ -4110,12 +4700,17 @@ export class App extends React.Component<IAppProps, IAppState> {
           aheadBehindStore={this.props.aheadBehindStore}
           commitSpellcheckEnabled={this.state.commitSpellcheckEnabled}
           showCommitLengthWarning={this.state.showCommitLengthWarning}
+          showCommitAuthorInfo={this.state.showCommitAuthorInfo}
           onCherryPick={this.startCherryPickWithoutBranch}
           pullRequestSuggestedNextAction={state.pullRequestSuggestedNextAction}
           showChangesFilter={state.showChangesFilter}
+          showCompareTab={this.state.showCompareTab}
           shouldShowGenerateCommitMessageCallOut={
             !this.state.commitMessageGenerationButtonClicked
           }
+          commitMessageGenerationDisabled={this.isCommitMessageGenerationDisabled(
+            selectedState.repository
+          )}
           skipCommitHooks={selectedState.state.skipCommitHooks}
           signOffCommits={selectedState.state.signOffCommits}
           allowEmptyCommit={selectedState.state.allowEmptyCommit}
@@ -4139,6 +4734,19 @@ export class App extends React.Component<IAppProps, IAppState> {
     } else {
       return assertNever(selectedState, `Unknown state: ${selectedState}`)
     }
+  }
+
+  private isCommitMessageGenerationDisabled(repository: Repository): boolean {
+    const commitMessageGenerationAccount = getAccountForCopilot(
+      this.state.accounts,
+      repository
+    )
+    return (
+      commitMessageGenerationAccount !== undefined &&
+      this.getSelectedCopilotModelsForAccount(commitMessageGenerationAccount)[
+        'commit-message-generation'
+      ] === DisabledCopilotModel
+    )
   }
 
   private renderWelcomeFlow() {
@@ -4168,13 +4776,19 @@ export class App extends React.Component<IAppProps, IAppState> {
       : this.state.currentTheme
 
     const currentTabSize = this.state.selectedTabSize
+    const appStyle = {
+      tabSize: currentTabSize,
+      '--diff-font-size': `${this.state.selectedDiffFontSize}px`,
+      '--diff-font-family': getDiffFontFamilyCssValue(
+        this.state.selectedDiffFontFamily
+      ),
+      '--diff-line-height': `${getDiffLineHeight(
+        this.state.selectedDiffFontSize
+      )}px`,
+    } as React.CSSProperties
 
     return (
-      <div
-        id="desktop-app-chrome"
-        className={className}
-        style={{ tabSize: currentTabSize }}
-      >
+      <div id="desktop-app-chrome" className={className} style={appStyle}>
         <AppTheme theme={currentTheme} />
         {this.renderTitlebar()}
         {this.state.showWelcomeFlow
@@ -4191,7 +4805,7 @@ export class App extends React.Component<IAppProps, IAppState> {
   }
 
   private onSelectionChanged = (repository: Repository | CloningRepository) => {
-    this.props.dispatcher.selectRepository(repository)
+    this.props.dispatcher.selectRepository(repository, true)
     this.props.dispatcher.closeFoldout(FoldoutType.Repository)
   }
 
@@ -4249,7 +4863,8 @@ export class App extends React.Component<IAppProps, IAppState> {
    */
   private startCherryPickWithoutBranch = (
     repository: Repository,
-    commits: ReadonlyArray<CommitOneLine>
+    commits: ReadonlyArray<CommitOneLine>,
+    sourceBranch?: Branch
   ) => {
     const repositoryState = this.props.repositoryStateManager.get(repository)
 
@@ -4268,7 +4883,7 @@ export class App extends React.Component<IAppProps, IAppState> {
       repository,
       {
         kind: MultiCommitOperationKind.CherryPick,
-        sourceBranch: currentBranch,
+        sourceBranch: sourceBranch ?? currentBranch,
         branchCreated: false,
         commits,
       },
@@ -4277,7 +4892,11 @@ export class App extends React.Component<IAppProps, IAppState> {
       tip.branch.tip.sha
     )
 
-    const initialStep = getMultiCommitOperationChooseBranchStep(repositoryState)
+    const initialStep = getMultiCommitOperationChooseBranchStep(
+      repositoryState,
+      null,
+      sourceBranch
+    )
 
     this.props.dispatcher.setMultiCommitOperationStep(repository, initialStep)
     this.props.dispatcher.incrementMetric('cherryPickViaContextMenuCount')

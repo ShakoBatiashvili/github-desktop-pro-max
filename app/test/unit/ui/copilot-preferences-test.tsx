@@ -16,6 +16,7 @@ import {
 import { CopilotPreferences } from '../../../src/ui/preferences/copilot'
 import {
   DefaultCopilotModel,
+  DisabledCopilotModel,
   type CopilotFeature,
   type CopilotModelSelections,
   type CopilotQuotaSnapshots,
@@ -29,6 +30,7 @@ import {
 import { Account } from '../../../src/models/account'
 import type { Model } from '../../../src/lib/copilot/types'
 import { setNumberFormatPreference } from '../../../src/models/formatting-preferences'
+import { deriveApiType } from '../../../src/lib/api'
 
 interface IAccountOptions {
   readonly isCopilotDesktopEnabled?: boolean
@@ -54,6 +56,7 @@ function makeAccount(options: IAccountOptions = {}): Account {
   return new Account(
     options.login ?? 'mona',
     options.endpoint ?? 'https://api.github.com',
+    deriveApiType(options.endpoint ?? 'https://api.github.com'),
     'token',
     [],
     options.avatarURL ?? 'https://avatars.githubusercontent.com/u/1',
@@ -459,7 +462,7 @@ describe('CopilotPreferences', () => {
 
     assert.ok(
       screen.getByText(
-        'Copilot features in GitHub Desktop require a GitHub Copilot license.'
+        'Copilot features in Desktop Plus require a GitHub Copilot license.'
       )
     )
 
@@ -686,7 +689,7 @@ describe('CopilotPreferences', () => {
 
     assert.ok(
       screen.getByText(
-        'Copilot features in GitHub Desktop require a GitHub Copilot license.'
+        'Copilot features in Desktop Plus require a GitHub Copilot license.'
       )
     )
     assert.strictEqual(screen.queryByRole('combobox'), null)
@@ -1186,6 +1189,79 @@ describe('CopilotPreferences', () => {
         }),
       },
     ])
+  })
+
+  it('offers a "None" option to disable commit message generation', async () => {
+    const view = render(<CopilotPreferences {...defaults()} />)
+
+    fireEvent.click(getModelPickerButton(view.container))
+
+    await waitFor(() =>
+      assert.ok(screen.getByText('None (hide Copilot button)'))
+    )
+  })
+
+  it('shows the None selection on the button when generation is disabled', () => {
+    const view = render(
+      <CopilotPreferences
+        {...defaults()}
+        selectedCopilotModelsByAccount={selectionsForDefaultAccount({
+          'commit-message-generation': DisabledCopilotModel,
+        })}
+      />
+    )
+
+    assert.ok(
+      getModelPickerButtonText(view.container).includes(
+        'None (hide Copilot button)'
+      )
+    )
+  })
+
+  it('emits the None value when generation is disabled', async () => {
+    const changed: Array<{ feature: CopilotFeature; model: string | null }> = []
+    const view = render(
+      <CopilotPreferences
+        {...defaults()}
+        onSelectedCopilotModelChanged={(_, f, m) =>
+          changed.push({ feature: f, model: m })
+        }
+      />
+    )
+
+    fireEvent.click(getModelPickerButton(view.container))
+    await waitFor(() =>
+      assert.ok(screen.getByText('None (hide Copilot button)'))
+    )
+    fireEvent.click(screen.getByText('None (hide Copilot button)'))
+
+    assert.deepStrictEqual(changed, [
+      {
+        feature: 'commit-message-generation',
+        model: DisabledCopilotModel,
+      },
+    ])
+  })
+
+  it('offers the None option for conflict resolution too', async () => {
+    const previousPreviewFeatures = process.env.GITHUB_DESKTOP_PREVIEW_FEATURES
+    process.env.GITHUB_DESKTOP_PREVIEW_FEATURES = '1'
+    try {
+      const view = render(<CopilotPreferences {...defaults()} />)
+      const conflictPickerButton = getModelPickerButtons(view.container)[1]
+      assert.ok(conflictPickerButton instanceof HTMLButtonElement)
+
+      fireEvent.click(conflictPickerButton)
+      await waitFor(() =>
+        assert.ok(screen.getByText('None (hide Copilot button)'))
+      )
+    } finally {
+      if (previousPreviewFeatures === undefined) {
+        delete process.env.GITHUB_DESKTOP_PREVIEW_FEATURES
+      } else {
+        process.env.GITHUB_DESKTOP_PREVIEW_FEATURES = previousPreviewFeatures
+      }
+    }
   })
 
   it('falls back to the default Copilot model when persisted selection is not in the model list', () => {

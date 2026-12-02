@@ -78,6 +78,7 @@ async function assignedAccountHarness(t: TestContext) {
     new Account(
       'other-user',
       original.endpoint,
+      'dotcom',
       'other-synthetic-token',
       [],
       '',
@@ -125,6 +126,7 @@ describe('assisted runs with repository-assigned accounts', () => {
       const account = new Account(
         original.login,
         original.endpoint,
+        original.apiType,
         original.token,
         original.emails,
         original.avatarURL,
@@ -255,6 +257,7 @@ describe('assisted runs with repository-assigned accounts', () => {
       const other = new Account(
         'other',
         'https://api.other.ghe.com',
+        'enterprise',
         'synthetic-other-token',
         [],
         '',

@@ -1,4 +1,4 @@
-import { pathExists } from '../path-exists'
+import { pathExists } from '../helpers/linux'
 import { IFoundEditor } from './found-editor'
 
 /** Represents an external editor on Linux */
@@ -118,6 +118,7 @@ const editors: ILinuxExternalEditor[] = [
     name: 'IntelliJ IDEA Ultimate Edition',
     paths: [
       '/snap/bin/intellij-idea-ultimate',
+      '/usr/bin/intellij-idea-ultimate-edition',
       '.local/share/JetBrains/Toolbox/scripts/intellij-idea-ultimate',
     ],
   },
@@ -213,6 +214,15 @@ const editors: ILinuxExternalEditor[] = [
   },
 ]
 
+const HOME = process.env.HOME ?? process.cwd()
+
+function resolveHomeRelativePath(path: string): string {
+  if (path.startsWith('~/')) {
+    return `${HOME}/${path.slice(2)}`
+  }
+  return path.startsWith('/') ? path : `${HOME}/${path}`
+}
+
 async function getAvailablePath(paths: string[]): Promise<string | null> {
   for (const path of paths) {
     if (await pathExists(path)) {
@@ -226,14 +236,13 @@ async function getAvailablePath(paths: string[]): Promise<string | null> {
 export async function getAvailableEditors(): Promise<
   ReadonlyArray<IFoundEditor<string>>
 > {
-  const results: Array<IFoundEditor<string>> = []
-
-  for (const editor of editors) {
-    const path = await getAvailablePath(editor.paths)
-    if (path) {
-      results.push({ editor: editor.name, path })
-    }
-  }
-
-  return results
+  const resultsAndNulls = await Promise.all(
+    editors.map(async editor => {
+      const path = await getAvailablePath(
+        editor.paths.map(resolveHomeRelativePath)
+      )
+      return path ? { editor: editor.name, path } : null
+    })
+  )
+  return resultsAndNulls.filter(result => result !== null)
 }

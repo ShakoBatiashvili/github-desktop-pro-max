@@ -12,9 +12,32 @@ import { TrampolineCommandIdentifier } from '../../src/lib/trampoline/trampoline
 import { RepositoriesDatabase } from '../../src/lib/databases'
 
 const endpoint = 'https://api.github.com'
-const alice = new Account('alice', endpoint, 'alice-token', [], '', 1, 'Alice')
-const bob = new Account('bob', endpoint, 'bob-token', [], '', 2, 'Bob')
-const github = new GitHubRepository('repo', new Owner('owner', endpoint, 1), 1)
+const alice = new Account(
+  'alice',
+  endpoint,
+  'dotcom',
+  'alice-token',
+  [],
+  '',
+  1,
+  'Alice'
+)
+const bob = new Account(
+  'bob',
+  endpoint,
+  'dotcom',
+  'bob-token',
+  [],
+  '',
+  2,
+  'Bob'
+)
+const github = new GitHubRepository(
+  'repo',
+  'github',
+  new Owner('owner', endpoint, 1),
+  1
+)
 
 class TestAccountsStore extends AccountsStore {
   public constructor(private current: ReadonlyArray<Account>) {
@@ -57,7 +80,12 @@ function repository(login: string | null, path = '/repo') {
     github,
     false,
     null,
+    null,
+    null,
+    null,
+    null,
     {},
+    null,
     false,
     undefined,
     undefined,
@@ -133,7 +161,7 @@ describe('repository-aware credential trampoline', () => {
     const bootstrap = new RepositoriesStore(legacy)
     const local = await bootstrap.addRepository('/repo', undefined)
     const anonymous = await bootstrap.upsertGitHubRepositoryFromMatch({
-      account: new Account('', endpoint, '', [], '', -1, ''),
+      account: new Account('', endpoint, 'dotcom', '', [], '', -1, ''),
       owner: 'synthetic-owner',
       name: 'known-repository',
     })
@@ -396,6 +424,7 @@ describe('repository-aware credential trampoline', () => {
     const other = new Account(
       'alice',
       'https://other.ghe.com/api/v3',
+      'enterprise',
       'other-token',
       [],
       '',
@@ -415,6 +444,7 @@ describe('repository-aware credential trampoline', () => {
         new Account(
           'alice',
           'https://other.ghe.com/api/v3',
+          'enterprise',
           'other-token',
           [],
           '',

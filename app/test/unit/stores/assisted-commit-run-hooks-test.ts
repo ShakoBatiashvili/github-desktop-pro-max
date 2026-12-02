@@ -294,6 +294,7 @@ describe('AppStore assisted runs with real hook interception', () => {
     const local = await h.register(source)
     const github = new GitHubRepository(
       'synthetic',
+      'github',
       new Owner('synthetic-owner', 'https://api.github.com', 99),
       123,
       false,
@@ -305,7 +306,12 @@ describe('AppStore assisted runs with real hook interception', () => {
       github,
       false,
       null,
+      null,
+      null,
+      local.groupName,
+      local.defaultBranch,
       {},
+      null,
       false,
       local.gitDir,
       local.mainWorktreePath,

@@ -13,15 +13,17 @@ import { IUpdateState, UpdateStatus } from '../lib/update-store'
 import { Loading } from '../lib/loading'
 import { RelativeTime } from '../relative-time'
 import { assertNever } from '../../lib/fatal-error'
-import { ReleaseNotesUri } from '../lib/releases'
+import {
+  DesktopPlusReleaseNotesUri,
+  UpstreamReleaseNotesUri,
+} from '../lib/releases'
 import { encodePathAsUrl } from '../../lib/path'
 import { isOSNoLongerSupportedByElectron } from '../../lib/get-os'
 import { AriaLiveContainer } from '../accessibility/aria-live-container'
 import { formatDate } from '../../lib/format-date'
+import { getAutoInstallUpdates } from '../../lib/auto-install-updates'
 
-const logoPath = __DARWIN__
-  ? 'static/logo-64x64@2x.png'
-  : 'static/windows-logo-64x64@2x.png'
+const logoPath = 'static/logo.png'
 const DesktopLogo = encodePathAsUrl(__dirname, logoPath)
 
 interface IAboutProps {
@@ -89,6 +91,10 @@ class UpdateInfo extends React.Component<IUpdateInfoProps> {
  */
 export class About extends React.Component<IAboutProps> {
   private get canCheckForUpdates() {
+    if (!__WIN32__) {
+      return false
+    }
+
     return (
       __RELEASE_CHANNEL__ !== 'development' ||
       this.props.allowDevelopment === true
@@ -143,6 +149,15 @@ export class About extends React.Component<IAboutProps> {
 
   private renderUpdateDetails() {
     if (__LINUX__) {
+      return (
+        <p>
+          Please visit the Desktop Plus release page for release notes and to
+          download the latest version.
+        </p>
+      )
+    }
+
+    if (__DARWIN__) {
       return null
     }
 
@@ -214,6 +229,11 @@ export class About extends React.Component<IAboutProps> {
       )
     }
 
+    // Without background checks, there may not have been any check at all
+    if (!getAutoInstallUpdates()) {
+      return null
+    }
+
     if (!this.props.updateState.lastSuccessfulCheck) {
       return (
         <DialogError>
@@ -228,20 +248,18 @@ export class About extends React.Component<IAboutProps> {
   }
 
   private renderBetaLink() {
-    if (__RELEASE_CHANNEL__ === 'beta') {
-      return
-    }
-
     return (
-      <div>
-        <p className="no-padding">Looking for the latest features?</p>
+      <Row>
         <p className="no-padding">
-          Check out the{' '}
-          <LinkButton uri="https://desktop.github.com/beta">
-            Beta Channel
+          <LinkButton uri={DesktopPlusReleaseNotesUri}>
+            Desktop Plus Releases
+          </LinkButton>
+          <span className="separator">|</span>
+          <LinkButton uri={UpstreamReleaseNotesUri}>
+            Upstream Releases
           </LinkButton>
         </p>
-      </div>
+      </Row>
     )
   }
 
@@ -249,7 +267,7 @@ export class About extends React.Component<IAboutProps> {
     const name = this.props.applicationName
     const version = this.props.applicationVersion
     const releaseNotesLink = (
-      <LinkButton uri={ReleaseNotesUri}>release notes</LinkButton>
+      <LinkButton uri={DesktopPlusReleaseNotesUri}>release notes</LinkButton>
     )
 
     const versionText = __DEV__ ? `Build ${version}` : `Version ${version}`
@@ -265,12 +283,7 @@ export class About extends React.Component<IAboutProps> {
         {this.renderUpdateErrors()}
         <DialogContent>
           <Row className="logo">
-            <img
-              src={DesktopLogo}
-              alt="GitHub Desktop"
-              width="64"
-              height="64"
-            />
+            <img src={DesktopLogo} alt="Desktop Plus" width="64" height="64" />
           </Row>
           <h1 id={titleId}>About {name}</h1>
           <p className="no-padding">
@@ -295,7 +308,7 @@ export class About extends React.Component<IAboutProps> {
             </p>
             <p className="terms-and-license">
               <LinkButton uri="https://gh.io/copilot-for-desktop-transparency">
-                Responsible use of Copilot in GitHub Desktop
+                Responsible use of Copilot in Desktop Plus
               </LinkButton>
             </p>
           </div>

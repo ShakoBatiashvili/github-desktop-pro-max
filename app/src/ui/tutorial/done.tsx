@@ -62,7 +62,7 @@ export class TutorialDone extends React.Component<ITutorialDoneProps, {}> {
             <div className="text">
               <h1 ref={this.header}>You're done!</h1>
               <p>
-                You’ve learned the basics on how to use GitHub Desktop. Here are
+                You’ve learned the basics on how to use Desktop Plus. Here are
                 some suggestions for what to do next.
               </p>
             </div>
@@ -77,6 +77,7 @@ export class TutorialDone extends React.Component<ITutorialDoneProps, {}> {
               title="Explore projects on GitHub"
               description="Contribute to a project that interests you"
               buttonText={__DARWIN__ ? 'Open in Browser' : 'Open in browser'}
+              icon={octicons.browser}
               onClick={this.openDotcomExplore}
               type="normal"
               image={TelescopeOcticon}
@@ -87,14 +88,16 @@ export class TutorialDone extends React.Component<ITutorialDoneProps, {}> {
               buttonText={
                 __DARWIN__ ? 'Create Repository' : 'Create repository'
               }
+              icon={octicons.repo}
               onClick={this.onCreateNewRepository}
               type="normal"
               image={PlusOcticon}
             />
             <SuggestedAction
               title="Add a local repository"
-              description="Work on an existing project in GitHub Desktop"
+              description="Work on an existing project in Desktop Plus"
               buttonText={__DARWIN__ ? 'Add Repository' : 'Add repository'}
+              icon={octicons.fileDirectory}
               onClick={this.onAddExistingRepository}
               type="normal"
               image={FileDirectoryOcticon}

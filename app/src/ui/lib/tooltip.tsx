@@ -165,6 +165,13 @@ export interface ITooltipProps<T> {
 
   /** Whether to show the tooltip when the target is focused */
   readonly disabled?: boolean
+
+  /**
+   * Restricts mouse hover to the target's descendants matching this selector.
+   * Focus then only opens the tooltip when keyboard-initiated, since a click
+   * anywhere on the target would otherwise bypass the restriction.
+   */
+  readonly hoverTargetSelector?: string
 }
 
 interface ITooltipState {
@@ -397,6 +404,9 @@ export class Tooltip<T extends TooltipTarget> extends React.Component<
 
     const { ancestorFocused } = this.props
     if (ancestorFocused === true) {
+      if (!this.isFocusAllowedToShow()) {
+        return
+      }
       this.beginShowTooltip()
     } else if (ancestorFocused === false) {
       this.beginHideTooltip()
@@ -404,6 +414,15 @@ export class Tooltip<T extends TooltipTarget> extends React.Component<
   }
 
   private onKeyDown = (event: KeyboardEvent) => {
+    if (this.isFocusToggleKey(event)) {
+      if (this.state.show) {
+        this.hideTooltip()
+      } else {
+        this.showTooltip()
+      }
+      return
+    }
+
     if (
       event.key === 'Escape' &&
       this.state.show &&
@@ -454,6 +473,10 @@ export class Tooltip<T extends TooltipTarget> extends React.Component<
   private onTargetMouseEnter = (event: MouseEvent) => {
     this.updateMouseRect(event)
 
+    if (!this.isPointerOverHoverTarget(event)) {
+      return
+    }
+
     this.mouseOverTarget = true
     this.cancelHideTooltip()
     if (!this.state.show) {
@@ -463,6 +486,51 @@ export class Tooltip<T extends TooltipTarget> extends React.Component<
 
   private onTargetMouseMove = (event: MouseEvent) => {
     this.updateMouseRect(event)
+    this.updateMouseOverHoverTarget(event)
+  }
+
+  private isPointerOverHoverTarget(event: MouseEvent) {
+    const { hoverTargetSelector } = this.props
+    if (hoverTargetSelector === undefined) {
+      return true
+    }
+
+    const match =
+      event.target instanceof Element
+        ? event.target.closest(hoverTargetSelector)
+        : null
+    return match !== null && this.state.target?.contains(match) === true
+  }
+
+  // mouseenter/mouseleave don't fire when moving between descendants
+  private updateMouseOverHoverTarget(event: MouseEvent) {
+    if (this.props.hoverTargetSelector === undefined) {
+      return
+    }
+
+    const overHoverTarget = this.isPointerOverHoverTarget(event)
+    if (overHoverTarget && !this.mouseOverTarget) {
+      this.onTargetMouseEnter(event)
+    } else if (!overHoverTarget && this.mouseOverTarget) {
+      this.onTargetMouseLeave(event)
+    }
+  }
+
+  private isFocusAllowedToShow() {
+    return this.props.hoverTargetSelector === undefined
+  }
+
+  private isFocusToggleKey(event: KeyboardEvent) {
+    return (
+      this.props.hoverTargetSelector !== undefined &&
+      event.key === ' ' &&
+      !event.repeat &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey &&
+      event.target === this.state.target
+    )
   }
 
   private onTargetMouseDown = (event: MouseEvent) => {
@@ -472,6 +540,10 @@ export class Tooltip<T extends TooltipTarget> extends React.Component<
   }
 
   private onTargetFocus = (event: FocusEvent) => {
+    if (!this.isFocusAllowedToShow()) {
+      return
+    }
+
     // We only want to show the tooltip if the target was focused as a result of
     // keyboard navigation, see
     // https://developer.mozilla.org/en-US/docs/Web/CSS/:focus-visible
@@ -499,6 +571,10 @@ export class Tooltip<T extends TooltipTarget> extends React.Component<
    * focus does not.
    */
   private onTargetFocusIn = (event: FocusEvent) => {
+    if (!this.isFocusAllowedToShow()) {
+      return
+    }
+
     if (this.props.openOnFocus) {
       this.beginShowTooltip()
     }

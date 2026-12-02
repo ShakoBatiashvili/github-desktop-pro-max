@@ -11,6 +11,7 @@ import { fireEvent, render, screen } from '../../helpers/ui/render'
 function createGitHubRepository() {
   return new GitHubRepository(
     'desktop',
+    'github',
     new Owner('desktop', 'https://api.github.com', 1),
     1,
     false,

@@ -2,22 +2,24 @@ import assert from 'node:assert'
 import { after, before, describe, it, mock } from 'node:test'
 import type { AppStore } from '../../../src/lib/stores/app-store'
 import type { TestStatsDatabase } from '../../helpers/databases/test-stats-database'
-import { CloningRepository } from '../../../src/models/cloning-repository'
-import { Repository } from '../../../src/models/repository'
 import {
   AppFileStatusKind,
   WorkingDirectoryFileChange,
   WorkingDirectoryStatus,
 } from '../../../src/models/status'
 import { DiffSelection, DiffSelectionType } from '../../../src/models/diff'
-import { createStatus } from '../../helpers/changes-state-helper'
-import { RepositorySectionTab } from '../../../src/lib/app-state'
+import type { WorktreeEntry } from '../../../src/models/worktree'
 import { writeFile } from 'fs/promises'
 import { join } from 'path'
 
 describe('AppStore repository indicators', () => {
   let appStore: AppStore
   let statsDb: TestStatsDatabase | undefined
+  // Loaded after mocking because Repository transitively imports main-process-proxy
+  let Repository: typeof import('../../../src/models/repository').Repository
+  let CloningRepository: typeof import('../../../src/models/cloning-repository').CloningRepository
+  let RepositorySectionTab: typeof import('../../../src/lib/app-state').RepositorySectionTab
+  let createStatus: typeof import('../../helpers/changes-state-helper').createStatus
 
   after(() => {
     statsDb?.close()
@@ -29,8 +31,15 @@ describe('AppStore repository indicators', () => {
       namedExports: {
         ...(await import('../../../src/ui/main-process-proxy')),
         getAppMenu: () => {},
+        updateMenuState: () => {},
       },
     })
+    ;({ Repository } = await import('../../../src/models/repository'))
+    ;({ CloningRepository } = await import(
+      '../../../src/models/cloning-repository'
+    ))
+    ;({ RepositorySectionTab } = await import('../../../src/lib/app-state'))
+    ;({ createStatus } = await import('../../helpers/changes-state-helper'))
     const { AppStore } = await import('../../../src/lib/stores/app-store')
     const { AliveStore } = await import('../../../src/lib/stores/alive-store')
     const { CopilotStore } = await import(
@@ -189,7 +198,13 @@ describe('AppStore repository indicators', () => {
     )
     assert.deepStrictEqual(
       appStore['localRepositoryStateLookup'].get(repository.id),
-      { changedFilesCount: 1, aheadBehind: { ahead: 2, behind: 1 } }
+      {
+        changedFilesCount: 1,
+        aheadBehind: { ahead: 2, behind: 1 },
+        branchName: null,
+        defaultBranchName: null,
+        worktrees: [],
+      }
     )
     assert.strictEqual(emittedCounts.at(-1), 1)
 
@@ -205,7 +220,13 @@ describe('AppStore repository indicators', () => {
     )
     assert.deepStrictEqual(
       appStore['localRepositoryStateLookup'].get(repository.id),
-      { changedFilesCount: 0, aheadBehind: null }
+      {
+        changedFilesCount: 0,
+        aheadBehind: null,
+        branchName: null,
+        defaultBranchName: null,
+        worktrees: [],
+      }
     )
     assert.strictEqual(emittedCounts.at(-1), 0)
   })
@@ -221,6 +242,9 @@ describe('AppStore repository indicators', () => {
     appStore['localRepositoryStateLookup'].set(repository.id, {
       changedFilesCount: 1,
       aheadBehind: { ahead: 1, behind: 0 },
+      branchName: 'main',
+      defaultBranchName: 'main',
+      worktrees: [],
     })
     t.mock.method(gitStore, 'loadStatus', async () => null)
     const emitUpdate = appStore['emitUpdate']
@@ -240,6 +264,55 @@ describe('AppStore repository indicators', () => {
       false
     )
     assert.deepStrictEqual(emittedPresence, [false])
+  })
+
+  it('keeps the repository list worktrees when loading status', async t => {
+    // Loading a non-null status inspects the real Git directory
+    const { seed } = await import('../../helpers/assisted-commit')
+    const repository = await seed(t, { 'file.txt': 'content\n' })
+    const gitStore = appStore['gitStoreCache'].get(repository)
+    const worktrees: ReadonlyArray<WorktreeEntry> = [
+      {
+        path: '/repositories/worktrees-linked',
+        head: 'abc123',
+        branch: 'refs/heads/feature',
+        isDetached: false,
+        type: 'linked',
+        isLocked: false,
+        isPrunable: false,
+      },
+    ]
+    appStore['localRepositoryStateLookup'].set(repository.id, {
+      changedFilesCount: 0,
+      aheadBehind: null,
+      branchName: null,
+      defaultBranchName: null,
+      worktrees,
+    })
+    const updateDiff = appStore['updateChangesWorkingDirectoryDiff']
+    const emitUpdate = appStore['emitUpdate']
+    appStore['updateChangesWorkingDirectoryDiff'] = async () => {}
+    appStore['emitUpdate'] = () => {}
+    t.after(() => {
+      appStore['updateChangesWorkingDirectoryDiff'] = updateDiff
+      appStore['emitUpdate'] = emitUpdate
+    })
+    t.mock.method(gitStore, 'loadStatus', async () => createStatus({}))
+
+    await appStore._loadStatus(repository)
+
+    assert.strictEqual(
+      appStore['localRepositoryStateLookup'].get(repository.id)?.worktrees,
+      worktrees
+    )
+
+    appStore['showWorktreesInRepoList'] = true
+    appStore._setShowWorktreesInRepoList(false)
+
+    assert.deepStrictEqual(
+      appStore['localRepositoryStateLookup'].get(repository.id)?.worktrees,
+      []
+    )
   })
 
   it('keeps local repositories when a cloning repository is selected', () => {

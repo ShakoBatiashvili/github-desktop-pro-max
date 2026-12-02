@@ -2,7 +2,7 @@ import * as React from 'react'
 
 import { Repository } from '../../models/repository'
 import { Dispatcher } from '../dispatcher'
-import { Branch, StartPoint } from '../../models/branch'
+import { Branch, BranchType, StartPoint } from '../../models/branch'
 import { Row } from '../lib/row'
 import { Ref } from '../lib/ref'
 import { LinkButton } from '../lib/link-button'
@@ -35,10 +35,16 @@ import {
   checkBranchNameRules,
   renderBranchNameRuleError,
 } from '../lib/branch-name-rule-validation'
+import { IBranchNamePreset } from '../../models/branch-preset'
 
 interface ICreateBranchProps {
   readonly repository: Repository
   readonly targetCommit?: CommitOneLine
+  /**
+   * If provided, the new branch is created based on this branch instead of
+   * letting the user pick a start point.
+   */
+  readonly baseBranch?: Branch
   readonly upstreamGitHubRepository: GitHubRepository | null
   readonly accounts: ReadonlyArray<Account>
   readonly cachedRepoRulesets: ReadonlyMap<number, IAPIRepoRuleset>
@@ -103,6 +109,8 @@ interface ICreateBranchState {
    * start of the create branch operation.
    */
   readonly defaultBranchAtCreateStart: Branch | null
+
+  readonly branchNamePresets: ReadonlyArray<IBranchNamePreset>
 }
 
 /** The Create Branch component. */
@@ -111,6 +119,7 @@ export class CreateBranch extends React.Component<
   ICreateBranchState
 > {
   private branchRulesDebounceId: number | null = null
+  private readonly branchNameInputRef = React.createRef<RefNameTextBox>()
 
   private readonly ERRORS_ID = 'branch-name-errors'
 
@@ -126,6 +135,7 @@ export class CreateBranch extends React.Component<
       isCreatingBranch: false,
       tipAtCreateStart: props.tip,
       defaultBranchAtCreateStart: getBranchForStartPoint(startPoint, props),
+      branchNamePresets: [],
     }
   }
 
@@ -154,6 +164,12 @@ export class CreateBranch extends React.Component<
     }
   }
 
+  public componentDidMount() {
+    this.props.dispatcher
+      .getBranchNamePresets(this.props.repository)
+      .then(branchNamePresets => this.setState({ branchNamePresets }))
+  }
+
   public componentWillUnmount() {
     if (this.branchRulesDebounceId !== null) {
       window.clearTimeout(this.branchRulesDebounceId)
@@ -167,12 +183,19 @@ export class CreateBranch extends React.Component<
 
     const tipKind = tip.kind
     const targetCommit = this.props.targetCommit
+    const baseBranch = this.props.baseBranch
 
     if (targetCommit !== undefined) {
       return (
         <p>
           Your new branch will be based on the commit '{targetCommit.summary}' (
           {targetCommit.sha.substring(0, 7)}) from your repository.
+        </p>
+      )
+    } else if (baseBranch !== undefined) {
+      return (
+        <p>
+          This will create a new branch based on <Ref>{baseBranch.name}</Ref>.
         </p>
       )
     } else if (tip.kind === TipState.Detached) {
@@ -213,10 +236,43 @@ export class CreateBranch extends React.Component<
     }
   }
 
+  private renderBranchNamePresets() {
+    const branchNamePresets = this.state.branchNamePresets
+    if (branchNamePresets.length === 0) {
+      return null
+    }
+
+    const items: ReadonlyArray<ISegmentedItem<string>> = branchNamePresets.map(
+      preset => ({
+        title: preset.description,
+        key: preset.name,
+        expandText: true,
+      })
+    )
+
+    return (
+      <Row>
+        <VerticalSegmentedControl
+          label={`Pick a name preset (quick select with ${getQuickSelectKeys()}):`}
+          items={items}
+          selectedKey={''}
+          onSelectionChanged={this.onBranchNamePresetsChanged}
+          showRadioButtons={false}
+          scrollableHeight={250}
+        />
+      </Row>
+    )
+  }
+
   private onBaseBranchChanged = (startPoint: StartPoint) => {
     this.setState({
       startPoint,
     })
+  }
+
+  private onBranchNamePresetsChanged = (branchName: string) => {
+    this.branchNameInputRef.current?.setValue(branchName)
+    this.branchNameInputRef.current?.focus()
   }
 
   public render() {
@@ -237,10 +293,12 @@ export class CreateBranch extends React.Component<
       >
         <DialogContent>
           <RefNameTextBox
+            ref={this.branchNameInputRef}
             label="Name"
             ariaDescribedBy={hasError ? this.ERRORS_ID : undefined}
             initialValue={this.props.initialName}
             onValueChange={this.onBranchNameChange}
+            onKeyDown={this.onKeyDown}
           />
 
           {renderBranchNameRuleError(
@@ -248,6 +306,8 @@ export class CreateBranch extends React.Component<
             this.ERRORS_ID,
             this.state.branchName
           )}
+
+          {this.renderBranchNamePresets()}
 
           {renderBranchNameExistsOnRemoteWarning(
             this.state.branchName,
@@ -285,6 +345,19 @@ export class CreateBranch extends React.Component<
 
   private onBranchNameChange = (name: string) => {
     this.updateBranchName(name)
+  }
+
+  private onKeyDown = (event: React.KeyboardEvent) => {
+    if (event.ctrlKey || event.metaKey) {
+      const presetNum = Number(event.key)
+      if (isNaN(presetNum) || presetNum > this.state.branchNamePresets.length) {
+        return
+      }
+      const preset = this.state.branchNamePresets[presetNum - 1]
+      if (preset) {
+        this.onBranchNamePresetsChanged(preset.name)
+      }
+    }
   }
 
   private async updateBranchName(branchName: string) {
@@ -354,6 +427,9 @@ export class CreateBranch extends React.Component<
 
     if (this.props.targetCommit !== undefined) {
       startPoint = this.props.targetCommit.sha
+    } else if (this.props.baseBranch !== undefined) {
+      startPoint = this.props.baseBranch.name
+      noTrack = this.props.baseBranch.type === BranchType.Remote
     } else if (this.state.startPoint === StartPoint.DefaultBranch) {
       // This really shouldn't happen, we take all kinds of precautions
       // to make sure the startPoint state is valid given the current props.
@@ -574,6 +650,10 @@ export class CreateBranch extends React.Component<
       initialSelectedTab: RepositorySettingsTab.ForkSettings,
     })
   }
+}
+
+function getQuickSelectKeys() {
+  return __DARWIN__ ? '⌘1, ⌘2, …' : 'Ctrl+1, Ctrl+2, …'
 }
 
 /** Reusable snippet */

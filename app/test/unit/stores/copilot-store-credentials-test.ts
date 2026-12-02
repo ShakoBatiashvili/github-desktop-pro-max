@@ -1,4 +1,6 @@
 import * as copilotSdk from '@github/copilot-sdk'
+import * as mainProcessProxy from '../../../src/ui/main-process-proxy'
+import { tmpdir } from 'os'
 import type {
   CopilotClientOptions,
   CopilotSession,
@@ -31,6 +33,7 @@ const now = 1_800_000_000_000
 const account = new Account(
   'octocat',
   'https://api.github.com',
+  'dotcom',
   'old-access',
   [],
   '',
@@ -184,6 +187,10 @@ describe('CopilotStore session credential wiring', () => {
           return new copilotSdk.CopilotClient(options)
         },
       },
+    })
+    // Desktop Plus keeps Copilot state under the userData path.
+    mock.module('../../../src/ui/main-process-proxy', {
+      namedExports: { ...mainProcessProxy, getPath: async () => tmpdir() },
     })
     mock.module('../../../src/lib/path-exists', {
       namedExports: { pathExists: () => runtimePathExists() },

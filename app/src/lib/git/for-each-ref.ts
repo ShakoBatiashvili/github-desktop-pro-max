@@ -18,8 +18,10 @@ export async function getBranches(
     fullName: '%(refname)',
     shortName: '%(refname:short)',
     upstreamShortName: '%(upstream:short)',
+    upstreamTrackingBranch: '%(upstream:track)',
     sha: '%(objectname)',
     symRef: '%(symref)',
+    authorDate: '%(authordate:iso8601)',
   })
 
   if (!prefixes || !prefixes.length) {
@@ -48,7 +50,12 @@ export async function getBranches(
       continue
     }
 
-    const tip: IBranchTip = { sha: ref.sha }
+    const tip: IBranchTip = {
+      sha: ref.sha,
+      author: {
+        date: new Date(ref.authorDate),
+      },
+    }
 
     const type = ref.fullName.startsWith('refs/heads')
       ? BranchType.Local
@@ -57,7 +64,11 @@ export async function getBranches(
     const upstream =
       ref.upstreamShortName.length > 0 ? ref.upstreamShortName : null
 
-    branches.push(new Branch(ref.shortName, upstream, tip, type, ref.fullName))
+    const isGone = ['[gone]', '(gone)'].includes(ref.upstreamTrackingBranch)
+
+    branches.push(
+      new Branch(ref.shortName, upstream, tip, type, ref.fullName, isGone)
+    )
   }
 
   return branches
@@ -80,6 +91,7 @@ export async function getBranchesDifferingFromUpstream(
     upstream: '%(upstream)',
     symref: '%(symref)',
     head: '%(HEAD)',
+    worktreePath: '%(worktreepath)',
   })
 
   const prefixes = ['refs/heads', 'refs/remotes']
@@ -104,6 +116,10 @@ export async function getBranchesDifferingFromUpstream(
   for (const ref of parse(result.stdout)) {
     if (ref.symref.length > 0 || ref.head === '*') {
       // Exclude symbolic refs and the current branch
+      continue
+    }
+    if (ref.worktreePath.length > 0 && ref.worktreePath !== repository.path) {
+      // Exclude branches checked out in other worktrees, since they can't be fast-forwarded from here
       continue
     }
 

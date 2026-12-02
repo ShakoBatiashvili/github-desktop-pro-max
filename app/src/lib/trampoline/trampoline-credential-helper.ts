@@ -35,6 +35,11 @@ import { trampolineUIHelper as ui } from './trampoline-ui-helper'
 import { getAPIEndpoint, getHTMLURL, isGitHubHost } from '../api'
 import { isDotCom, isGHE, isGist } from '../endpoint-capabilities'
 import { AccountRequiresSignInError } from '../credential-sessions'
+import {
+  accountToGitCredential,
+  isAccountCredential,
+  rememberAccountCredential,
+} from './third-party-git-auth'
 import { CredentialOutcome } from '../stats/multi-account-stats'
 
 /** Memoize an async computation so it runs at most once. */
@@ -79,7 +84,8 @@ async function getLeasedCredential(
   try {
     const lease = await store.leaseAccountToken(account, token)
     holdCredentialLease(token, lease.release)
-    return credWithAccount(cred, lease.account)
+    rememberAccountCredential(token, getCredentialUrl(cred))
+    return credWithAccount(cred, accountToGitCredential(lease.account))
   } catch (e) {
     if (!(e instanceof AccountRequiresSignInError)) {
       throw e
@@ -123,6 +129,15 @@ async function getExternalCredential(input: Credential, token: string) {
   return cred
 }
 
+async function usesGenericCredentials(repository: Repository, store: Store) {
+  const gitHubRepository = repository.gitHubRepository
+  return (
+    gitHubRepository !== null &&
+    gitHubRepository.type !== 'github' &&
+    !(await store.getAll()).some(a => a.endpoint === gitHubRepository.endpoint)
+  )
+}
+
 /** Implementation of the 'get' git credential helper command */
 /** Whether the URL has the same origin as the endpoint's web URL. */
 function isSameOrigin(url: URL, endpoint: string) {
@@ -150,7 +165,8 @@ async function getCredential(
   const repository =
     existing !== undefined &&
     existing.gitHubRepository === null &&
-    (await endpointKind()) !== 'generic'
+    ((await endpointKind()) !== 'generic' ||
+      (await findGitHubTrampolineAccount(store, endpoint)) !== undefined)
       ? await ui.associateRepositoryWithEndpoint(
           existing,
           getAPIEndpoint(endpoint)
@@ -163,7 +179,8 @@ async function getCredential(
   if (
     repository !== undefined &&
     repositoryEndpoint !== undefined &&
-    isSameOrigin(credentialUrl, repositoryEndpoint)
+    isSameOrigin(credentialUrl, repositoryEndpoint) &&
+    !(await usesGenericCredentials(repository, store))
   ) {
     const isBackgroundTask = getIsBackgroundTaskEnvironment(token)
     const assigned = getAccountForRepository(await store.getAll(), repository)
@@ -249,6 +266,13 @@ const getEndpointKind = async (cred: Credential, store: Store) => {
   }
 
   const existingAccount = await findGitHubTrampolineAccount(store, endpoint)
+  if (
+    existingAccount &&
+    existingAccount.apiType !== 'dotcom' &&
+    existingAccount.apiType !== 'enterprise'
+  ) {
+    return 'generic'
+  }
   if (existingAccount) {
     return isDotCom(existingAccount.endpoint) ? 'github.com' : 'enterprise'
   }
@@ -264,6 +288,13 @@ const getEndpointKind = async (cred: Credential, store: Store) => {
 
 /** Implementation of the 'store' git credential helper command */
 async function storeCredential(cred: Credential, store: Store, token: string) {
+  // Credentials that came from one of the user's accounts (e.g. short-lived
+  // third-party OAuth tokens) must not be persisted as generic credentials,
+  // the account is their source of truth
+  if (isAccountCredential(token, getCredentialUrl(cred))) {
+    return
+  }
+
   if ((await getEndpointKind(cred, store)) !== 'generic') {
     return
   }
@@ -291,6 +322,13 @@ async function eraseCredential(
 ) {
   if ((await getEndpointKind(cred, store)) !== 'generic') {
     onOutcome('rejected')
+    return
+  }
+
+  // Credentials that came from one of the user's accounts are never
+  // persisted, so there's nothing to erase and generic credentials must be
+  // left untouched
+  if (isAccountCredential(token, getCredentialUrl(cred))) {
     return
   }
 

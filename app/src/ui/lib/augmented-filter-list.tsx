@@ -403,6 +403,10 @@ export class AugmentedSectionFilterList<
     )
   }
 
+  public focus() {
+    this.list?.focus()
+  }
+
   public selectNextItem(
     focus: boolean = false,
     inDirection: SelectionDirection = 'down'
@@ -841,7 +845,7 @@ function createStateUpdate<T extends IFilterListItem>(
       filterValueChanged = true
     }
 
-    if (!items.length) {
+    if (!items.length && !group.alwaysShowHeader) {
       continue
     }
 

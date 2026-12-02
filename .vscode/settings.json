@@ -26,6 +26,9 @@
   "prettier.trailingComma": "es5",
   "editor.formatOnSave": true,
   "prettier.prettierPath": "./node_modules/prettier",
+  "editor.codeActionsOnSave": {
+    "source.organizeImports": "never"
+  },
   "prettier.ignorePath": ".prettierignore",
   "eslint.options": {
     "overrideConfigFile": ".eslintrc.yml",

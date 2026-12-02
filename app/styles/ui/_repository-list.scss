@@ -1,5 +1,14 @@
 @import '../mixins';
 
+/**
+ * The repository list foldout overlays the sidebar (and therefore its resize
+ * handle), so it carries its own handle for the same sidebar width.
+ */
+#repository-list-resizable {
+  height: 100%;
+  container: repository-list / inline-size;
+}
+
 .repository-list {
   height: 100%;
   display: flex;
@@ -34,8 +43,13 @@
     // name and truncate accordingly
     width: 100%;
 
+    &.repository-worktree-item {
+      padding-left: calc(16px + var(--spacing) + var(--spacing-half));
+    }
+
     .icon-for-repository {
       // Some room between the icon and repository name
+      margin-left: var(--spacing-third);
       margin-right: var(--spacing-half);
 
       // Always let the octicon dictate the amount of space it needs
@@ -48,6 +62,8 @@
     .name {
       // Long repository names truncate and ellipse
       @include ellipsis;
+      flex-shrink: 1;
+      min-width: 0;
 
       .prefix {
         color: var(--text-secondary-color);
@@ -65,6 +81,27 @@
     .alias {
       font-style: italic;
     }
+
+    .branch-name {
+      color: var(--list-item-badge-color);
+      background: var(--branch-pill-background-color);
+      font-size: var(--font-size-sm);
+      margin-left: var(--spacing);
+      margin-right: var(--spacing-half);
+      padding: 0 var(--spacing-half);
+      border-radius: var(--border-radius);
+      @include ellipsis;
+      flex-shrink: 1;
+      min-width: 0;
+      line-height: 1.6;
+
+      .branch-icon {
+        height: 12px;
+        width: 12px;
+        margin-right: 2px;
+        vertical-align: text-bottom;
+      }
+    }
   }
 
   .filter-list-group-header {
@@ -78,7 +115,218 @@
     flex-shrink: 0;
 
     .octicon {
-      margin-left: 5px;
+      transform: translateX(4px) translateY(-1px);
+    }
+  }
+
+  .list-item-content-wrapper > .draggable {
+    display: flex;
+    align-items: center;
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+  }
+
+  .repository-group-insertion-indicator {
+    &.darwin-circle {
+      &.top {
+        top: 0;
+      }
+      &.bottom {
+        bottom: -4px;
+      }
+    }
+
+    &.darwin-line {
+      &.top {
+        top: 4px;
+      }
+      &.bottom {
+        bottom: 0;
+      }
+    }
+  }
+
+  .repository-group-header {
+    display: flex;
+    align-items: center;
+    flex: 1;
+    min-width: 0;
+    padding-top: var(--spacing);
+
+    .repository-group-disclosure {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      text-align: left;
+      padding: 0 0 0 2px;
+      background: transparent;
+      border: none;
+      color: inherit;
+      font: inherit;
+      cursor: pointer;
+
+      // The row clips its contents, so keep the focus ring inside the button
+      &:focus-visible {
+        outline-offset: -2px;
+      }
+
+      .octicon {
+        width: 12px;
+        height: 12px;
+        margin-right: 1px;
+        flex-shrink: 0;
+        color: var(--text-secondary-color-muted);
+      }
+    }
+
+    &:hover .repository-group-disclosure .octicon,
+    .repository-group-disclosure:focus-visible .octicon {
+      color: var(--text-color);
+    }
+
+    .filter-list-group-header {
+      display: block;
+      flex: 1;
+      min-width: 0;
+      padding: 0 var(--spacing) 0 0;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+
+    .pull-group-button {
+      flex-shrink: 0;
+      height: 16px;
+      min-width: 0;
+      margin-right: var(--spacing-half);
+      padding: 0 var(--spacing-half);
+      background: transparent;
+      border: none;
+      box-shadow: none;
+      color: var(--text-secondary-color);
+      opacity: 0;
+      transition: opacity 0.1s ease-in-out;
+
+      &:hover,
+      &:focus {
+        background: transparent;
+        color: var(--text-color);
+      }
+
+      .octicon {
+        width: 12px;
+        height: 12px;
+      }
+    }
+
+    .delete-group-button {
+      flex-shrink: 0;
+      height: 16px;
+      min-width: 0;
+      margin-right: var(--spacing-half);
+      padding: 0 var(--spacing-half);
+      background: transparent;
+      border: none;
+      box-shadow: none;
+      color: var(--text-secondary-color);
+      opacity: 0;
+      transition: opacity 0.1s ease-in-out;
+
+      &:hover,
+      &:focus {
+        background: transparent;
+        color: var(--error-color);
+      }
+
+      .octicon {
+        width: 12px;
+        height: 12px;
+      }
+    }
+
+    &:hover .pull-group-button,
+    &:focus-within .pull-group-button,
+    &:hover .delete-group-button,
+    &:focus-within .delete-group-button,
+    // A pull in progress keeps its spinner visible after the pointer leaves
+    .pull-group-button.pulling {
+      opacity: 1;
+    }
+  }
+
+  .repo-list-button {
+    flex-shrink: 0;
+  }
+  .repo-list-button.pull-repositories .octicon {
+    transform: translateX(-4px) translateY(-1px);
+  }
+  .repo-list-button.pull-repositories-spin .octicon {
+    margin-right: var(--spacing-half);
+  }
+
+  &:has(> .snoozed-repositories-button) {
+    flex-direction: column;
+
+    > .filter-list {
+      min-height: 0;
+    }
+  }
+
+  .snoozed-repositories-button {
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+    min-width: 0;
+    height: 29px;
+    padding: 0 var(--spacing);
+    background: transparent;
+    border: none;
+    border-top: var(--base-border);
+    color: inherit;
+    font: inherit;
+    font-weight: var(--font-weight-semibold);
+    text-align: left;
+    cursor: pointer;
+
+    &:focus-visible {
+      outline-offset: -2px;
+    }
+
+    .octicon {
+      flex-shrink: 0;
+      margin-right: var(--spacing-half);
+      color: var(--text-secondary-color-muted);
+    }
+
+    &:hover .octicon,
+    &:focus-visible .octicon {
+      color: var(--text-color);
+    }
+
+    .label {
+      @include ellipsis;
+      min-width: 0;
+    }
+  }
+
+  // In narrow sidebars the buttons would leave the filter field too little
+  // room to show its text, so they move to a row of their own above it
+  @container repository-list (width < 250px) {
+    .filter-field-row {
+      flex-wrap: wrap;
+      row-gap: var(--spacing);
+
+      .filter-list-filter-field {
+        order: 1;
+        flex-basis: 100%;
+        margin-right: 0;
+      }
+
+      .button-component {
+        flex: 1;
+      }
     }
   }
 
@@ -127,12 +375,45 @@
   }
 }
 
+#repository-group-drag-element {
+  position: absolute;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  max-width: 300px;
+  height: 29px;
+  padding: 0 var(--spacing);
+  pointer-events: none;
+  background-color: var(--background-color);
+  color: var(--text-color);
+  font-weight: var(--font-weight-semibold);
+  border-top: 1px solid var(--box-border-color);
+  border-left: 1px solid var(--box-border-color);
+  box-shadow: 2px 1px 1px 0px var(--box-border-color);
+
+  .octicon {
+    flex-shrink: 0;
+    margin-right: var(--spacing-half);
+    color: var(--text-secondary-color);
+  }
+
+  .label {
+    @include ellipsis;
+    min-width: 0;
+  }
+}
+
 .list-focus-container {
   /** Ahead/behind badge colors when list item is selected but not focused */
   .list-item.selected {
     .repository-list-item,
     .repository-list-item-tooltip {
       .ahead-behind {
+        background: var(--list-item-selected-badge-background-color);
+        color: var(--list-item-selected-badge-color);
+      }
+
+      .branch-name {
         background: var(--list-item-selected-badge-background-color);
         color: var(--list-item-selected-badge-color);
       }
@@ -149,9 +430,19 @@
           color: var(--list-item-selected-active-badge-color);
         }
 
+        .branch-name {
+          background: var(--list-item-selected-active-badge-background-color);
+          color: var(--list-item-selected-active-badge-color);
+        }
+
         .change-indicator-wrapper {
           .octicon {
             color: var(--text-color);
+          }
+
+          .counter {
+            color: var(--list-item-selected-active-badge-color);
+            background-color: var(--list-item-selected-active-badge-background-color);
           }
         }
       }
@@ -183,6 +474,17 @@
     .octicon {
       color: var(--tab-bar-active-color);
       width: auto;
+    }
+
+    .counter {
+      color: var(--box-selected-active-text-color);
+      background-color: var(--tab-bar-active-color);
+      margin-left: 4px;
+      padding: 2px 5px;
+      font-size: var(--font-size-xs);
+      font-weight: var(--font-weight-semibold);
+      border-radius: 20px;
+      line-height: 1;
     }
   }
 

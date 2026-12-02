@@ -107,6 +107,18 @@ export interface ITextBoxProps {
   readonly ariaDescribedBy?: string
 
   readonly ariaControls?: string
+
+  /** Optional aria-expanded attribute, for a combobox input */
+  readonly ariaExpanded?: boolean
+
+  /** Optional aria-autocomplete attribute, for a combobox input */
+  readonly ariaAutocomplete?: 'list' | 'none' | 'inline' | 'both'
+
+  /** Optional aria-haspopup attribute, for a combobox input */
+  readonly ariaHasPopup?: 'listbox'
+
+  /** Optional aria-activedescendant attribute, for a combobox input */
+  readonly ariaActiveDescendant?: string
 }
 
 interface ITextBoxState {
@@ -123,6 +135,12 @@ interface ITextBoxState {
   readonly value?: string
 
   /**
+   * The position of the cursor in the input element.
+   * This is used to restore the cursor position after a re-render.
+   */
+  readonly cursorPosition?: { start: number; end: number }
+
+  /**
    * Input just cleared via clear button.
    */
   readonly valueCleared: boolean
@@ -131,6 +149,7 @@ interface ITextBoxState {
 /** An input element with app-standard styles. */
 export class TextBox extends React.Component<ITextBoxProps, ITextBoxState> {
   private inputElement: HTMLInputElement | null = null
+  private isComposing = false
 
   public componentWillMount() {
     const friendlyName = this.props.label || this.props.placeholder
@@ -146,8 +165,25 @@ export class TextBox extends React.Component<ITextBoxProps, ITextBoxState> {
   }
 
   public componentWillReceiveProps(nextProps: ITextBoxProps) {
-    if (this.state.value !== nextProps.value) {
+    if (nextProps.value !== undefined && this.state.value !== nextProps.value) {
       this.setState({ value: nextProps.value })
+    }
+  }
+
+  public componentDidUpdate(prevProps: ITextBoxProps) {
+    if (
+      this.inputElement &&
+      this.state.cursorPosition &&
+      !this.isComposing &&
+      ['text', 'search', 'url', 'tel', 'password'].includes(
+        this.inputElement.type
+      )
+    ) {
+      const { start, end } = this.state.cursorPosition
+      const max = (this.state.value ?? '').length
+      const safeStart = Math.min(start, max)
+      const safeEnd = Math.min(end, max)
+      this.inputElement.setSelectionRange(safeStart, safeEnd)
     }
   }
 
@@ -159,6 +195,30 @@ export class TextBox extends React.Component<ITextBoxProps, ITextBoxState> {
     if (this.inputElement !== null) {
       this.inputElement.select()
     }
+  }
+
+  /** Provides access to the underlying input element. */
+  public getInputElement(): HTMLInputElement | null {
+    return this.inputElement
+  }
+
+  /**
+   * Updates the internally tracked cursor position to reflect the current
+   * position of the caret in the input element. Useful when the caret is
+   * moved without the value being modified (i.e. arrow keys or mouse clicks)
+   * to prevent the next re-render from restoring a stale position.
+   */
+  public syncCursorPosition() {
+    if (this.inputElement === null || this.isComposing) {
+      return
+    }
+
+    this.setState({
+      cursorPosition: {
+        start: this.inputElement.selectionStart ?? 0,
+        end: this.inputElement.selectionEnd ?? 0,
+      },
+    })
   }
 
   /** Determines if the contained text input element is currently focused. */
@@ -191,10 +251,22 @@ export class TextBox extends React.Component<ITextBoxProps, ITextBoxState> {
 
   private onChange = (event: React.FormEvent<HTMLInputElement>) => {
     const value = event.currentTarget.value
+    const isComposing =
+      event.nativeEvent instanceof InputEvent && event.nativeEvent.isComposing
+    const cursorPosition = isComposing
+      ? undefined
+      : {
+          start: event.currentTarget.selectionStart ?? 0,
+          end: event.currentTarget.selectionEnd ?? 0,
+        }
 
     // Even when the new value is '', we don't want to render the aria-live
     // message saying "input cleared", so we set valueCleared to false.
-    this.setState({ value, valueCleared: false }, () => {
+    this.setState({ value, valueCleared: false, cursorPosition }, () => {
+      if (isComposing) {
+        return
+      }
+
       if (this.props.onValueChanged) {
         this.props.onValueChanged(value)
       }
@@ -253,6 +325,11 @@ export class TextBox extends React.Component<ITextBoxProps, ITextBoxState> {
   }
 
   private onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing) {
+      this.props.onKeyDown?.(event)
+      return
+    }
+
     const value = this.state.value
 
     if (
@@ -309,11 +386,14 @@ export class TextBox extends React.Component<ITextBoxProps, ITextBoxState> {
         {prefixedIcon && (
           <Octicon className="prefixed-icon" symbol={prefixedIcon} />
         )}
+        {/* eslint-disable-next-line jsx-a11y/aria-activedescendant-has-tabindex */}
         <input
           id={inputId}
           ref={this.onInputRef}
           onFocus={this.onFocus}
           onBlur={this.onBlur}
+          onCompositionStart={this.onCompositionStart}
+          onCompositionEnd={this.onCompositionEnd}
           autoFocus={this.props.autoFocus}
           disabled={this.props.disabled}
           readOnly={this.props.readOnly}
@@ -329,6 +409,10 @@ export class TextBox extends React.Component<ITextBoxProps, ITextBoxState> {
           aria-labelledby={this.props.ariaLabelledBy}
           aria-controls={this.props.ariaControls}
           aria-describedby={this.props.ariaDescribedBy}
+          aria-expanded={this.props.ariaExpanded}
+          aria-autocomplete={this.props.ariaAutocomplete}
+          aria-haspopup={this.props.ariaHasPopup}
+          aria-activedescendant={this.props.ariaActiveDescendant}
           required={this.props.required}
         />
         {this.props.displayClearButton &&
@@ -359,5 +443,25 @@ export class TextBox extends React.Component<ITextBoxProps, ITextBoxState> {
     if (this.props.onBlur !== undefined) {
       this.props.onBlur(event.target.value)
     }
+  }
+
+  private onCompositionStart = () => {
+    this.isComposing = true
+    if (this.state.cursorPosition !== undefined) {
+      this.setState({ cursorPosition: undefined })
+    }
+  }
+
+  private onCompositionEnd = (
+    event: React.CompositionEvent<HTMLInputElement>
+  ) => {
+    this.isComposing = false
+
+    const value = event.currentTarget.value
+    if (this.state.value !== value) {
+      this.setState({ value, valueCleared: false })
+    }
+
+    this.props.onValueChanged?.(value)
   }
 }

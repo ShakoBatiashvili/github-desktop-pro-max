@@ -9,6 +9,7 @@ import { Owner } from '../../models/owner'
 import {
   GitHubRepository,
   GitHubRepositoryPermission,
+  RepoType,
 } from '../../models/github-repository'
 import {
   Repository,
@@ -22,18 +23,34 @@ import {
   IAPIBranch,
   IAPIFullRepository,
   GitHubAccountType,
+  deriveApiType,
 } from '../api'
 import { TypedBaseStore } from './base-store'
 import { WorkflowPreferences } from '../../models/workflow-preferences'
 import { clearTagsToPush } from './helpers/tags-to-push-storage'
 import { IMatchedGitHubRepository } from '../repository-matching'
 import { shallowEquals } from '../equality'
+import { EditorOverride } from '../../models/editor-override'
 import { Account, IAccountIdentity, isSameAccount } from '../../models/account'
 import { caseInsensitiveEquals } from '../compare'
+import { migrateForkAccountAssignments } from './helpers/migrate-fork-account-assignments'
 import { IRepositoryAccountChange } from '../account-repositories'
 
 type AddRepositoryOptions = {
   missing?: boolean
+}
+
+function repoTypeFromEndpoint(endpoint: string): RepoType | undefined {
+  const apiType = deriveApiType(endpoint, 'unknown')
+  switch (apiType) {
+    case 'dotcom':
+    case 'enterprise':
+      return 'github'
+    case 'unknown':
+      return undefined
+    default:
+      return apiType
+  }
 }
 
 /** The store for local repositories. */
@@ -178,12 +195,16 @@ export class RepositoriesStore extends TypedBaseStore<
         dbOwner.login,
         dbOwner.endpoint,
         dbOwner.id!,
-        dbOwner.type
+        dbOwner.type,
+        dbOwner.apiType
       )
     }
 
+    const repoType =
+      owner.apiType ?? repoTypeFromEndpoint(owner.endpoint) ?? 'github'
     const ghRepo = new GitHubRepository(
       repo.name,
+      repoType,
       owner,
       repo.id,
       repo.private,
@@ -210,7 +231,12 @@ export class RepositoriesStore extends TypedBaseStore<
         : await Promise.resolve(null), // Dexie gets confused if we return null
       repo.missing,
       repo.alias,
+      repo.icon ?? null,
+      repo.iconColor ?? null,
+      repo.groupName,
+      repo.defaultBranch,
       repo.workflowPreferences,
+      repo.customEditorOverride,
       repo.isTutorialRepository,
       repo.gitDir,
       repo.mainWorktreePath,
@@ -246,6 +272,22 @@ export class RepositoriesStore extends TypedBaseStore<
         return repos
       }
     )
+  }
+
+  /**
+   * Must run before `migrateAccountAssignments`.
+   */
+  public async migrateForkAccountAssignments(
+    accounts: ReadonlyArray<IAccountIdentity>
+  ) {
+    const migrated = await migrateForkAccountAssignments(
+      this.db,
+      accounts,
+      (id, login) => this.getGitHubRepositoryForAccount(id, login)
+    )
+    if (migrated) {
+      this.emitUpdatedRepositories()
+    }
   }
 
   /**
@@ -408,6 +450,8 @@ export class RepositoriesStore extends TypedBaseStore<
         await this.db.repositories.add({
           path,
           alias: null,
+          groupName: null,
+          defaultBranch: null,
           gitHubRepositoryID: ghRepo.dbID,
           missing: false,
           lastStashCheckDate: null,
@@ -449,6 +493,8 @@ export class RepositoriesStore extends TypedBaseStore<
           missing: opts?.missing ?? false,
           lastStashCheckDate: null,
           alias: null,
+          groupName: null,
+          defaultBranch: null,
           login: null,
           gitDir,
         }
@@ -475,7 +521,16 @@ export class RepositoriesStore extends TypedBaseStore<
     repository: Repository,
     missing: boolean
   ): Promise<Repository> {
+    if (repository.missing === missing) {
+      return this.getStoredRepository(repository)
+    }
+
     return this.updateRepositoryRecord(repository, { missing })
+  }
+
+  private async getStoredRepository(repository: Repository) {
+    const record = await this.db.repositories.get(repository.id)
+    return record === undefined ? repository : this.toRepository(record)
   }
 
   /** Update the repository's `gitDir` path. */
@@ -483,6 +538,10 @@ export class RepositoriesStore extends TypedBaseStore<
     repository: Repository,
     gitDir: string
   ): Promise<Repository> {
+    if (repository.gitDir === gitDir) {
+      return this.getStoredRepository(repository)
+    }
+
     return this.updateRepositoryRecord(repository, { gitDir })
   }
 
@@ -497,6 +556,68 @@ export class RepositoriesStore extends TypedBaseStore<
     alias: string | null
   ): Promise<void> {
     await this.db.repositories.update(repository.id, { alias })
+
+    this.emitUpdatedRepositories()
+  }
+
+  /** Update the custom icon and icon color of the repository (null for the defaults). */
+  public async updateRepositoryIconAppearance(
+    repository: Repository,
+    icon: string | null,
+    iconColor: string | null
+  ): Promise<void> {
+    await this.db.repositories.update(repository.id, { icon, iconColor })
+
+    this.emitUpdatedRepositories()
+  }
+
+  /**
+   * Update the group name for a list of repositories in a single transaction.
+   *
+   * @param repositories  The repositories to update (typically a worktree family).
+   * @param groupName     The new group name to use.
+   */
+  public async updateRepositoryGroupName(
+    repositories: ReadonlyArray<Repository>,
+    groupName: string | null
+  ): Promise<void> {
+    await this.db.transaction('rw', this.db.repositories, () =>
+      Promise.all(
+        repositories.map(r => this.db.repositories.update(r.id, { groupName }))
+      )
+    )
+
+    this.emitUpdatedRepositories()
+  }
+
+  /**
+   * Update the default branch for the specified repository.
+   *
+   * @param repository    The repository to update.
+   * @param defaultBranch The new default branch to use.
+   */
+  public async updateRepositoryDefaultBranch(
+    repository: Repository,
+    defaultBranch: string | null
+  ): Promise<Repository> {
+    if (repository.defaultBranch === defaultBranch) {
+      return this.getStoredRepository(repository)
+    }
+
+    await this.db.repositories.update(repository.id, { defaultBranch })
+
+    this.emitUpdatedRepositories()
+
+    return this.getStoredRepository(repository)
+  }
+
+  public async updateRepositoryEditorOverride(
+    repository: Repository,
+    customEditorOverride: EditorOverride | null
+  ): Promise<void> {
+    await this.db.repositories.update(repository.id, {
+      customEditorOverride,
+    })
 
     this.emitUpdatedRepositories()
   }
@@ -618,7 +739,12 @@ export class RepositoriesStore extends TypedBaseStore<
         repository.gitHubRepository,
         changes.missing ?? repository.missing,
         repository.alias,
+        repository.icon,
+        repository.iconColor,
+        repository.groupName,
+        repository.defaultBranch,
         repository.workflowPreferences,
+        repository.customEditorOverride,
         repository.isTutorialRepository,
         'gitDir' in changes ? changes.gitDir : repository.gitDir,
         'mainWorktreePath' in changes
@@ -687,6 +813,9 @@ export class RepositoriesStore extends TypedBaseStore<
     const existingOwner = await this.db.owners.get({ key })
     let id
 
+    const apiType =
+      repoTypeFromEndpoint(endpoint) ?? existingOwner?.apiType ?? 'github'
+
     // Since we look up the owner based on a key which is the product of the
     // lowercased endpoint and login we know that we've found our match but it's
     // possible that the case differs (i.e we found `usera` but the actual login
@@ -696,7 +825,8 @@ export class RepositoriesStore extends TypedBaseStore<
       existingOwner === undefined ||
       existingOwner.login !== login ||
       // This is added so that we update existing owners with an undefined type.
-      (ownerType !== undefined && existingOwner.type !== ownerType)
+      (ownerType !== undefined && existingOwner.type !== ownerType) ||
+      existingOwner.apiType !== apiType
     ) {
       id = existingOwner?.id
       const existingId = id !== undefined ? { id } : {}
@@ -705,13 +835,20 @@ export class RepositoriesStore extends TypedBaseStore<
         key,
         endpoint,
         login,
-        type: ownerType,
+        type: ownerType ?? existingOwner?.type,
+        apiType,
       })
     } else {
       id = forceUnwrap('Missing owner id', existingOwner.id)
     }
 
-    return new Owner(login, endpoint, id, ownerType ?? existingOwner?.type)
+    return new Owner(
+      login,
+      endpoint,
+      id,
+      ownerType ?? existingOwner?.type,
+      apiType
+    )
   }
 
   public async upsertGitHubRepositoryFromMatch(
@@ -890,7 +1027,7 @@ export class RepositoriesStore extends TypedBaseStore<
       'permissions' in gitHubRepository &&
       gitHubRepository.permissions !== undefined
         ? getPermissionsString(gitHubRepository)
-        : existingRepo?.permissions
+        : existingRepo?.permissions ?? null
 
     // If we're told to ignore the parent then we'll attempt to use the existing
     // parent and if that fails set it to null. This happens when we want to
@@ -919,9 +1056,9 @@ export class RepositoriesStore extends TypedBaseStore<
       ownerID: owner.id,
       accountLogin: accountLogin.toLowerCase(),
       name: gitHubRepository.name,
-      private: gitHubRepository.private,
+      private: gitHubRepository.private ?? existingRepo?.private ?? null,
       htmlURL: gitHubRepository.html_url,
-      cloneURL: gitHubRepository.clone_url,
+      cloneURL: (gitHubRepository.clone_url || existingRepo?.cloneURL) ?? null,
       parentID,
       lastPruneDate: existingRepo?.lastPruneDate ?? null,
       issuesEnabled: gitHubRepository.has_issues,

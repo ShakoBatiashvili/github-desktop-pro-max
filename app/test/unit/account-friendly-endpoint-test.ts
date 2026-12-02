@@ -20,7 +20,16 @@ describe('getFriendlyEndpoint', () => {
 
   it('matches Account.friendlyEndpoint', () => {
     const endpoint = 'https://ghe.example.com/api/v3'
-    const account = new Account('login', endpoint, 'token', [], '', 1, '')
+    const account = new Account(
+      'login',
+      endpoint,
+      'enterprise',
+      'token',
+      [],
+      '',
+      1,
+      ''
+    )
     assert.strictEqual(account.friendlyEndpoint, getFriendlyEndpoint(endpoint))
   })
 })

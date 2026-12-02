@@ -114,14 +114,14 @@ describe('RepositoryStateCache', () => {
       return {
         formState: newState,
         filterText,
-        commitSHAs: ['deadbeef'],
+        allHistoryCommitSHAs: ['deadbeef'],
       }
     })
 
     const { compareState } = cache.get(repository)
     assert.equal(compareState.formState.kind, HistoryTabMode.History)
     assert.equal(compareState.filterText, filterText)
-    assert.equal(compareState.commitSHAs.length, 1)
+    assert.equal(compareState.allHistoryCommitSHAs.length, 1)
   })
 
   it('keeps the state when the account changes', () => {
@@ -131,7 +131,12 @@ describe('RepositoryStateCache', () => {
       null,
       false,
       null,
+      null,
+      null,
+      null,
+      null,
       {},
+      null,
       false,
       undefined,
       undefined,
@@ -143,7 +148,12 @@ describe('RepositoryStateCache', () => {
       null,
       false,
       null,
+      null,
+      null,
+      null,
+      null,
       {},
+      null,
       false,
       undefined,
       undefined,
@@ -207,7 +217,12 @@ describe('repository state transfer during assisted runs', () => {
       null,
       false,
       'New alias',
+      null,
+      null,
+      repository.groupName,
+      repository.defaultBranch,
       {},
+      null,
       false,
       repository.gitDir
     )
@@ -244,7 +259,12 @@ describe('repository state transfer during assisted runs', () => {
       null,
       false,
       'Alias B',
+      null,
+      null,
+      a.groupName,
+      a.defaultBranch,
       {},
+      null,
       false,
       a.gitDir
     )
@@ -267,7 +287,12 @@ describe('repository state transfer during assisted runs', () => {
       null,
       false,
       'Alias C',
+      null,
+      null,
+      a.groupName,
+      a.defaultBranch,
       {},
+      null,
       false,
       a.gitDir
     )
@@ -294,7 +319,12 @@ describe('repository state transfer during assisted runs', () => {
       null,
       false,
       'Updated alias',
+      null,
+      null,
+      a.groupName,
+      a.defaultBranch,
       {},
+      null,
       false,
       a.gitDir
     )
@@ -321,7 +351,12 @@ describe('repository state transfer during assisted runs', () => {
       null,
       false,
       null,
+      null,
+      null,
+      old.groupName,
+      old.defaultBranch,
       {},
+      null,
       false,
       join(path, '.git')
     )

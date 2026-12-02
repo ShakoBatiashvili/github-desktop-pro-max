@@ -22,7 +22,7 @@ import {
   ICommitMessage,
   DefaultCommitMessage,
 } from '../../models/commit-message'
-import { ComparisonMode } from '../app-state'
+import { ComparisonMode, TFilterAuthorListItem } from '../app-state'
 
 import { IAppShell } from '../app-shell'
 import {
@@ -52,6 +52,7 @@ import {
   checkoutPaths,
   resetPaths,
   revertCommit,
+  revertCommits,
   unstageAllFiles,
   addRemote,
   listSubmodules,
@@ -73,7 +74,10 @@ import {
   createBranch,
   updateRemoteHEAD,
   getRemoteHEAD,
+  memoizedGetRemotesFromPath,
   MergeOptions,
+  listWorktrees,
+  getUniqueAuthorsNameAndEmail,
 } from '../git'
 import { GitError as DugiteError } from '../../lib/git'
 import { GitError } from 'dugite'
@@ -91,6 +95,7 @@ import { GitAuthor } from '../../models/git-author'
 import { BaseStore } from './base-store'
 import { getStashes, getStashedFiles } from '../git/stash'
 import { IStashEntry, StashedChangesLoadStates } from '../../models/stash-entry'
+import { WorktreeEntry } from '../../models/worktree'
 import { PullRequest } from '../../models/pull-request'
 import { IStatsStore } from '../stats'
 import { getTagsToPush, storeTagsToPush } from './helpers/tags-to-push-storage'
@@ -99,6 +104,8 @@ import { getDefaultBranch } from '../helpers/default-branch'
 import { rm, stat } from 'fs/promises'
 import { findForkedRemotesToPrune } from './helpers/find-forked-remotes-to-prune'
 import { findDefaultBranch } from '../find-default-branch'
+import { cleanUntrackedFiles } from '../git/clean'
+import { normalizePath } from '../helpers/path'
 import {
   withRepositoryGitOperation,
   withoutRepositoryGitAccess,
@@ -107,6 +114,10 @@ import {
 
 /** The number of commits to load from history per batch. */
 const CommitBatchSize = 100
+
+/** The commit graph needs more parent context to avoid lane reflow. */
+const commitGraph_CommitBatchSize = 500
+const CommitBatchSizeSearch = 500
 
 const LoadingHistoryRequestKey = 'history'
 let nextCommitInputsRevision = 0
@@ -137,6 +148,10 @@ export class GitStore extends BaseStore {
 
   private _recentBranches: ReadonlyArray<Branch> = []
 
+  private _allWorktrees: ReadonlyArray<WorktreeEntry> = []
+
+  private _currentWorktree: WorktreeEntry | null = null
+
   private _localCommitSHAs: ReadonlyArray<string> = []
 
   private _commitMessage: ICommitMessage = DefaultCommitMessage
@@ -150,6 +165,11 @@ export class GitStore extends BaseStore {
 
   private _tagsToPush: ReadonlyArray<string> = []
 
+  private commitGraph_filterAuthorsList: ReadonlyArray<TFilterAuthorListItem> =
+    []
+
+  private commitGraph_filterAuthorsListRefsKey: string | null = null
+
   private _remotes: ReadonlyArray<IRemote> = []
 
   private _defaultRemote: IRemote | null = null
@@ -160,7 +180,7 @@ export class GitStore extends BaseStore {
 
   private _lastFetched: Date | null = null
 
-  private _desktopStashEntries = new Map<string, IStashEntry>()
+  private _desktopStashEntries = new Map<string, ReadonlyArray<IStashEntry>>()
 
   private _stashEntryCount = 0
 
@@ -268,13 +288,21 @@ export class GitStore extends BaseStore {
   }
 
   /** Load a batch of commits from the repository, using a given commitish object as the starting point */
-  public async loadCommitBatch(commitish: string, skip: number) {
+  public async loadCommitBatch(
+    commitish: string,
+    skip: number,
+    isSearching: boolean
+  ) {
     return withRepositoryGitOperation(this.repository.path, 'read', () =>
-      this.loadCommitBatchReadCore(commitish, skip)
+      this.loadCommitBatchReadCore(commitish, skip, isSearching)
     )
   }
 
-  private async loadCommitBatchReadCore(commitish: string, skip: number) {
+  private async loadCommitBatchReadCore(
+    commitish: string,
+    skip: number,
+    isSearching: boolean
+  ) {
     if (this.requestsInFight.has(LoadingHistoryRequestKey)) {
       return null
     }
@@ -286,10 +314,11 @@ export class GitStore extends BaseStore {
 
     this.requestsInFight.add(requestKey)
 
+    const batchSize = isSearching ? CommitBatchSizeSearch : CommitBatchSize
     const commits = await (async () => {
       try {
         return await this.performFailableOperation(() =>
-          getCommits(this.repository, commitish, CommitBatchSize, skip)
+          getCommits(this.repository, commitish, batchSize, skip)
         )
       } finally {
         this.requestsInFight.delete(requestKey)
@@ -301,6 +330,83 @@ export class GitStore extends BaseStore {
 
     this.storeCommits(commits)
     return commits.map(c => c.sha)
+  }
+
+  /** Load a batch of commits reachable from a set of branch refs. */
+  public async commitGraph_loadCommitBatch(
+    refs: ReadonlyArray<string>,
+    skip: number,
+    isSearching: boolean
+  ) {
+    if (this.requestsInFight.has(LoadingHistoryRequestKey)) {
+      return null
+    }
+
+    const refsKey = refs.join('\0')
+    const requestKey = `history/graph/${refsKey}/skip/${skip}`
+    if (this.requestsInFight.has(requestKey)) {
+      return null
+    }
+
+    this.requestsInFight.add(requestKey)
+
+    const batchSize = isSearching
+      ? CommitBatchSizeSearch
+      : commitGraph_CommitBatchSize
+    const revisionArgs = refs.length > 0 ? refs : ['--all']
+    const commits = await this.performFailableOperation(() =>
+      getCommits(this.repository, undefined, batchSize, skip, [
+        '--topo-order',
+        ...revisionArgs,
+      ])
+    )
+
+    this.requestsInFight.delete(requestKey)
+    if (!commits) {
+      return null
+    }
+
+    this.storeCommits(commits)
+    return commits.map(c => c.sha)
+  }
+
+  /**
+   * Load the unique commit authors across the repository for use as filter
+   * options. The current branch and tag tips are used as a signature so that the
+   * query isn't repeated when nothing has changed.
+   */
+  public async commitGraph_loadFilterAuthors(): Promise<ReadonlyArray<TFilterAuthorListItem> | null> {
+    const tagsArray = this._localTags ? [...this._localTags] : []
+    const refsKey = [
+      ...this._allBranches.map(branch => `${branch.ref}:${branch.tip.sha}`),
+      ...tagsArray.map(([name, sha]) => `${name}:${sha}`),
+    ].join('\0')
+
+    if (refsKey === this.commitGraph_filterAuthorsListRefsKey) {
+      return this.commitGraph_filterAuthorsList
+    }
+
+    const requestKey = 'history/graph/authors'
+    if (this.requestsInFight.has(requestKey)) {
+      return null
+    }
+
+    this.requestsInFight.add(requestKey)
+
+    const authors = await this.performFailableOperation(() =>
+      getUniqueAuthorsNameAndEmail(this.repository)
+    )
+
+    this.requestsInFight.delete(requestKey)
+
+    if (authors === undefined) {
+      return null
+    }
+
+    this.commitGraph_filterAuthorsList = authors
+    this.commitGraph_filterAuthorsListRefsKey = refsKey
+
+    return authors
   }
 
   public async refreshTags() {
@@ -481,6 +587,26 @@ export class GitStore extends BaseStore {
     this.refreshRecentBranches(recentBranchNames)
 
     await this.checkPullWithRebase()
+
+    this.emitUpdate()
+  }
+
+  /** Load all worktrees. */
+  public async loadWorktrees() {
+    const worktrees = await this.performFailableOperation(() =>
+      listWorktrees(this.repository)
+    )
+
+    if (!worktrees) {
+      return
+    }
+
+    this._allWorktrees = worktrees
+
+    // Find the current worktree by matching the repository path
+    const repoPath = normalizePath(this.repository.path)
+    this._currentWorktree =
+      worktrees.find(wt => normalizePath(wt.path) === repoPath) ?? null
 
     this.emitUpdate()
   }
@@ -673,6 +799,16 @@ export class GitStore extends BaseStore {
   /** The most recently checked out branches. */
   public get recentBranches(): ReadonlyArray<Branch> {
     return this._recentBranches
+  }
+
+  /** All worktrees (main and linked). */
+  public get allWorktrees(): ReadonlyArray<WorktreeEntry> {
+    return this._allWorktrees
+  }
+
+  /** The current worktree corresponding to the repository path. */
+  public get currentWorktree(): WorktreeEntry | null {
+    return this._currentWorktree
   }
 
   /**
@@ -1267,7 +1403,8 @@ export class GitStore extends BaseStore {
           status.currentUpstreamBranch || null,
           branchTipCommit,
           BranchType.Local,
-          `refs/heads/${currentBranch}`
+          `refs/heads/${currentBranch}`,
+          false
         )
         this._tip = { kind: TipState.Valid, branch }
       } else if (currentTip) {
@@ -1318,23 +1455,28 @@ export class GitStore extends BaseStore {
   }
 
   private async loadStashEntriesReadCore(): Promise<void> {
-    const map = new Map<string, IStashEntry>()
+    const map = new Map<string, IStashEntry[]>()
     const stash = await getStashes(this.repository)
 
     for (const entry of stash.desktopEntries) {
-      // we only want the first entry we find for each branch,
-      // so we skip all subsequent ones
-      if (!map.has(entry.branchName)) {
-        const existing = this._desktopStashEntries.get(entry.branchName)
+      const branchName = entry.branchName
 
-        // If we've already loaded the files for this stash there's
-        // no point in us doing it again. We know the contents haven't
-        // changed since the SHA is the same.
-        if (existing !== undefined && existing.stashSha === entry.stashSha) {
-          map.set(entry.branchName, { ...entry, files: existing.files })
-        } else {
-          map.set(entry.branchName, entry)
-        }
+      if (!map.has(branchName)) {
+        map.set(branchName, [])
+      }
+
+      const existingEntries = this._desktopStashEntries.get(branchName) || []
+      const existingEntry = existingEntries.find(
+        e => e.stashSha === entry.stashSha
+      )
+
+      // If we've already loaded the files for this stash there's
+      // no point in us doing it again. We know the contents haven't
+      // changed since the SHA is the same.
+      if (existingEntry !== undefined) {
+        map.get(branchName)?.push({ ...entry, files: existingEntry.files })
+      } else {
+        map.get(branchName)?.push(entry)
       }
     }
 
@@ -1342,20 +1484,23 @@ export class GitStore extends BaseStore {
     this._stashEntryCount = stash.stashEntryCount
     this.emitUpdate()
 
-    this.loadFilesForCurrentStashEntry()
+    this.loadFilesForCurrentStashEntries()
   }
 
   /**
-   * A GitHub Desktop created stash entries for the current branch or
-   * null if no entry exists
+   * GitHub Desktop created stash entries for the current branch or
+   * an empty array if no entries exist
    */
-  public get currentBranchStashEntry() {
+  public get currentBranchStashEntries(): ReadonlyArray<IStashEntry> {
     return this._tip && this._tip.kind === TipState.Valid
-      ? this._desktopStashEntries.get(this._tip.branch.name) || null
-      : null
+      ? this._desktopStashEntries.get(this._tip.branch.name) || []
+      : []
   }
 
-  public get desktopStashEntries(): ReadonlyMap<string, IStashEntry> {
+  public get desktopStashEntries(): ReadonlyMap<
+    string,
+    ReadonlyArray<IStashEntry>
+  > {
     return this._desktopStashEntries
   }
 
@@ -1366,48 +1511,70 @@ export class GitStore extends BaseStore {
 
   /** The number of stash entries created by Desktop */
   public get desktopStashEntryCount(): number {
-    return this._desktopStashEntries.size
+    let count = 0
+    for (const entries of this._desktopStashEntries.values()) {
+      count += entries.length
+    }
+    return count
   }
 
   /**
-   * Updates the latest stash entry with a list of files that it changes
+   * Updates the stash entries with a list of files that it changes
    */
-  private async loadFilesForCurrentStashEntry() {
-    const stashEntry = this.currentBranchStashEntry
+  private loadFilesForCurrentStashEntries() {
+    for (const stashEntry of this.currentBranchStashEntries) {
+      this.loadFilesForCurrentStashEntry(stashEntry)
+    }
+  }
 
-    if (
-      !stashEntry ||
-      stashEntry.files.kind !== StashedChangesLoadStates.NotLoaded
-    ) {
+  private async loadFilesForCurrentStashEntry(stashEntry: IStashEntry) {
+    if (stashEntry.files.kind !== StashedChangesLoadStates.NotLoaded) {
       return
     }
 
     const { branchName } = stashEntry
 
-    this._desktopStashEntries.set(branchName, {
-      ...stashEntry,
-      files: { kind: StashedChangesLoadStates.Loading },
-    })
+    // Update the specific stash entry in the array to show it's loading
+    const updatedEntries: IStashEntry[] = this.currentBranchStashEntries.map(
+      entry =>
+        entry.stashSha === stashEntry.stashSha
+          ? { ...entry, files: { kind: StashedChangesLoadStates.Loading } }
+          : entry
+    )
+    this._desktopStashEntries.set(branchName, updatedEntries)
     this.emitUpdate()
 
     const files = await getStashedFiles(this.repository, stashEntry.stashSha)
 
     // It's possible that we've refreshed the list of stash entries since we
-    // started getStashedFiles. Load the latest entry for the branch and make
+    // started getStashedFiles. Load the latest entries for the branch and make
     // sure the SHAs match up.
-    const currentEntry = this._desktopStashEntries.get(branchName)
+    const currentEntries = this._desktopStashEntries.get(branchName)
 
-    if (!currentEntry || currentEntry.stashSha !== stashEntry.stashSha) {
+    if (!currentEntries) {
       return
     }
 
-    this._desktopStashEntries.set(branchName, {
-      ...currentEntry,
-      files: {
-        kind: StashedChangesLoadStates.Loaded,
-        files,
-      },
-    })
+    const currentEntry = currentEntries.find(
+      e => e.stashSha === stashEntry.stashSha
+    )
+    if (!currentEntry) {
+      return
+    }
+
+    // Update only the specific stash entry with loaded files
+    const finalEntries = currentEntries.map(entry =>
+      entry.stashSha === stashEntry.stashSha
+        ? {
+            ...entry,
+            files: {
+              kind: StashedChangesLoadStates.Loaded,
+              files,
+            },
+          }
+        : entry
+    )
+    this._desktopStashEntries.set(branchName, finalEntries)
     this.emitUpdate()
   }
 
@@ -1480,10 +1647,7 @@ export class GitStore extends BaseStore {
       parent.cloneURL
     )
 
-    this._upstreamRemote =
-      (await this.performFailableOperation(() =>
-        addRemote(this.repository, UpstreamRemoteName, url)
-      )) ?? null
+    await this.ensureUpstreamRemoteURL(url)
   }
 
   /**
@@ -1496,6 +1660,7 @@ export class GitStore extends BaseStore {
     await this.performFailableOperation(async () => {
       try {
         await addRemote(this.repository, UpstreamRemoteName, remoteUrl)
+        this._upstreamRemote = { url: remoteUrl, name: UpstreamRemoteName }
       } catch (e) {
         if (
           e instanceof DugiteError &&
@@ -1503,7 +1668,9 @@ export class GitStore extends BaseStore {
         ) {
           // update upstream remote if it already exists
           await setRemoteURL(this.repository, UpstreamRemoteName, remoteUrl)
+          this._upstreamRemote = { url: remoteUrl, name: UpstreamRemoteName }
         } else {
+          this._upstreamRemote = null
           throw e
         }
       }
@@ -1682,16 +1849,48 @@ export class GitStore extends BaseStore {
       (await this.performFailableOperation(() =>
         setRemoteURL(this.repository, name, url)
       )) === true
+
+    // Reset memoization of getRemotes.
+    if (wasSuccessful) {
+      await memoizedGetRemotesFromPath.apply({}, [''])
+    }
     await this.loadRemotes()
 
     this.emitUpdate()
     return wasSuccessful
   }
 
+  /** Adds a new remote with the given name and URL. */
+  public async addRemote(name: string, url: string): Promise<void> {
+    await this.performFailableOperation(() =>
+      addRemote(this.repository, name, url)
+    )
+
+    // Reset memoization of getRemotes.
+    await memoizedGetRemotesFromPath.apply({}, [''])
+    await this.loadRemotes()
+
+    this.emitUpdate()
+  }
+
+  /** Removes the remote that matches the given name. */
+  public async removeRemote(name: string): Promise<void> {
+    await this.performFailableOperation(() =>
+      removeRemote(this.repository, name)
+    )
+
+    // Reset memoization of getRemotes.
+    await memoizedGetRemotesFromPath.apply({}, [''])
+    await this.loadRemotes()
+
+    this.emitUpdate()
+  }
+
   public async discardChanges(
     files: ReadonlyArray<WorkingDirectoryFileChange>,
     moveToTrash: boolean = true,
-    askForConfirmationOnDiscardChangesPermanently: boolean = false
+    askForConfirmationOnDiscardChangesPermanently: boolean = false,
+    cleanUntracked: boolean = false
   ): Promise<void> {
     const pathsToCheckout = new Array<string>()
     const pathsToReset = new Array<string>()
@@ -1792,6 +1991,12 @@ export class GitStore extends BaseStore {
       )
       await checkoutIndex(this.repository, necessaryPathsToCheckout)
     })
+
+    if (cleanUntracked) {
+      await this.performFailableOperation(() =>
+        cleanUntrackedFiles(this.repository)
+      )
+    }
   }
 
   public async discardChangesFromSelection(
@@ -1812,6 +2017,19 @@ export class GitStore extends BaseStore {
   ): Promise<void> {
     await this.performFailableOperation(() =>
       revertCommit(repository, commit, this.currentRemote, progressCallback)
+    )
+
+    this.emitUpdate()
+  }
+
+  /** Reverts the given commits, in the order given */
+  public async revertCommits(
+    repository: Repository,
+    commits: ReadonlyArray<Commit>,
+    progressCallback?: (fetchProgress: IRevertProgress) => void
+  ): Promise<void> {
+    await this.performFailableOperation(() =>
+      revertCommits(repository, commits, this.currentRemote, progressCallback)
     )
 
     this.emitUpdate()

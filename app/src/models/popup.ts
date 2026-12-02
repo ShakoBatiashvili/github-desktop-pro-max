@@ -32,6 +32,7 @@ import { IDeleteWorktreeOptions, WorktreeEntry } from './worktree'
 export enum PopupType {
   RenameBranch = 'RenameBranch',
   DeleteBranch = 'DeleteBranch',
+  DeleteUnusedLocalBranches = 'DeleteUnusedLocalBranches',
   DeleteRemoteBranch = 'DeleteRemoteBranch',
   ConfirmDiscardChanges = 'ConfirmDiscardChanges',
   Preferences = 'Preferences',
@@ -68,9 +69,10 @@ export enum PopupType {
   PushNeedsPull = 'PushNeedsPull',
   ConfirmForcePush = 'ConfirmForcePush',
   StashAndSwitchBranch = 'StashAndSwitchBranch',
-  ConfirmOverwriteStash = 'ConfirmOverwriteStash',
   ConfirmDiscardStash = 'ConfirmDiscardStash',
+  RenameStash = 'RenameStash',
   ConfirmCheckoutCommit = 'ConfirmCheckoutCommit',
+  ConfirmDeletePushedTag = 'ConfirmDeletePushedTag',
   CreateTutorialRepository = 'CreateTutorialRepository',
   ConfirmExitTutorial = 'ConfirmExitTutorial',
   PushRejectedDueToMissingWorkflowScope = 'PushRejectedDueToMissingWorkflowScope',
@@ -83,11 +85,17 @@ export enum PopupType {
   ConfirmDiscardSelection = 'ConfirmDiscardSelection',
   MoveToApplicationsFolder = 'MoveToApplicationsFolder',
   ChangeRepositoryAlias = 'ChangeRepositoryAlias',
+  CreateRepositoryGroup = 'CreateRepositoryGroup',
+  DeleteRepositoryGroup = 'DeleteRepositoryGroup',
+  SnoozeRepository = 'SnoozeRepository',
+  SnoozedRepositories = 'SnoozedRepositories',
   ThankYou = 'ThankYou',
   CommitMessage = 'CommitMessage',
   MultiCommitOperation = 'MultiCommitOperation',
   WarnLocalChangesBeforeUndo = 'WarnLocalChangesBeforeUndo',
+  WarnUndoPushedCommit = 'WarnUndoPushedCommit',
   WarningBeforeReset = 'WarningBeforeReset',
+  WarnResetToPushedCommit = 'WarnResetToPushedCommit',
   InvalidatedToken = 'InvalidatedToken',
   AddSSHHost = 'AddSSHHost',
   SSHKeyPassphrase = 'SSHKeyPassphrase',
@@ -105,6 +113,7 @@ export enum PopupType {
   PullRequestComment = 'PullRequestComment',
   UnknownAuthors = 'UnknownAuthors',
   TestIcons = 'TestIcons',
+  ConfirmRestart = 'ConfirmRestart',
   ConfirmCommitFilteredChanges = 'ConfirmCommitFilteredChanges',
   TestAbout = 'TestAbout',
   TestCLIAction = 'TestCLIAction',
@@ -121,13 +130,20 @@ export enum PopupType {
   AddWorktree = 'AddWorktree',
   RenameWorktree = 'RenameWorktree',
   DeleteWorktree = 'DeleteWorktree',
+  CantDeleteCurrentBranch = 'CantDeleteCurrentBranch',
+  CantDeleteMainBranch = 'CantDeleteMainBranch',
+  CantDeleteCurrentBranchUncommittedChanges = 'CantDeleteCurrentBranchUncommittedChanges',
   EditCopilotBYOKProvider = 'EditCopilotBYOKProvider',
   EditCopilotBYOKModel = 'EditCopilotBYOKModel',
   CopilotUserSettings = 'CopilotUserSettings',
   CopilotCustomProviders = 'CopilotCustomProviders',
   ConfirmDeleteCopilotBYOKProvider = 'ConfirmDeleteCopilotBYOKProvider',
   CopilotConflictResolutionAlwaysNudge = 'CopilotConflictResolutionAlwaysNudge',
+  ManageRemotes = 'ManageRemotes',
+  AddRemote = 'AddRemote',
   DeleteWorktreeFailed = 'DeleteWorktreeFailed',
+  PullBranchDeleted = 'PullBranchDeleted',
+  PushToRemote = 'PushToRemote',
 }
 
 interface IBasePopup {
@@ -153,10 +169,31 @@ export type PopupDetail =
   | { type: PopupType.ManageAccountRepositories; account: Account }
   | { type: PopupType.RenameBranch; repository: Repository; branch: Branch }
   | {
+      type: PopupType.CantDeleteCurrentBranch
+      repository: Repository
+      branchToDelete: Branch
+      blockedByBranch: Branch
+    }
+  | {
+      type: PopupType.CantDeleteMainBranch
+      repository: Repository
+      branchToDelete: Branch
+    }
+  | {
+      type: PopupType.CantDeleteCurrentBranchUncommittedChanges
+      repository: Repository
+      branchToDelete: Branch
+    }
+  | {
       type: PopupType.DeleteBranch
       repository: Repository
       branch: Branch
       existsOnRemote: boolean
+    }
+  | {
+      type: PopupType.DeleteUnusedLocalBranches
+      repository: Repository
+      branches: ReadonlyArray<Branch>
     }
   | {
       type: PopupType.DeleteRemoteBranch
@@ -169,6 +206,7 @@ export type PopupDetail =
       files: ReadonlyArray<WorkingDirectoryFileChange>
       showDiscardChangesSetting?: boolean
       discardingAllChanges?: boolean
+      permanentlyDelete?: boolean
     }
   | {
       type: PopupType.ConfirmDiscardSelection
@@ -213,6 +251,8 @@ export type PopupDetail =
       repository: Repository
       initialName?: string
       targetCommit?: CommitOneLine
+      /** If provided, the new branch is created based on this branch. */
+      baseBranch?: Branch
     }
   | { type: PopupType.SignIn }
   | { type: PopupType.About }
@@ -294,11 +334,7 @@ export type PopupDetail =
       type: PopupType.StashAndSwitchBranch
       repository: Repository
       branchToCheckout: Branch
-    }
-  | {
-      type: PopupType.ConfirmOverwriteStash
-      repository: Repository
-      branchToCheckout: Branch | null
+      onCheckedOut?: () => Promise<void>
     }
   | {
       type: PopupType.ConfirmDiscardStash
@@ -306,9 +342,19 @@ export type PopupDetail =
       stash: IStashEntry
     }
   | {
+      type: PopupType.RenameStash
+      repository: Repository
+      stash: IStashEntry
+    }
+  | {
       type: PopupType.ConfirmCheckoutCommit
       repository: Repository
       commit: CommitOneLine
+    }
+  | {
+      type: PopupType.ConfirmDeletePushedTag
+      repository: Repository
+      tagName: string
     }
   | {
       type: PopupType.CreateTutorialRepository
@@ -359,6 +405,26 @@ export type PopupDetail =
   | { type: PopupType.MoveToApplicationsFolder }
   | { type: PopupType.ChangeRepositoryAlias; repository: Repository }
   | {
+      type: PopupType.CreateRepositoryGroup
+      repositories: ReadonlyArray<Repository>
+
+      /** The ids of the repositories to preselect in the list, if any */
+      preselectedRepositoryIds?: ReadonlyArray<number>
+
+      /**
+       * The name of the existing custom group being edited. When set, the dialog
+       * edits that group instead of creating a new one.
+       */
+      editedGroupName?: string
+    }
+  | {
+      type: PopupType.DeleteRepositoryGroup
+      groupName: string
+      repositories: ReadonlyArray<Repository>
+    }
+  | { type: PopupType.SnoozeRepository; repository: Repository }
+  | { type: PopupType.SnoozedRepositories }
+  | {
       type: PopupType.ThankYou
       userContributions: ReadonlyArray<ReleaseNote>
       friendlyName: string
@@ -386,7 +452,17 @@ export type PopupDetail =
       isWorkingDirectoryClean: boolean
     }
   | {
+      type: PopupType.WarnUndoPushedCommit
+      repository: Repository
+      commit: Commit
+    }
+  | {
       type: PopupType.WarningBeforeReset
+      repository: Repository
+      commit: Commit
+    }
+  | {
+      type: PopupType.WarnResetToPushedCommit
       repository: Repository
       commit: Commit
     }
@@ -489,6 +565,7 @@ export type PopupDetail =
   | {
       type: PopupType.TestIcons
     }
+  | { type: PopupType.ConfirmRestart }
   | {
       type: PopupType.ConfirmCommitFilteredChanges
       onCommitAnyway: () => void
@@ -572,11 +649,31 @@ export type PopupDetail =
       options: IDeleteWorktreeOptions
     }
   | {
+      type: PopupType.ManageRemotes
+      repository: Repository
+    }
+  | {
+      type: PopupType.AddRemote
+      repository: Repository
+      existingRemoteNames: ReadonlyArray<string>
+    }
+  | {
       type: PopupType.DeleteWorktreeFailed
       repository: Repository
       worktreePath: string
       error: Error
       originalWorktree: WorktreeEntry | null
       options: IDeleteWorktreeOptions
+    }
+  | {
+      type: PopupType.PullBranchDeleted
+      repository: Repository
+      /** The name of the branch whose remote branch no longer exists. */
+      branchName: string
+    }
+  | {
+      type: PopupType.PushToRemote
+      repository: Repository
+      remotes: ReadonlyArray<IRemote>
     }
 export type Popup = IBasePopup & PopupDetail

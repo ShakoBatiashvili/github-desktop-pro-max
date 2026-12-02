@@ -84,7 +84,9 @@ describe('authenticated image token resolver', () => {
     const { renderer } = createRenderer()
     const resolver = createAuthenticatedImageTokenResolver(() => renderer)
     const result = resolver.resolveToken('endpoint', 'old-token')
-    resolver.updateAccounts([{ endpoint: 'endpoint', token: 'fresh-token' }])
+    resolver.updateAccounts([
+      { endpoint: 'endpoint', token: 'fresh-token', apiType: 'dotcom' },
+    ])
     resolver.acceptResponse(renderer, 0, 'fresh-token')
     assert.strictEqual(await result, 'fresh-token')
   })

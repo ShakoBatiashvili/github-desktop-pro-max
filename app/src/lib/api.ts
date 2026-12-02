@@ -1,5 +1,12 @@
 import * as URL from 'url'
-import { Account } from '../models/account'
+import { Account, AccountAPIType, UnknownLogin } from '../models/account'
+import {
+  findRegisteredEndpointForHost,
+  getRegisteredApiType,
+  getRegisteredEndpoint,
+  RegisteredApiType,
+  tryGetHost,
+} from './endpoint-api-type-registry'
 import {
   ICopilotCommitMessage,
   parseCopilotCommitMessage,
@@ -13,7 +20,7 @@ import {
   urlWithQueryString,
   getUserAgent,
 } from './http'
-import { GitProtocol } from './remote-parsing'
+import { asHost, GitProtocol, parseRemote } from './remote-parsing'
 import {
   getEndpointVersion,
   isDotCom,
@@ -26,8 +33,11 @@ import {
   suppressCertificateErrorFor,
 } from './suppress-certificate-error'
 import { HttpStatusCode } from './http-status-code'
+import { urlWithoutCredentials } from './trampoline/url-without-credentials'
 import { CopilotError, parseCopilotPaymentRequiredError } from './copilot-error'
 import { BypassReasonType } from '../ui/secret-scanning/bypass-push-protection-dialog'
+import { assertNever } from './fatal-error'
+import { deriveNumericAccountId } from './derive-numeric-account-id'
 
 const envEndpoint = process.env['DESKTOP_GITHUB_DOTCOM_API_ENDPOINT']
 const envHTMLURL = process.env['DESKTOP_GITHUB_DOTCOM_HTML_URL']
@@ -38,11 +48,15 @@ if (envAdditionalCookies !== undefined) {
   document.cookie += '; ' + envAdditionalCookies
 }
 
+export const oauthRedirectUri = __DEV_SECRETS__
+  ? 'https://desktop-plus.org/oauth?dev=1'
+  : 'https://desktop-plus.org/oauth'
+
 type AffiliationFilter =
   | 'owner'
   | 'collaborator'
   | 'organization_member'
-  | 'owner,collabor'
+  | 'owner,collaborator'
   | 'owner,organization_member'
   | 'collaborator,organization_member'
   | 'owner,collaborator,organization_member'
@@ -131,11 +145,61 @@ interface IFetchAllOptions<T> {
 
 const ClientID = process.env.TEST_ENV ? '' : __OAUTH_CLIENT_ID__
 const ClientSecret = process.env.TEST_ENV ? '' : __OAUTH_SECRET__
+const ClientIDBitbucket = process.env.TEST_ENV
+  ? ''
+  : __OAUTH_CLIENT_ID_BITBUCKET__
+const ClientSecretBitbucket = process.env.TEST_ENV
+  ? ''
+  : __OAUTH_SECRET_BITBUCKET__
+const ClientIDGitLab = process.env.TEST_ENV ? '' : __OAUTH_CLIENT_ID_GITLAB__
+const ClientSecretGitLab = process.env.TEST_ENV ? '' : __OAUTH_SECRET_GITLAB__
+const ClientIDCodeberg = process.env.TEST_ENV
+  ? ''
+  : __OAUTH_CLIENT_ID_CODEBERG__
+const ClientSecretCodeberg = process.env.TEST_ENV
+  ? ''
+  : __OAUTH_SECRET_CODEBERG__
+const ClientIDGitea = process.env.TEST_ENV ? '' : __OAUTH_CLIENT_ID_GITEA__
+const ClientSecretGitea = process.env.TEST_ENV ? '' : __OAUTH_SECRET_GITEA__
 
 if (!ClientID || !ClientID.length || !ClientSecret || !ClientSecret.length) {
   log.warn(
     `DESKTOP_OAUTH_CLIENT_ID and/or DESKTOP_OAUTH_CLIENT_SECRET is undefined. You won't be able to authenticate new users.`
   )
+}
+if (!ClientIDBitbucket?.length || !ClientSecretBitbucket?.length) {
+  log.warn(
+    `DESKTOP_OAUTH_CLIENT_ID_BITBUCKET and/or DESKTOP_OAUTH_CLIENT_SECRET_BITBUCKET is undefined. You won't be able to authenticate new users.`
+  )
+}
+if (!ClientIDGitLab?.length || !ClientSecretGitLab?.length) {
+  log.warn(
+    `DESKTOP_OAUTH_CLIENT_ID_GITLAB and/or DESKTOP_OAUTH_CLIENT_SECRET_GITLAB is undefined. You won't be able to authenticate new GitLab users.`
+  )
+}
+if (!ClientIDCodeberg?.length || !ClientSecretCodeberg?.length) {
+  log.warn(
+    `DESKTOP_OAUTH_CLIENT_ID_CODEBERG and/or DESKTOP_OAUTH_CLIENT_SECRET_CODEBERG is undefined. You won't be able to authenticate new Codeberg users.`
+  )
+}
+if (!ClientIDGitea?.length || !ClientSecretGitea?.length) {
+  log.warn(
+    `DESKTOP_OAUTH_CLIENT_ID_GITEA and/or DESKTOP_OAUTH_CLIENT_SECRET_GITEA is undefined. You won't be able to authenticate new Gitea users.`
+  )
+}
+
+const ThirdPartyOAuthApps: Readonly<
+  Record<RegisteredApiType, ReadonlyArray<string | undefined>>
+> = {
+  bitbucket: [ClientIDBitbucket, ClientSecretBitbucket],
+  gitlab: [ClientIDGitLab, ClientSecretGitLab],
+  forgejo: [ClientIDCodeberg, ClientSecretCodeberg],
+  gitea: [ClientIDGitea, ClientSecretGitea],
+}
+
+export function getThirdPartyOAuthApp(apiType: RegisteredApiType) {
+  const [clientId, clientSecret] = ThirdPartyOAuthApps[apiType]
+  return { clientId: clientId ?? '', clientSecret: clientSecret ?? '' }
 }
 
 export type GitHubAccountType = 'User' | 'Organization'
@@ -147,17 +211,52 @@ const oauthScopes = ['repo', 'user', 'workflow']
  * Information about a repository as returned by the GitHub API.
  */
 export interface IAPIRepository {
+  // blank if unknown
   readonly clone_url: string
   readonly ssh_url: string
   readonly html_url: string
   readonly name: string
   readonly owner: IAPIIdentity
-  readonly private: boolean
+  readonly private: boolean | null // null if unknown
   readonly fork: boolean
   readonly default_branch: string
   readonly pushed_at: string
   readonly has_issues: boolean
   readonly archived: boolean
+}
+export interface IBitbucketAPIRepositorySummary {
+  readonly uuid: string
+  readonly full_name: string
+  readonly name: string // Display name
+  readonly links: {
+    readonly html: {
+      readonly href: string
+    }
+  }
+}
+function summaryToIAPIRepositoryFromBitbucket(
+  repo: IBitbucketAPIRepositorySummary
+): IAPIRepository {
+  const [owner, name] = repo.full_name.split('/')
+  return {
+    clone_url: `https://bitbucket.org/${repo.full_name}.git`,
+    ssh_url: `git@bitbucket.org:${repo.full_name}.git`,
+    html_url: repo.links.html.href,
+    name,
+    owner: {
+      id: 0,
+      login: owner,
+      avatar_url: '',
+      html_url: '',
+      type: 'User',
+    },
+    private: null,
+    fork: false,
+    default_branch: '',
+    pushed_at: '',
+    has_issues: false,
+    archived: false,
+  }
 }
 
 /** Information needed to clone a repository. */
@@ -205,6 +304,67 @@ export interface IAPIFullRepository extends IAPIRepository {
    */
   readonly permissions?: IAPIRepositoryPermissions
 }
+export interface IBitbucketAPIRepository
+  extends IBitbucketAPIRepositorySummary {
+  readonly slug: string // URL (for API calls)
+  readonly owner: IBitbucketAPIIdentity
+  readonly is_private: boolean
+  readonly parent?: IBitbucketAPIRepository
+  readonly has_issues: boolean
+  readonly updated_on: string
+  readonly mainbranch: {
+    readonly name: string
+  }
+  readonly links: {
+    readonly html: {
+      readonly href: string
+    }
+    readonly clone: ReadonlyArray<{
+      readonly name: string
+      readonly href: string
+    }>
+  }
+}
+function toIAPIRepositoryFromBitbucket(
+  repo: IBitbucketAPIRepository
+): IAPIRepository {
+  const sshUrl =
+    repo.links.clone.filter(c => c.name === 'ssh')[0]?.href ||
+    `git@bitbucket.org:${repo.full_name}.git`
+  const httpsLink = repo.links.clone.find(c => c.name === 'https')?.href
+  const httpsUrl = httpsLink
+    ? urlWithoutCredentials(httpsLink)
+    : `https://bitbucket.org/${repo.full_name}.git`
+  return {
+    clone_url: httpsUrl,
+    ssh_url: sshUrl,
+    html_url: repo.links.html.href,
+    name: repo.slug,
+    owner: toIAPIIdentityFromBitbucket(repo.owner),
+    private: repo.is_private,
+    fork: false,
+    default_branch: repo.mainbranch?.name,
+    pushed_at: repo.updated_on,
+    has_issues: repo.has_issues,
+    archived: false,
+  }
+}
+function toIAPIFullRepositoryFromBitbucket(
+  repo: IBitbucketAPIRepository
+): IAPIFullRepository {
+  return {
+    ...toIAPIRepositoryFromBitbucket(repo),
+    parent: repo.parent
+      ? toIAPIRepositoryFromBitbucket(repo.parent)
+      : undefined,
+    permissions: {
+      // Let's be optimistic
+      admin: true,
+      push: true,
+      pull: true,
+    },
+  }
+}
 
 /*
  * Information about how the user is permitted to interact with a repository.
@@ -248,6 +408,30 @@ export interface IAPIIdentity {
   readonly html_url: string
   readonly type: GitHubAccountType
 }
+export interface IBitbucketAPIIdentity {
+  readonly uuid: string
+  readonly display_name: string
+  readonly username: string
+  readonly links: {
+    readonly avatar: {
+      readonly href: string
+    }
+    readonly html: {
+      readonly href: string
+    }
+  }
+}
+function toIAPIIdentityFromBitbucket(
+  identity: IBitbucketAPIIdentity
+): IAPIIdentity {
+  return {
+    id: 0,
+    login: identity.display_name,
+    avatar_url: identity.links.avatar.href,
+    html_url: identity.links.html.href,
+    type: 'User',
+  }
+}
 
 /**
  * Complete identity details returned in some situations by the GitHub API.
@@ -279,6 +463,19 @@ interface IAPIFullIdentity {
     readonly name: string
   }
 }
+function toIAPIFullIdentityFromBitbucket(
+  identity: IBitbucketAPIIdentity
+): IAPIFullIdentity {
+  return {
+    id: deriveNumericAccountId(identity.username),
+    login: identity.username,
+    avatar_url: identity.links.avatar.href,
+    html_url: identity.links.html.href,
+    name: identity.display_name,
+    email: null,
+    type: 'User',
+  }
+}
 
 /** The users we get from the mentionables endpoint. */
 export interface IAPIMentionableUser {
@@ -305,6 +502,19 @@ export interface IAPIMentionableUser {
    * a real name for their public profile.
    */
   readonly name: string | null
+}
+interface IBitbucketApiWorkspaceMembership {
+  user: IBitbucketAPIIdentity
+}
+function toIAPIMentionableUserFromBitbucket(
+  member: IBitbucketApiWorkspaceMembership
+): IAPIMentionableUser {
+  return {
+    avatar_url: member.user.links.avatar.href,
+    email: null,
+    login: member.user.display_name,
+    name: member.user.display_name,
+  }
 }
 
 /** The response we get from the desktop_internal/features endpoint. */
@@ -334,6 +544,19 @@ export interface IAPIEmail {
   readonly primary: boolean
   readonly visibility: EmailVisibility
 }
+export interface IBitbucketAPIEmail {
+  readonly email: string
+  readonly is_primary: boolean
+  readonly is_confirmed: boolean
+}
+function toIAPIEmailFromBitbucket(email: IBitbucketAPIEmail): IAPIEmail {
+  return {
+    email: email.email,
+    verified: email.is_confirmed,
+    primary: email.is_primary,
+    visibility: 'public',
+  }
+}
 
 /** Information about an issue as returned by the GitHub API. */
 export interface IAPIIssue {
@@ -345,6 +568,23 @@ export interface IAPIIssue {
 
 /** The combined state of a ref. */
 export type APIRefState = 'failure' | 'pending' | 'success' | 'error'
+export type BitbucketAPIRefState =
+  | 'FAILED'
+  | 'INPROGRESS'
+  | 'STOPPED'
+  | 'SUCCESSFUL'
+export type GitLabAPIPipelineStatus =
+  | 'created'
+  | 'waiting_for_resource'
+  | 'preparing'
+  | 'pending'
+  | 'running'
+  | 'success'
+  | 'failed'
+  | 'canceled'
+  | 'skipped'
+  | 'manual'
+  | 'scheduled'
 
 /** The overall status of a check run */
 export enum APICheckStatus {
@@ -376,6 +616,36 @@ export interface IAPIRefStatusItem {
   readonly context: string
   readonly id: number
 }
+export interface IBitbucketAPICommitStatus {
+  readonly state: BitbucketAPIRefState
+  readonly url: string
+  readonly description: string
+  readonly name: string
+}
+function toIAPIRefStatusItemFromBitbucket(
+  id: number,
+  status: IBitbucketAPICommitStatus
+): IAPIRefStatusItem {
+  return {
+    state: mapRefStateFromBitbucket(status.state),
+    target_url: status.url,
+    description: status.description,
+    context: status.name,
+    id,
+  }
+}
+function mapRefStateFromBitbucket(state: BitbucketAPIRefState): APIRefState {
+  switch (state) {
+    case 'FAILED':
+      return 'failure'
+    case 'INPROGRESS':
+      return 'pending'
+    case 'STOPPED':
+      return 'error'
+    case 'SUCCESSFUL':
+      return 'success'
+  }
+}
 
 /** The API response to a ref status request. */
 export interface IAPIRefStatus {
@@ -396,6 +666,81 @@ export interface IAPIRefCheckRun {
   readonly started_at: string
   readonly html_url: string
   readonly pull_requests: ReadonlyArray<IAPIPullRequest>
+}
+export interface IGitLabAPIPipelineStatus {
+  readonly status: GitLabAPIPipelineStatus
+  readonly web_url: string
+  readonly id: number
+  readonly iid: number
+  readonly source: string
+  readonly sha: string
+  readonly ref: string
+  readonly created_at: string
+  readonly updated_at: string
+}
+function toIAPIRefCheckRunFromGitLab(
+  pipelineStatus: IGitLabAPIPipelineStatus
+): IAPIRefCheckRun {
+  return {
+    id: pipelineStatus.id,
+    url: pipelineStatus.web_url,
+    status: toAPICheckStatusFromGitLab(pipelineStatus.status),
+    conclusion: toAPICheckConclusionFromGitLab(pipelineStatus.status),
+    name: `${pipelineStatus.source}: ${pipelineStatus.ref}`,
+    check_suite: {
+      id: pipelineStatus.id,
+    },
+    app: {
+      name: 'Pipelines',
+    },
+    completed_at: pipelineStatus.updated_at,
+    started_at: pipelineStatus.created_at,
+    html_url: pipelineStatus.web_url,
+    pull_requests: [],
+  }
+}
+function toAPICheckStatusFromGitLab(
+  status: GitLabAPIPipelineStatus
+): APICheckStatus {
+  switch (status) {
+    case 'created':
+    case 'waiting_for_resource':
+    case 'preparing':
+    case 'pending':
+    case 'scheduled':
+      return APICheckStatus.Queued
+    case 'running':
+      return APICheckStatus.InProgress
+    case 'manual':
+    case 'success':
+    case 'failed':
+    case 'canceled':
+    case 'skipped':
+      return APICheckStatus.Completed
+  }
+}
+function toAPICheckConclusionFromGitLab(
+  status: GitLabAPIPipelineStatus
+): APICheckConclusion | null {
+  switch (status) {
+    case 'created':
+    case 'waiting_for_resource':
+    case 'preparing':
+    case 'pending':
+    case 'scheduled':
+    case 'running':
+      return null
+    case 'manual':
+      return APICheckConclusion.ActionRequired
+    case 'success':
+      return APICheckConclusion.Success
+    case 'failed':
+      return APICheckConclusion.Failure
+    case 'canceled':
+      return APICheckConclusion.Canceled
+    case 'skipped':
+      return APICheckConclusion.Skipped
+  }
 }
 
 // NB. Only partially mapped
@@ -527,6 +872,11 @@ export interface IAPIBranch {
   readonly protected: boolean
 }
 
+interface IForgejoAPIBranch {
+  readonly name: string
+  readonly protected: boolean
+}
+
 /** Repository rule information returned by the GitHub API */
 export interface IAPIRepoRule {
   /**
@@ -631,6 +981,24 @@ interface IAPIPullRequestRef {
    */
   readonly repo: IAPIRepository | null
 }
+interface IBitbucketAPIPullRequestRef {
+  readonly branch: {
+    readonly name: string
+  }
+  readonly commit: {
+    readonly hash: string
+  } | null
+  readonly repository: IBitbucketAPIRepositorySummary
+}
+function toIAPIPullRequestRefFromBitbucket(
+  ref: IBitbucketAPIPullRequestRef
+): IAPIPullRequestRef {
+  return {
+    ref: ref.branch.name,
+    sha: ref.commit?.hash ?? '',
+    repo: summaryToIAPIRepositoryFromBitbucket(ref.repository),
+  }
+}
 
 /** Information about a pull request as returned by the GitHub API. */
 export interface IAPIPullRequest {
@@ -644,6 +1012,450 @@ export interface IAPIPullRequest {
   readonly body: string
   readonly state: 'open' | 'closed'
   readonly draft?: boolean
+}
+interface IBitbucketAPIPullRequest {
+  readonly id: number
+  readonly title: string
+  readonly created_on: string
+  readonly updated_on: string
+  readonly author: IBitbucketAPIIdentity
+  readonly source: IBitbucketAPIPullRequestRef
+  readonly destination: IBitbucketAPIPullRequestRef
+  readonly description: string
+  readonly state: 'OPEN' | 'MERGED' | 'DECLINED'
+  readonly type: 'pullrequest'
+}
+function toIAPIPullRequestFromBitbucket(
+  pr: IBitbucketAPIPullRequest
+): IAPIPullRequest {
+  return {
+    number: pr.id,
+    title: pr.title,
+    created_at: pr.created_on,
+    updated_at: pr.updated_on,
+    user: toIAPIIdentityFromBitbucket(pr.author),
+    head: toIAPIPullRequestRefFromBitbucket(pr.source),
+    base: toIAPIPullRequestRefFromBitbucket(pr.destination),
+    body: pr.description,
+    state: pr.state === 'OPEN' ? 'open' : 'closed',
+  }
+}
+
+// GitLab API Interfaces
+export interface IGitLabAPIIdentity {
+  readonly id: number
+  readonly username: string
+  readonly name: string
+  readonly avatar_url: string
+  readonly web_url: string
+}
+function toIAPIIdentityFromGitLab(identity: IGitLabAPIIdentity): IAPIIdentity {
+  return {
+    id: identity.id,
+    login: identity.username,
+    avatar_url: identity.avatar_url,
+    html_url: identity.web_url,
+    type: 'User',
+  }
+}
+function toIAPIFullIdentityFromGitLab(
+  identity: IGitLabAPIIdentity
+): IAPIFullIdentity {
+  return {
+    id: identity.id,
+    login: identity.username,
+    avatar_url: identity.avatar_url,
+    html_url: identity.web_url,
+    name: identity.name,
+    email: null,
+    type: 'User',
+  }
+}
+
+export interface IGitLabAPIEmail {
+  readonly email: string
+  readonly confirmed_at: string | null
+}
+function toIAPIEmailFromGitLab(
+  email: IGitLabAPIEmail,
+  index: number
+): IAPIEmail {
+  return {
+    email: email.email,
+    verified: email.confirmed_at !== null,
+    primary: index === 0,
+    visibility: 'public',
+  }
+}
+
+export interface IGitLabAPIRepository {
+  readonly id: number
+  readonly name: string
+  readonly path: string
+  readonly path_with_namespace: string
+  readonly web_url: string
+  readonly ssh_url_to_repo: string
+  readonly http_url_to_repo: string
+  readonly namespace: {
+    readonly kind: string
+    readonly path: string
+    readonly full_path: string
+  }
+  readonly owner?: IGitLabAPIIdentity
+  readonly visibility: 'private' | 'internal' | 'public'
+  readonly default_branch: string
+  readonly last_activity_at: string
+  readonly issues_enabled: boolean
+  readonly archived: boolean
+  readonly forked_from_project?: IGitLabAPIRepository
+}
+function toIAPIRepositoryFromGitLab(
+  repo: IGitLabAPIRepository
+): IAPIRepository {
+  const ownerLogin = repo.path_with_namespace.split('/').slice(0, -1).join('/')
+  return {
+    clone_url: repo.http_url_to_repo,
+    ssh_url: repo.ssh_url_to_repo,
+    html_url: repo.web_url,
+    name: repo.path,
+    owner: {
+      id: repo.owner?.id ?? 0,
+      login: ownerLogin,
+      avatar_url: repo.owner?.avatar_url ?? '',
+      html_url: repo.owner?.web_url ?? '',
+      type: 'User',
+    },
+    private: repo.visibility === 'private',
+    fork: !!repo.forked_from_project,
+    default_branch: repo.default_branch,
+    pushed_at: repo.last_activity_at,
+    has_issues: repo.issues_enabled,
+    archived: repo.archived,
+  }
+}
+function toIAPIFullRepositoryFromGitLab(
+  repo: IGitLabAPIRepository
+): IAPIFullRepository {
+  return {
+    ...toIAPIRepositoryFromGitLab(repo),
+    parent: repo.forked_from_project
+      ? toIAPIRepositoryFromGitLab(repo.forked_from_project)
+      : undefined,
+    permissions: {
+      admin: true,
+      push: true,
+      pull: true,
+    },
+  }
+}
+
+interface IGitLabAPIMergeRequest {
+  readonly iid: number
+  readonly title: string
+  readonly description: string
+  readonly state: 'opened' | 'closed' | 'locked' | 'merged'
+  readonly created_at: string
+  readonly updated_at: string
+  readonly author: IGitLabAPIIdentity
+  readonly source_branch: string
+  readonly target_branch: string
+  readonly source_project_id: number
+  readonly target_project_id: number
+  readonly sha: string
+  readonly draft: boolean
+  readonly web_url: string
+}
+function toIAPIPullRequestFromGitLab(
+  mr: IGitLabAPIMergeRequest,
+  sourceRepo: IGitLabAPIRepository | null,
+  targetRepo: IGitLabAPIRepository | null
+): IAPIPullRequest {
+  return {
+    number: mr.iid,
+    title: mr.title,
+    created_at: mr.created_at,
+    updated_at: mr.updated_at,
+    user: toIAPIIdentityFromGitLab(mr.author),
+    head: {
+      ref: mr.source_branch,
+      sha: mr.sha,
+      repo: sourceRepo ? toIAPIFullRepositoryFromGitLab(sourceRepo) : null,
+    },
+    base: {
+      ref: mr.target_branch,
+      sha: mr.sha,
+      repo: targetRepo ? toIAPIFullRepositoryFromGitLab(targetRepo) : null,
+    },
+    body: mr.description,
+    state: mr.state === 'opened' ? 'open' : 'closed',
+    draft: mr.draft,
+  }
+}
+
+export interface IGitLabAPIIssue {
+  readonly iid: number
+  readonly title: string
+  readonly state: 'opened' | 'closed'
+  readonly updated_at: string
+}
+function toIAPIIssueFromGitLab(issue: IGitLabAPIIssue): IAPIIssue {
+  return {
+    number: issue.iid,
+    title: issue.title,
+    state: issue.state === 'opened' ? 'open' : 'closed',
+    updated_at: issue.updated_at,
+  }
+}
+
+export interface IGitLabAPIProjectMember {
+  readonly id: number
+  readonly username: string
+  readonly name: string
+  readonly avatar_url: string
+  readonly web_url: string
+}
+function toIAPIMentionableUserFromGitLab(
+  member: IGitLabAPIProjectMember
+): IAPIMentionableUser {
+  return {
+    avatar_url: member.avatar_url,
+    email: null,
+    login: member.username,
+    name: member.name,
+  }
+}
+
+interface IForgejoAPIIdentity {
+  readonly id: number
+  readonly login: string
+  readonly full_name: string
+  readonly avatar_url: string
+  readonly html_url: string
+  readonly email: string
+}
+function toIAPIIdentityFromForgejo(
+  identity: IForgejoAPIIdentity
+): IAPIIdentity {
+  return {
+    id: identity.id,
+    login: identity.login,
+    avatar_url: identity.avatar_url,
+    html_url: identity.html_url,
+    type: 'User',
+  }
+}
+function toIAPIFullIdentityFromForgejo(
+  identity: IForgejoAPIIdentity
+): IAPIFullIdentity {
+  return {
+    id: identity.id,
+    login: identity.login,
+    avatar_url: identity.avatar_url,
+    html_url: identity.html_url,
+    name: identity.full_name || null,
+    email: identity.email || null,
+    type: 'User',
+  }
+}
+
+interface IForgejoAPIEmail {
+  readonly email: string
+  readonly verified: boolean
+  readonly primary: boolean
+}
+function toIAPIEmailFromForgejo(email: IForgejoAPIEmail): IAPIEmail {
+  return {
+    email: email.email,
+    verified: email.verified,
+    primary: email.primary,
+    visibility: 'public',
+  }
+}
+
+interface IForgejoAPIOrganization {
+  readonly id: number
+  readonly name: string
+  readonly username: string
+  readonly avatar_url: string
+}
+function toIAPIOrganizationFromForgejo(
+  org: IForgejoAPIOrganization
+): IAPIOrganization {
+  return {
+    id: org.id,
+    url: '',
+    login: org.username || org.name,
+    avatar_url: org.avatar_url,
+  }
+}
+
+interface IForgejoAPIRepository {
+  readonly name: string
+  readonly html_url: string
+  readonly ssh_url: string
+  readonly clone_url: string
+  readonly owner: IForgejoAPIIdentity
+  readonly private: boolean
+  readonly fork: boolean
+  readonly default_branch: string
+  readonly updated_at: string
+  readonly has_issues: boolean
+  readonly archived: boolean
+  readonly parent: IForgejoAPIRepository | null
+  readonly permissions?: {
+    readonly admin: boolean
+    readonly push: boolean
+    readonly pull: boolean
+  }
+}
+function toIAPIRepositoryFromForgejo(
+  repo: IForgejoAPIRepository
+): IAPIRepository {
+  return {
+    clone_url: repo.clone_url,
+    ssh_url: repo.ssh_url,
+    html_url: repo.html_url,
+    name: repo.name,
+    owner: toIAPIIdentityFromForgejo(repo.owner),
+    private: repo.private,
+    fork: repo.fork,
+    default_branch: repo.default_branch,
+    pushed_at: repo.updated_at,
+    has_issues: repo.has_issues,
+    archived: repo.archived,
+  }
+}
+function toIAPIFullRepositoryFromForgejo(
+  repo: IForgejoAPIRepository
+): IAPIFullRepository {
+  return {
+    ...toIAPIRepositoryFromForgejo(repo),
+    parent: repo.parent ? toIAPIRepositoryFromForgejo(repo.parent) : undefined,
+    permissions: repo.permissions ?? { admin: true, push: true, pull: true },
+  }
+}
+
+interface IForgejoAPIPullRequestRef {
+  readonly ref: string
+  readonly sha: string
+  readonly repo: IForgejoAPIRepository | null
+}
+function toIAPIPullRequestRefFromForgejo(
+  ref: IForgejoAPIPullRequestRef
+): IAPIPullRequestRef {
+  return {
+    ref: ref.ref,
+    sha: ref.sha,
+    repo: ref.repo ? toIAPIRepositoryFromForgejo(ref.repo) : null,
+  }
+}
+interface IForgejoAPIPullRequest {
+  readonly number: number
+  readonly title: string
+  readonly body: string
+  readonly state: 'open' | 'closed'
+  readonly created_at: string
+  readonly updated_at: string
+  readonly user: IForgejoAPIIdentity
+  readonly head: IForgejoAPIPullRequestRef
+  readonly base: IForgejoAPIPullRequestRef
+  readonly draft: boolean
+}
+function toIAPIPullRequestFromForgejo(
+  pr: IForgejoAPIPullRequest
+): IAPIPullRequest {
+  return {
+    number: pr.number,
+    title: pr.title,
+    created_at: pr.created_at,
+    updated_at: pr.updated_at,
+    user: toIAPIIdentityFromForgejo(pr.user),
+    head: toIAPIPullRequestRefFromForgejo(pr.head),
+    base: toIAPIPullRequestRefFromForgejo(pr.base),
+    body: pr.body,
+    state: pr.state,
+    draft: pr.draft,
+  }
+}
+
+interface IForgejoAPIIssue {
+  readonly number: number
+  readonly title: string
+  readonly state: 'open' | 'closed'
+  readonly updated_at: string
+}
+function toIAPIIssueFromForgejo(issue: IForgejoAPIIssue): IAPIIssue {
+  return {
+    number: issue.number,
+    title: issue.title,
+    state: issue.state,
+    updated_at: issue.updated_at,
+  }
+}
+
+type ForgejoAPIStatusState =
+  | 'pending'
+  | 'success'
+  | 'error'
+  | 'failure'
+  | 'warning'
+interface IForgejoAPICommitStatus {
+  readonly id: number
+  readonly status: ForgejoAPIStatusState
+  readonly target_url: string | null
+  readonly description: string
+  readonly context: string
+  readonly created_at: string
+  readonly updated_at: string
+}
+interface IForgejoAPICombinedStatus {
+  readonly state: ForgejoAPIStatusState
+  readonly total_count: number
+  readonly statuses: ReadonlyArray<IForgejoAPICommitStatus> | null
+}
+function toIAPIRefStatusItemFromForgejo(
+  status: IForgejoAPICommitStatus,
+  endpoint: string
+): IAPIRefStatusItem {
+  return {
+    state: mapRefStateFromForgejo(status.status),
+    target_url: toForgejoAbsoluteURL(status.target_url, endpoint),
+    description: status.description,
+    context: status.context,
+    id: status.id,
+  }
+}
+function mapRefStateFromForgejo(state: ForgejoAPIStatusState): APIRefState {
+  switch (state) {
+    case 'pending':
+      return 'pending'
+    case 'success':
+      return 'success'
+    case 'error':
+      return 'error'
+    case 'failure':
+      return 'failure'
+    case 'warning':
+      return 'success'
+    default:
+      return 'pending'
+  }
+}
+function toForgejoAbsoluteURL(
+  url: string | null,
+  endpoint: string
+): string | null {
+  if (!url) {
+    return null
+  }
+  try {
+    // Statuses reported by Forgejo Actions use a target_url that is relative
+    // to the instance root (e.g. /owner/repo/actions/runs/123)
+    const host = new window.URL(endpoint).host
+    return new window.URL(url, `https://${host}`).toString()
+  } catch {
+    return null
+  }
 }
 
 /** Information about a pull request review as returned by the GitHub API. */
@@ -747,7 +1559,12 @@ function getNextPagePathFromLink(response: Response): string | null {
  * that obviously took 32 requests. With this new regime it
  * would take 7.
  */
-export function getNextPagePathWithIncreasingPageSize(response: Response) {
+export function getNextPagePathWithIncreasingPageSize(
+  response: Response,
+  perPageParamName: string,
+  pageParamName: string,
+  maxResults: number
+) {
   const nextPath = getNextPagePathFromLink(response)
 
   if (!nextPath) {
@@ -755,9 +1572,9 @@ export function getNextPagePathWithIncreasingPageSize(response: Response) {
   }
 
   const { pathname, query } = URL.parse(nextPath, true)
-  const { per_page, page } = query
+  const { [perPageParamName]: perPage, [pageParamName]: page } = query
 
-  const pageSize = typeof per_page === 'string' ? parseInt(per_page, 10) : NaN
+  const pageSize = typeof perPage === 'string' ? parseInt(perPage, 10) : NaN
   const pageNumber = typeof page === 'string' ? parseInt(page, 10) : NaN
 
   if (!pageSize || !pageNumber) {
@@ -771,16 +1588,16 @@ export function getNextPagePathWithIncreasingPageSize(response: Response) {
   // Number of received items thus far
   const received = currentPage * pageSize
 
-  // Can't go above 100, that's the max the API will allow.
-  const nextPageSize = Math.min(100, pageSize * 2)
+  // Can't go above maxResults, that's the max the API will allow.
+  const nextPageSize = Math.min(maxResults, pageSize * 2)
 
   // Have we received exactly the amount of items
   // such that doubling the page size and loading the
   // second page would seamlessly fit? No sense going
   // above 100 since that's the max the API supports
   if (pageSize !== nextPageSize && received % nextPageSize === 0) {
-    query.per_page = `${nextPageSize}`
-    query.page = `${received / nextPageSize + 1}`
+    query[perPageParamName] = `${nextPageSize}`
+    query[pageParamName] = `${received / nextPageSize + 1}`
     return URL.format({ pathname, query })
   }
 
@@ -814,19 +1631,36 @@ export interface IAPICreatePushProtectionBypassResponse {
   token_type: string
 }
 
+interface IBitbucketAPIWorkspaceAccess {
+  administrator: boolean
+  workspace: IBitbucketAPIWorkspace
+}
+interface IBitbucketAPIWorkspace {
+  uuid: string
+  name: string
+}
+
 /**
  * An object for making authenticated requests to the GitHub API
  */
 export class API {
   private static tokenProvider:
-    | ((endpoint: string, token: string) => Promise<string>)
+    | ((
+        endpoint: string,
+        token: string,
+        login: string | UnknownLogin
+      ) => Promise<string>)
     | undefined
   private static readonly tokenInvalidatedListeners =
     new Set<TokenInvalidatedCallback>()
 
   /** Install the renderer's shared credential authority. Returns a cleanup function. */
   public static setTokenProvider(
-    provider: (endpoint: string, token: string) => Promise<string>
+    provider: (
+      endpoint: string,
+      token: string,
+      login: string | UnknownLogin
+    ) => Promise<string>
   ) {
     const previous = this.tokenProvider
     this.tokenProvider = provider
@@ -849,22 +1683,26 @@ export class API {
   /** Create a new API client from the given account. */
   public static fromAccount(account: Account): API {
     // Public-repository fallback must not inherit an unrelated account's sign-in state.
-    return new API(
+    return instantiateAPI(
+      account.apiType,
       account.endpoint,
       account.token,
+      account.login,
       account.copilotEndpoint,
       account.id !== -1
     )
   }
 
-  private endpoint: string
-  private token: string
+  protected endpoint: string
+  protected token: string
+  protected login: string | UnknownLogin
   private copilotEndpoint?: string
 
   /** Create a new API client for the endpoint, authenticated with the token. */
   public constructor(
     endpoint: string,
     token: string,
+    login: string | UnknownLogin,
     copilotEndpoint?: string,
     /**
      * Use the account store to resolve/refresh tokens and handle rejected tokens.
@@ -875,7 +1713,24 @@ export class API {
   ) {
     this.endpoint = endpoint
     this.token = token
+    this.login = login
     this.copilotEndpoint = copilotEndpoint
+  }
+
+  protected get maxPerPage() {
+    return 100
+  }
+  protected get perPageParamName() {
+    return 'per_page'
+  }
+  protected get pageParamName() {
+    return 'page'
+  }
+  protected get paginatorNextPage() {
+    return ''
+  }
+  protected get paginatorValues() {
+    return ''
   }
 
   /**
@@ -1277,7 +2132,13 @@ export class API {
         // ramp up the page size (see getNextPagePathWithIncreasingPageSize)
         // if it turns out there's a lot of updated PRs.
         perPage: 10,
-        getNextPagePath: getNextPagePathWithIncreasingPageSize,
+        getNextPagePath: response =>
+          getNextPagePathWithIncreasingPageSize(
+            response,
+            this.perPageParamName,
+            this.pageParamName,
+            this.maxPerPage
+          ),
         continue(results) {
           if (results.length >= maxResults) {
             throw new MaxResultsError('got max pull requests, aborting')
@@ -1814,13 +2675,12 @@ export class API {
    * pages when available, buffers all items and returns them in
    * one array when done.
    */
-  private async fetchAll<T>(path: string, options?: IFetchAllOptions<T>) {
+  protected async fetchAll<T>(path: string, options?: IFetchAllOptions<T>) {
     const buf = new Array<T>()
-    const opts: IFetchAllOptions<T> = { perPage: 100, ...options }
-    const params = { per_page: `${opts.perPage}` }
+    const opts: IFetchAllOptions<T> = { perPage: this.maxPerPage, ...options }
+    const params = { [this.perPageParamName]: `${opts.perPage}` }
 
     let nextPath: string | null = urlWithQueryString(path, params)
-    let page: ReadonlyArray<T> = []
     do {
       const response: Response = await this.ghRequest('GET', nextPath)
       if (opts.suppressErrors !== false && !response.ok) {
@@ -1828,22 +2688,65 @@ export class API {
         return buf
       }
 
-      page = await parsedResponse<ReadonlyArray<T>>(response)
+      const responseObject = await parsedResponse(response)
+      const { paginatorNext, page } = this.parsePaginator<T>(responseObject)
       if (page) {
         buf.push(...page)
         opts.onPage?.(page)
       }
 
-      nextPath = opts.getNextPagePath
-        ? opts.getNextPagePath(response)
-        : getNextPagePathFromLink(response)
+      if (paginatorNext !== false) {
+        nextPath = paginatorNext
+      } else {
+        nextPath = opts.getNextPagePath
+          ? opts.getNextPagePath(response)
+          : getNextPagePathFromLink(response)
+      }
     } while (nextPath && (!opts.continue || (await opts.continue(buf))))
 
     return buf
   }
 
+  protected parsePaginator<T>(responseObject: unknown): {
+    paginatorNext: string | null | false
+    page: ReadonlyArray<T>
+  } {
+    if (Array.isArray(responseObject)) {
+      return {
+        paginatorNext: false,
+        page: responseObject,
+      }
+    }
+    if (this.isPaginatorResponse(responseObject)) {
+      return {
+        paginatorNext:
+          (responseObject[this.paginatorNextPage] as string | undefined) ||
+          null,
+        page: (responseObject[this.paginatorValues] as ReadonlyArray<T>) || [],
+      }
+    }
+    console.warn(
+      "Response object doesn't match expected paginator format, falling back to Link header parsing.",
+      responseObject
+    )
+    return {
+      paginatorNext: false,
+      page: [],
+    }
+  }
+
+  private isPaginatorResponse(responseObject: unknown): responseObject is {
+    [key: string]: unknown
+  } {
+    return (
+      responseObject !== null &&
+      typeof responseObject === 'object' &&
+      this.paginatorValues in responseObject
+    )
+  }
+
   /** Make an authenticated request to the client's endpoint with its token. */
-  private async request(
+  protected async request(
     endpoint: string,
     method: HTTPMethod,
     path: string,
@@ -1857,7 +2760,7 @@ export class API {
     const token =
       resolvedToken ??
       (API.tokenProvider && this.manageAccountToken
-        ? await API.tokenProvider(this.endpoint, this.token)
+        ? await API.tokenProvider(this.endpoint, this.token, this.login)
         : this.token)
     return await request(
       endpoint,
@@ -1885,7 +2788,7 @@ export class API {
   ): Promise<Response> {
     const token =
       API.tokenProvider && this.manageAccountToken
-        ? await API.tokenProvider(this.endpoint, this.token)
+        ? await API.tokenProvider(this.endpoint, this.token, this.login)
         : this.token
     const response = await this.request(
       this.endpoint,
@@ -1908,10 +2811,17 @@ export class API {
     ) {
       API.emitTokenInvalidated(this.endpoint, token)
     }
+    if (this.manageAccountToken && this.isThirdPartyTokenRejected(response)) {
+      API.emitTokenInvalidated(this.endpoint, token)
+    }
 
     tryUpdateEndpointVersionFromResponse(this.endpoint, response)
 
     return response
+  }
+
+  protected isThirdPartyTokenRejected(response: Response) {
+    return false
   }
 
   /**
@@ -2177,7 +3087,7 @@ export class API {
    */
   public async fetchUserCopilotInfo(): Promise<UserCopilotInfo | undefined> {
     // Copilot is not available on GHES
-    if (isGHES(this.endpoint)) {
+    if (!isDotCom(this.endpoint) && !isGHE(this.endpoint)) {
       return undefined
     }
 
@@ -2295,10 +3205,19 @@ export async function deleteToken(
 /** Fetch the user authenticated by the token. */
 export async function fetchUser(
   endpoint: string,
+  apiType: AccountAPIType,
   token: string,
-  isNewAuthorization = false
+  login: string | UnknownLogin
 ): Promise<Account> {
-  const api = new API(endpoint, token, undefined, !isNewAuthorization)
+  // A token being signed in is not installed yet: use it as-is.
+  const api = instantiateAPI(
+    apiType,
+    endpoint,
+    token,
+    login,
+    undefined,
+    login !== UnknownLogin.InitialAuthFetch
+  )
   try {
     const [user, emails, copilotInfo, features] = await Promise.all([
       api.fetchAccount(),
@@ -2310,6 +3229,7 @@ export async function fetchUser(
     return new Account(
       user.login,
       endpoint,
+      apiType,
       token,
       emails,
       user.avatar_url,
@@ -2333,12 +3253,29 @@ export async function fetchUser(
  * https://github.com/desktop/desktop -> https://api.github.com
  * http://github.mycompany.com/my-team/my-project -> http://github.mycompany.com/api
  */
-export function getEndpointForRepository(url: string): string {
-  const parsed = URL.parse(url)
-  if (parsed.hostname === 'github.com') {
+export function getEndpointForRepository(url: string): string | null {
+  const parsed = parseRemote(url)
+  if (!parsed) {
+    log.warn(`getEndpointForRepository: failed to parse url ${url}`)
+    return null
+  }
+  if (parsed.hostname === GitHubDotComDomain) {
     return getDotComAPIEndpoint()
+  } else if (parsed.hostname === BitbucketCloudDomain) {
+    return BitbucketCloudAPIEndpoint
+  } else if (parsed.hostname === GitLabCloudDomain) {
+    return GitLabCloudAPIEndpoint
+  } else if (parsed.hostname === CodebergCloudDomain) {
+    return CodebergCloudAPIEndpoint
+  } else if (parsed.hostname === GiteaCloudDomain) {
+    return GiteaCloudAPIEndpoint
   } else {
-    return `${parsed.protocol}//${parsed.hostname}/api`
+    const host = asHost(parsed)
+    const registered = findRegisteredEndpointForHost(host)
+    if (registered !== undefined) {
+      return registered.endpoint
+    }
+    return `${parsed.protocol}://${host}/api`
   }
 }
 
@@ -2363,8 +3300,21 @@ export function getHTMLURL(endpoint: string): string {
   //
   // We need to normalize them.
   if (endpoint === getDotComAPIEndpoint() && !envEndpoint) {
-    return 'https://github.com'
+    return GitHubDotComURL
+  } else if (endpoint === BitbucketCloudAPIEndpoint) {
+    return BitbucketCloudURL
+  } else if (endpoint === GitLabCloudAPIEndpoint) {
+    return GitLabCloudURL
+  } else if (endpoint === CodebergCloudAPIEndpoint) {
+    return CodebergCloudURL
+  } else if (endpoint === GiteaCloudAPIEndpoint) {
+    return GiteaCloudURL
   } else {
+    const registered = getRegisteredEndpoint(endpoint)
+    if (registered !== undefined) {
+      return registered.webBaseUrl
+    }
+
     if (isGHE(endpoint)) {
       const url = new URL.URL(endpoint)
 
@@ -2394,8 +3344,42 @@ export function getEnterpriseAPIURL(endpoint: string): string {
   return isGHE(endpoint) ? `https://api.${host}/` : `https://${host}/api/v3`
 }
 
-export const getAPIEndpoint = (endpoint: string) =>
-  isDotCom(endpoint) ? getDotComAPIEndpoint() : getEnterpriseAPIURL(endpoint)
+/**
+ * The API endpoint of the third-party cloud instance served from the given
+ * host, if any.
+ */
+const getThirdPartyCloudAPIEndpointForHost = (host: string | undefined) => {
+  switch (host) {
+    case BitbucketCloudDomain:
+    case BitbucketCloudAPIDomain:
+      return BitbucketCloudAPIEndpoint
+    case GitLabCloudDomain:
+      return GitLabCloudAPIEndpoint
+    case CodebergCloudDomain:
+      return CodebergCloudAPIEndpoint
+    case GiteaCloudDomain:
+      return GiteaCloudAPIEndpoint
+    default:
+      return undefined
+  }
+}
+
+/**
+ * Get the API endpoint of the instance a URL points at. The URL can be the
+ * instance's web URL, one of its remote URLs, or its API endpoint.
+ **/
+export const getAPIEndpoint = (url: string) => {
+  if (isDotCom(url)) {
+    return getDotComAPIEndpoint()
+  }
+  const parsed = parseRemote(url)
+  const host = parsed !== null ? asHost(parsed) : tryGetHost(url)
+  return (
+    getThirdPartyCloudAPIEndpointForHost(host) ??
+    findRegisteredEndpointForHost(host)?.endpoint ??
+    getEnterpriseAPIURL(url)
+  )
+}
 
 /** Get github.com's API endpoint. */
 export function getDotComAPIEndpoint(): string {
@@ -2411,6 +3395,67 @@ export function getDotComAPIEndpoint(): string {
   return 'https://api.github.com'
 }
 
+export const GitHubDotComDomain = 'github.com'
+export const GitHubDotComURL = `https://${GitHubDotComDomain}`
+
+export const BitbucketCloudDomain = 'bitbucket.org'
+export const BitbucketCloudURL = `https://${BitbucketCloudDomain}`
+export const BitbucketCloudAPIDomain = `api.${BitbucketCloudDomain}`
+export const BitbucketCloudAPIEndpoint = `https://${BitbucketCloudAPIDomain}/2.0`
+
+export const GitLabCloudDomain = 'gitlab.com'
+export const GitLabCloudURL = `https://${GitLabCloudDomain}`
+export const GitLabApiPath = '/api/v4'
+export const GitLabCloudAPIEndpoint = GitLabCloudURL + GitLabApiPath
+export const GitLabRequiredScopes = [
+  'read_user',
+  'read_api',
+  'write_repository',
+]
+
+export const CodebergCloudDomain = 'codeberg.org'
+export const CodebergCloudURL = `https://${CodebergCloudDomain}`
+export const ForgejoApiPath = '/api/v1'
+export const CodebergCloudAPIEndpoint = CodebergCloudURL + ForgejoApiPath
+export const ForgejoRequiredScopes = [
+  'read:user',
+  'write:repository',
+  'read:issue',
+]
+
+export const GiteaCloudDomain = 'gitea.com'
+export const GiteaCloudURL = `https://${GiteaCloudDomain}`
+export const GiteaApiPath = '/api/v1'
+export const GiteaCloudAPIEndpoint = GiteaCloudURL + GiteaApiPath
+export const GiteaRequiredScopes = [
+  'read:user',
+  'write:repository',
+  'read:issue',
+]
+
+export function deriveApiType<T>(
+  endpoint: string,
+  defaultValue?: T
+): AccountAPIType | T {
+  if (endpoint === getDotComAPIEndpoint()) {
+    return 'dotcom'
+  } else if (endpoint === BitbucketCloudAPIEndpoint) {
+    return 'bitbucket'
+  } else if (endpoint === GitLabCloudAPIEndpoint) {
+    return 'gitlab'
+  } else if (endpoint === CodebergCloudAPIEndpoint) {
+    return 'forgejo'
+  } else if (endpoint === GiteaCloudAPIEndpoint) {
+    return 'gitea'
+  } else {
+    return getRegisteredApiType(endpoint) ?? defaultValue ?? 'enterprise'
+  }
+}
+
+function pkceChallengeParams(codeChallenge: string): string {
+  return `code_challenge=${codeChallenge}&code_challenge_method=S256`
+}
+
 /**
  * Build an OAuth authorization URL.
  *
@@ -2420,6 +3465,7 @@ export function getDotComAPIEndpoint(): string {
 export function getOAuthAuthorizationURL(
   endpoint: string,
   state: string,
+  codeChallenge: string,
   login: string | undefined,
   shortLived: boolean
 ): string {
@@ -2430,6 +3476,7 @@ export function getOAuthAuthorizationURL(
       : oauthScopes
     ).join(' ')
   )
+  const pkceParams = pkceChallengeParams(codeChallenge)
   // Without a specific login, let the user pick which of their browser's
   // GitHub sessions to sign in with rather than silently using the active one.
   const accountParameters =
@@ -2438,9 +3485,47 @@ export function getOAuthAuthorizationURL(
       : `&login=${encodeURIComponent(login)}&allow_signup=false`
 
   return new window.URL(
-    `/login/oauth/authorize?client_id=${ClientID}&scope=${scope}&state=${state}${accountParameters}`,
+    `/login/oauth/authorize?client_id=${ClientID}&scope=${scope}&state=${state}&${pkceParams}${accountParameters}`,
     urlBase
   ).toString()
+}
+
+export function getBitbucketOAuthAuthorizationURL(
+  state: string,
+  codeChallenge: string
+): string {
+  const pkceParams = pkceChallengeParams(codeChallenge)
+  return `${BitbucketCloudURL}/site/oauth2/authorize?client_id=${ClientIDBitbucket}&response_type=code&state=${state}&${pkceParams}`
+}
+
+export function getGitLabOAuthAuthorizationURL(
+  state: string,
+  codeChallenge: string
+): string {
+  const scope = encodeURIComponent(GitLabRequiredScopes.join(' '))
+  const encodedRedirectUri = encodeURIComponent(oauthRedirectUri)
+  const pkceParams = pkceChallengeParams(codeChallenge)
+  return `${GitLabCloudURL}/oauth/authorize?client_id=${ClientIDGitLab}&redirect_uri=${encodedRedirectUri}&response_type=code&scope=${scope}&state=${state}&${pkceParams}`
+}
+
+export function getCodebergOAuthAuthorizationURL(
+  state: string,
+  codeChallenge: string
+): string {
+  const scope = encodeURIComponent(ForgejoRequiredScopes.join(' '))
+  const encodedRedirectUri = encodeURIComponent(oauthRedirectUri)
+  const pkceParams = pkceChallengeParams(codeChallenge)
+  return `${CodebergCloudURL}/login/oauth/authorize?client_id=${ClientIDCodeberg}&redirect_uri=${encodedRedirectUri}&response_type=code&scope=${scope}&state=${state}&${pkceParams}`
+}
+
+export function getGiteaOAuthAuthorizationURL(
+  state: string,
+  codeChallenge: string
+): string {
+  const scope = encodeURIComponent(GiteaRequiredScopes.join(' '))
+  const encodedRedirectUri = encodeURIComponent(oauthRedirectUri)
+  const pkceParams = pkceChallengeParams(codeChallenge)
+  return `${GiteaCloudURL}/login/oauth/authorize?client_id=${ClientIDGitea}&redirect_uri=${encodedRedirectUri}&response_type=code&scope=${scope}&state=${state}&${pkceParams}`
 }
 
 function tryUpdateEndpointVersionFromResponse(
@@ -2453,10 +3538,24 @@ function tryUpdateEndpointVersionFromResponse(
   }
 }
 
+function getCombinedRefStatus(
+  checkRuns: ReadonlyArray<IAPIRefStatusItem>
+): APIRefState {
+  // https://docs.github.com/en/rest/commits/statuses?apiVersion=2022-11-28#get-the-combined-status-for-a-specific-reference
+  if (checkRuns.some(cr => cr.state === 'failure' || cr.state === 'error')) {
+    return 'failure'
+  }
+  if (checkRuns.length === 0 || checkRuns.some(cr => cr.state === 'pending')) {
+    return 'pending'
+  }
+  return 'success'
+}
+
 const knownThirdPartyHosts = new Set([
   'dev.azure.com',
   'gitlab.com',
   'bitbucket.org',
+  'codeberg.org',
   'amazonaws.com',
   'visualstudio.com',
 ])
@@ -2503,7 +3602,7 @@ export async function isGitHubHost(url: string) {
   }
 
   // bitbucket.example.com, etc
-  if (/(^|\.)(bitbucket|gitlab)\./.test(hostname)) {
+  if (/(^|\.)(bitbucket|gitlab|codeberg|forgejo|gitea)\./.test(hostname)) {
     return false
   }
 
@@ -2546,3 +3645,1113 @@ const isRulesetsNotEnabledError = (error: any) =>
 
 const isNotFoundApiError = (error: any) =>
   error instanceof APIError && error.responseStatus === 404
+
+export class BitbucketAPI extends API {
+  public constructor(
+    endpoint: string,
+    token: string,
+    login: string | UnknownLogin,
+    manageAccountToken = true
+  ) {
+    super(endpoint, token, login, undefined, manageAccountToken)
+  }
+
+  // https://developer.atlassian.com/cloud/bitbucket/rest/intro/#pagination
+  protected override get maxPerPage() {
+    return 100
+  }
+  protected override get perPageParamName() {
+    return 'pagelen'
+  }
+  protected override get pageParamName() {
+    return 'page'
+  }
+  protected override get paginatorNextPage() {
+    return 'next'
+  }
+  protected override get paginatorValues() {
+    return 'values'
+  }
+
+  protected override isThirdPartyTokenRejected(response: Response) {
+    return response.status === HttpStatusCode.Unauthorized
+  }
+
+  public override async fetchAllOpenPullRequests(
+    owner: string,
+    name: string
+  ): Promise<IAPIPullRequest[]> {
+    const url = urlWithQueryString(
+      `repositories/${owner}/${name}/pullrequests`,
+      {
+        state: 'OPEN',
+      }
+    )
+    try {
+      const prs = await this.fetchAll<IBitbucketAPIPullRequest>(url, {
+        perPage: 50,
+      })
+      return prs.map(toIAPIPullRequestFromBitbucket)
+    } catch (e) {
+      log.warn(`failed fetching open PRs for repository ${owner}/${name}`, e)
+      throw e
+    }
+  }
+
+  public override async fetchUpdatedPullRequests(
+    owner: string,
+    name: string,
+    since: Date,
+    maxResults = 320
+  ) {
+    const sinceTime = since.getTime()
+    const url = urlWithQueryString(
+      `repositories/${owner}/${name}/pullrequests`,
+      {
+        state: ['OPEN', 'MERGED', 'DECLINED', 'SUPERSEDED'],
+        sort: '-updated_on',
+      }
+    )
+
+    try {
+      const prs = await this.fetchAll<IBitbucketAPIPullRequest>(url, {
+        // See explaination for perPage=10 in API.fetchUpdatedPullRequests
+        // Max page in Bitbucket API for PRs is 50: https://jira.atlassian.com/browse/BCLOUD-9659
+        perPage: 10,
+        getNextPagePath: response =>
+          getNextPagePathWithIncreasingPageSize(
+            response,
+            this.perPageParamName,
+            this.pageParamName,
+            50
+          ),
+        continue(results) {
+          if (results.length >= maxResults) {
+            throw new MaxResultsError('got max pull requests, aborting')
+          }
+
+          // Given that we sort the results in descending order by their
+          // updated_at field we can safely say that if the last item
+          // is modified after our sinceTime then haven't reached the
+          // end of updated PRs.
+          const last = results.at(-1)
+          return last !== undefined && Date.parse(last.updated_on) > sinceTime
+        },
+        // We can't ignore errors here as that might mean that we haven't
+        // retrieved enough pages to fully capture the changes since the
+        // last time we updated. Ignoring errors here would mean that we'd
+        // store an incorrect lastUpdated field in the database.
+        suppressErrors: false,
+      })
+      return prs
+        .filter(pr => Date.parse(pr.updated_on) >= sinceTime)
+        .map(toIAPIPullRequestFromBitbucket)
+    } catch (e) {
+      log.warn(`failed fetching updated PRs for repository ${owner}/${name}`, e)
+      throw e
+    }
+  }
+
+  public override async fetchAccount(): Promise<IAPIFullIdentity> {
+    const response = await this.request(this.endpoint, 'GET', 'user')
+    return toIAPIFullIdentityFromBitbucket(
+      await parsedResponse<IBitbucketAPIIdentity>(response)
+    )
+  }
+
+  public override async fetchEmails(): Promise<ReadonlyArray<IAPIEmail>> {
+    const emails = await this.fetchAll<IBitbucketAPIEmail>('user/emails')
+    return emails.map(toIAPIEmailFromBitbucket)
+  }
+
+  public async fetchMentionables(
+    owner: string,
+    name: string
+  ): Promise<IAPIMentionablesResponse | null> {
+    try {
+      const response = await this.fetchAll<IBitbucketApiWorkspaceMembership>(
+        `workspaces/${owner}/members`
+      )
+      return {
+        etag: undefined,
+        users: response.map(member =>
+          toIAPIMentionableUserFromBitbucket(member)
+        ),
+      }
+    } catch (e) {
+      log.warn(`fetchMentionables: failed for ${owner}/${name}`, e)
+      return null
+    }
+  }
+
+  public override async fetchRepository(
+    owner: string,
+    name: string
+  ): Promise<IAPIFullRepository | null> {
+    try {
+      const response = await this.request(
+        this.endpoint,
+        'GET',
+        `repositories/${owner}/${name}`
+      )
+      if (response.status === HttpStatusCode.NotFound) {
+        log.warn(`fetchRepository: '${owner}/${name}' returned a 404`)
+        return null
+      }
+      const repo = await parsedResponse<IBitbucketAPIRepository>(response)
+      return toIAPIFullRepositoryFromBitbucket(repo)
+    } catch (e) {
+      log.warn(`fetchRepository: an error occurred for '${owner}/${name}'`, e)
+      return null
+    }
+  }
+
+  public override async fetchRepositoryIfAccessible(
+    owner: string,
+    name: string
+  ): Promise<IAPIFullRepository | null> {
+    const response = await this.request(
+      this.endpoint,
+      'GET',
+      `repositories/${owner}/${name}`
+    )
+    if (
+      response.status === HttpStatusCode.NotFound ||
+      response.status === HttpStatusCode.Forbidden
+    ) {
+      return null
+    }
+    return toIAPIFullRepositoryFromBitbucket(
+      await parsedResponse<IBitbucketAPIRepository>(response)
+    )
+  }
+
+  public override async fetchProtectedBranches() {
+    // This could be implemented with GET /repositories/{workspace}/{repo_slug}/branch-restrictions,
+    // but it would require increasing the OAuth scope to admin:repository, and currently this is
+    // only being used for metrics collection, so it's not necessary.
+    return []
+  }
+
+  public async fetchPushControl(): Promise<IAPIPushControl> {
+    return {
+      pattern: null,
+      required_signatures: false,
+      required_status_checks: [],
+      required_approving_review_count: 0,
+      required_linear_history: false,
+      allow_actor: true,
+      allow_deletions: true,
+      allow_force_pushes: true,
+    }
+  }
+
+  public override async getFetchPollInterval(): Promise<number | null> {
+    return null
+  }
+
+  public override async fetchIssues(): Promise<ReadonlyArray<IAPIIssue>> {
+    // The Bitbucket issue tracker has been deprecated and the API doesn't seem to support fetching Jira issues.
+    // https://community.atlassian.com/forums/Bitbucket-articles/Announcing-sunset-of-Bitbucket-Issues-and-Wikis/ba-p/3193882
+    return []
+  }
+
+  public override async fetchCombinedRefStatus(
+    owner: string,
+    name: string,
+    ref: string
+  ): Promise<IAPIRefStatus | null> {
+    const match = ref.match(/refs\/pull\/(\d+)\/head/)
+    if (!match) {
+      log.warn(`unexpected ref format for Bitbucket PR check runs: ${ref}`)
+      return null
+    }
+    const path = `repositories/${owner}/${name}/pullrequests/${match[1]}/statuses`
+
+    try {
+      const statuses = await this.fetchAll<IBitbucketAPICommitStatus>(path)
+      const checkRuns = statuses.map((status, index) =>
+        toIAPIRefStatusItemFromBitbucket(index, status)
+      )
+      return {
+        state: getCombinedRefStatus(checkRuns),
+        total_count: checkRuns.length,
+        statuses: checkRuns,
+      }
+    } catch (err) {
+      log.debug(
+        `Failed fetching check runs for ref ${ref} (${owner}/${name})`,
+        err
+      )
+      return null
+    }
+  }
+
+  public override async fetchRepositoryCloneInfo(
+    owner: string,
+    name: string,
+    protocol: GitProtocol | undefined
+  ): Promise<IAPIRepositoryCloneInfo | null> {
+    const response = await this.request(
+      this.endpoint,
+      'GET',
+      `repositories/${owner}/${name}`
+    )
+
+    if (response.status === HttpStatusCode.NotFound) {
+      return null
+    }
+
+    const bitbucketRepo = await parsedResponse<IBitbucketAPIRepository>(
+      response
+    )
+    const repo = toIAPIRepositoryFromBitbucket(bitbucketRepo)
+    return {
+      url: protocol === 'ssh' ? repo.ssh_url : repo.clone_url,
+      defaultBranch: repo.default_branch,
+    }
+  }
+
+  public override async streamUserRepositories(
+    callback: (repos: ReadonlyArray<IAPIRepository>) => void
+  ) {
+    try {
+      const workspaceAccessList = await this.getAllWorkspaces()
+      for (const workspaceAccess of workspaceAccessList) {
+        const path = `repositories/${workspaceAccess.workspace.uuid}`
+        const repos = await this.fetchAll<IBitbucketAPIRepository>(path)
+        callback(repos.map(toIAPIRepositoryFromBitbucket))
+      }
+    } catch (error) {
+      log.warn(
+        `streamUserRepositories: failed with endpoint ${this.endpoint}`,
+        error
+      )
+    }
+  }
+
+  public override async fetchRefCheckRuns(): Promise<IAPIRefCheckRuns | null> {
+    return null
+  }
+
+  public override async fetchUserCopilotInfo(): Promise<undefined> {
+    return undefined
+  }
+
+  public override async fetchFeatureFlags(): Promise<undefined> {
+    return undefined
+  }
+
+  private async getAllWorkspaces(): Promise<IBitbucketAPIWorkspaceAccess[]> {
+    try {
+      const path = 'user/workspaces'
+      return await this.fetchAll<IBitbucketAPIWorkspaceAccess>(path)
+    } catch (err) {
+      log.debug(`Failed fetching workspaces`, err)
+      return []
+    }
+  }
+}
+
+export class GitLabAPI extends API {
+  public constructor(
+    endpoint: string,
+    token: string,
+    login: string | UnknownLogin,
+    manageAccountToken = true
+  ) {
+    super(endpoint, token, login, undefined, manageAccountToken)
+  }
+
+  // https://docs.gitlab.com/api/rest/#offset-based-pagination
+  protected override get maxPerPage() {
+    return 100
+  }
+  protected override get perPageParamName() {
+    return 'per_page'
+  }
+  protected override get pageParamName() {
+    return 'page'
+  }
+  protected override get paginatorNextPage() {
+    return ''
+  }
+  protected override get paginatorValues() {
+    return ''
+  }
+
+  protected override isThirdPartyTokenRejected(response: Response) {
+    return response.status === HttpStatusCode.Unauthorized
+  }
+
+  public override async fetchAllOpenPullRequests(
+    owner: string,
+    name: string
+  ): Promise<IAPIPullRequest[]> {
+    const projectPath = encodeURIComponent(`${owner}/${name}`)
+    const url = `projects/${projectPath}/merge_requests?state=opened`
+    try {
+      const mrs = await this.fetchAll<IGitLabAPIMergeRequest>(url)
+      return await this.fetchReposAndMapMergeRequests(mrs)
+    } catch (e) {
+      log.warn(`failed fetching open MRs for repository ${owner}/${name}`, e)
+      throw e
+    }
+  }
+
+  private async fetchReposAndMapMergeRequests(mrs: IGitLabAPIMergeRequest[]) {
+    const projectIdsToFetch = new Set<number>()
+    for (const mr of mrs) {
+      projectIdsToFetch.add(mr.source_project_id)
+      projectIdsToFetch.add(mr.target_project_id)
+    }
+    const projects = await Promise.all(
+      Array.from(projectIdsToFetch).map(id => this.fetchRepositoryById(id))
+    )
+    return mrs.map(mr =>
+      toIAPIPullRequestFromGitLab(
+        mr,
+        projects.find(p => p?.id === mr.source_project_id) ?? null,
+        projects.find(p => p?.id === mr.target_project_id) ?? null
+      )
+    )
+  }
+
+  public override async fetchUpdatedPullRequests(
+    owner: string,
+    name: string,
+    since: Date,
+    maxResults = 320
+  ) {
+    const sinceTime = since.getTime()
+    const projectPath = encodeURIComponent(`${owner}/${name}`)
+    const sinceISO = since.toISOString()
+    const url = `projects/${projectPath}/merge_requests?updated_after=${sinceISO}&order_by=updated_at&sort=desc`
+
+    try {
+      const mrs = await this.fetchAll<IGitLabAPIMergeRequest>(url, {
+        perPage: 10,
+        getNextPagePath: response =>
+          getNextPagePathWithIncreasingPageSize(
+            response,
+            this.perPageParamName,
+            this.pageParamName,
+            this.maxPerPage
+          ),
+        continue(results) {
+          if (results.length >= maxResults) {
+            throw new MaxResultsError('got max merge requests, aborting')
+          }
+
+          const last = results.at(-1)
+          return last !== undefined && Date.parse(last.updated_at) > sinceTime
+        },
+        suppressErrors: false,
+      })
+      const filteredMrs = mrs.filter(
+        mr => Date.parse(mr.updated_at) >= sinceTime
+      )
+      return await this.fetchReposAndMapMergeRequests(filteredMrs)
+    } catch (e) {
+      log.warn(`failed fetching updated MRs for repository ${owner}/${name}`, e)
+      throw e
+    }
+  }
+
+  public override async fetchAccount(): Promise<IAPIFullIdentity> {
+    const response = await this.request(this.endpoint, 'GET', 'user')
+    return toIAPIFullIdentityFromGitLab(
+      await parsedResponse<IGitLabAPIIdentity>(response)
+    )
+  }
+
+  public override async fetchEmails(): Promise<ReadonlyArray<IAPIEmail>> {
+    const emails = await this.fetchAll<IGitLabAPIEmail>('user/emails')
+    return emails.map((email, index) => toIAPIEmailFromGitLab(email, index))
+  }
+
+  public async fetchMentionables(
+    owner: string,
+    name: string
+  ): Promise<IAPIMentionablesResponse | null> {
+    try {
+      const projectPath = encodeURIComponent(`${owner}/${name}`)
+      const response = await this.fetchAll<IGitLabAPIProjectMember>(
+        `projects/${projectPath}/members`
+      )
+      return {
+        etag: undefined,
+        users: response.map(member => toIAPIMentionableUserFromGitLab(member)),
+      }
+    } catch (e) {
+      log.warn(`fetchMentionables: failed for ${owner}/${name}`, e)
+      return null
+    }
+  }
+
+  public override async fetchRepository(
+    owner: string,
+    name: string
+  ): Promise<IAPIFullRepository | null> {
+    try {
+      const projectPath = encodeURIComponent(`${owner}/${name}`)
+      const response = await this.request(
+        this.endpoint,
+        'GET',
+        `projects/${projectPath}`
+      )
+      if (response.status === HttpStatusCode.NotFound) {
+        log.warn(`fetchRepository: '${owner}/${name}' returned a 404`)
+        return null
+      }
+      const repo = await parsedResponse<IGitLabAPIRepository>(response)
+      return toIAPIFullRepositoryFromGitLab(repo)
+    } catch (e) {
+      log.warn(`fetchRepository: an error occurred for '${owner}/${name}'`, e)
+      return null
+    }
+  }
+
+  public override async fetchRepositoryIfAccessible(
+    owner: string,
+    name: string
+  ): Promise<IAPIFullRepository | null> {
+    const projectPath = encodeURIComponent(`${owner}/${name}`)
+    const response = await this.request(
+      this.endpoint,
+      'GET',
+      `projects/${projectPath}`
+    )
+    if (response.status === HttpStatusCode.NotFound) {
+      return null
+    }
+    return toIAPIFullRepositoryFromGitLab(
+      await parsedResponse<IGitLabAPIRepository>(response)
+    )
+  }
+
+  private async fetchRepositoryById(
+    id: number
+  ): Promise<IGitLabAPIRepository | null> {
+    try {
+      const response = await this.request(
+        this.endpoint,
+        'GET',
+        `projects/${id}`
+      )
+      if (response.status === HttpStatusCode.NotFound) {
+        log.warn(`fetchRepositoryById: '${id}' returned a 404`)
+        return null
+      }
+      return await parsedResponse<IGitLabAPIRepository>(response)
+    } catch (e) {
+      log.warn(`fetchRepositoryById: an error occurred for '${id}'`, e)
+      return null
+    }
+  }
+
+  public override async fetchProtectedBranches() {
+    return []
+  }
+
+  public async fetchPushControl(): Promise<IAPIPushControl> {
+    return {
+      pattern: null,
+      required_signatures: false,
+      required_status_checks: [],
+      required_approving_review_count: 0,
+      required_linear_history: false,
+      allow_actor: true,
+      allow_deletions: true,
+      allow_force_pushes: true,
+    }
+  }
+
+  public override async getFetchPollInterval(): Promise<number | null> {
+    return null
+  }
+
+  public override async fetchIssues(
+    owner: string,
+    name: string,
+    state: 'open' | 'closed' | 'all',
+    _since: Date | null
+  ): Promise<ReadonlyArray<IAPIIssue>> {
+    const projectPath = encodeURIComponent(`${owner}/${name}`)
+    const stateParam = {
+      open: '&state=opened',
+      closed: '&state=closed',
+      all: '',
+    }[state]
+    const url = `projects/${projectPath}/issues?scope=all${stateParam}`
+    try {
+      const issues = await this.fetchAll<IGitLabAPIIssue>(url)
+      return issues.map(toIAPIIssueFromGitLab)
+    } catch (e) {
+      log.warn(`fetchIssues: failed for repository ${owner}/${name}`, e)
+      throw e
+    }
+  }
+
+  public override async fetchCombinedRefStatus(): Promise<IAPIRefStatus | null> {
+    return null
+  }
+
+  public override async fetchRefCheckRuns(
+    owner: string,
+    name: string,
+    ref: string,
+    reloadCache: boolean = false
+  ): Promise<IAPIRefCheckRuns | null> {
+    const match = ref.match(/refs\/pull\/(\d+)\/head/)
+    if (!match) {
+      log.warn(`unexpected ref format for GitLab MR pipeline check: ${ref}`)
+      return null
+    }
+    const projectPath = encodeURIComponent(`${owner}/${name}`)
+    const path = `projects/${projectPath}/merge_requests/${match[1]}/pipelines`
+
+    try {
+      const statuses = await this.fetchAll<IGitLabAPIPipelineStatus>(path)
+      return {
+        total_count: statuses.length,
+        check_runs: statuses.map(toIAPIRefCheckRunFromGitLab),
+      }
+    } catch (err) {
+      log.debug(
+        `Failed fetching check runs for ref ${ref} (${owner}/${name})`,
+        err
+      )
+      return null
+    }
+  }
+
+  public override async fetchRepositoryCloneInfo(
+    owner: string,
+    name: string,
+    protocol: GitProtocol | undefined
+  ): Promise<IAPIRepositoryCloneInfo | null> {
+    const projectPath = encodeURIComponent(`${owner}/${name}`)
+    const response = await this.request(
+      this.endpoint,
+      'GET',
+      `projects/${projectPath}`
+    )
+
+    if (response.status === HttpStatusCode.NotFound) {
+      return null
+    }
+
+    const gitLabRepo = await parsedResponse<IGitLabAPIRepository>(response)
+    const repo = toIAPIRepositoryFromGitLab(gitLabRepo)
+    return {
+      url: protocol === 'ssh' ? repo.ssh_url : repo.clone_url,
+      defaultBranch: repo.default_branch,
+    }
+  }
+
+  public override async streamUserRepositories(
+    callback: (repos: ReadonlyArray<IAPIRepository>) => void
+  ) {
+    try {
+      const path = `projects?membership=true`
+      const repos = await this.fetchAll<IGitLabAPIRepository>(path)
+      callback(repos.map(toIAPIRepositoryFromGitLab))
+    } catch (error) {
+      log.warn(
+        `streamUserRepositories: failed with endpoint ${this.endpoint}`,
+        error
+      )
+    }
+  }
+
+  public override async fetchPRWorkflowRunsByBranchName(): Promise<IAPIWorkflowRuns | null> {
+    return null
+  }
+
+  public override async fetchWorkflowRunJobs(): Promise<IAPIWorkflowJobs | null> {
+    return null
+  }
+
+  public override async fetchUserCopilotInfo(): Promise<undefined> {
+    return undefined
+  }
+
+  public override async fetchFeatureFlags(): Promise<undefined> {
+    return undefined
+  }
+}
+
+export class ForgejoAPI extends API {
+  public constructor(
+    endpoint: string,
+    token: string,
+    login: string | UnknownLogin,
+    manageAccountToken = true
+  ) {
+    super(endpoint, token, login, undefined, manageAccountToken)
+  }
+
+  protected get apiType(): RegisteredApiType {
+    return 'forgejo'
+  }
+
+  // https://forgejo.org/docs/latest/user/api-usage/
+  protected override get maxPerPage() {
+    return 50
+  }
+  protected override get perPageParamName() {
+    return 'limit'
+  }
+  protected override get pageParamName() {
+    return 'page'
+  }
+  protected override get paginatorNextPage() {
+    return ''
+  }
+  protected override get paginatorValues() {
+    return ''
+  }
+
+  protected override isThirdPartyTokenRejected(response: Response) {
+    return response.status === HttpStatusCode.Unauthorized
+  }
+
+  public override async fetchAccount(): Promise<IAPIFullIdentity> {
+    const response = await this.request(this.endpoint, 'GET', 'user')
+    return toIAPIFullIdentityFromForgejo(
+      await parsedResponse<IForgejoAPIIdentity>(response)
+    )
+  }
+
+  public override async fetchEmails(): Promise<ReadonlyArray<IAPIEmail>> {
+    try {
+      const emails = await this.fetchAll<IForgejoAPIEmail>('user/emails')
+      return emails.map(toIAPIEmailFromForgejo)
+    } catch (e) {
+      if (
+        e instanceof APIError &&
+        (e.responseStatus === HttpStatusCode.NotFound ||
+          e.responseStatus === HttpStatusCode.Forbidden)
+      ) {
+        log.warn(
+          `${this.apiType} user/emails unavailable, continuing without emails`
+        )
+        return []
+      }
+
+      throw e
+    }
+  }
+
+  public override async fetchMentionables(
+    owner: string,
+    name: string
+  ): Promise<IAPIMentionablesResponse | null> {
+    try {
+      const users = await this.fetchAll<IForgejoAPIIdentity>(
+        `repos/${owner}/${name}/assignees`
+      )
+      return {
+        etag: undefined,
+        users: users.map(user => ({
+          avatar_url: user.avatar_url,
+          email: user.email || null,
+          login: user.login,
+          name: user.full_name || null,
+        })),
+      }
+    } catch (e) {
+      log.warn(`fetchMentionables: failed for ${owner}/${name}`, e)
+      return null
+    }
+  }
+
+  public override async fetchRepository(
+    owner: string,
+    name: string
+  ): Promise<IAPIFullRepository | null> {
+    try {
+      const response = await this.request(
+        this.endpoint,
+        'GET',
+        `repos/${owner}/${name}`
+      )
+      if (response.status === HttpStatusCode.NotFound) {
+        log.warn(`fetchRepository: '${owner}/${name}' returned a 404`)
+        return null
+      }
+      const repo = await parsedResponse<IForgejoAPIRepository>(response)
+      return toIAPIFullRepositoryFromForgejo(repo)
+    } catch (e) {
+      log.warn(`fetchRepository: an error occurred for '${owner}/${name}'`, e)
+      return null
+    }
+  }
+
+  public override async fetchRepositoryIfAccessible(
+    owner: string,
+    name: string
+  ): Promise<IAPIFullRepository | null> {
+    const response = await this.request(
+      this.endpoint,
+      'GET',
+      `repos/${owner}/${name}`
+    )
+    if (response.status === HttpStatusCode.NotFound) {
+      return null
+    }
+    return toIAPIFullRepositoryFromForgejo(
+      await parsedResponse<IForgejoAPIRepository>(response)
+    )
+  }
+
+  public override async fetchAllOpenPullRequests(
+    owner: string,
+    name: string
+  ): Promise<IAPIPullRequest[]> {
+    const url = urlWithQueryString(`repos/${owner}/${name}/pulls`, {
+      state: 'open',
+    })
+    try {
+      const prs = await this.fetchAll<IForgejoAPIPullRequest>(url)
+      return prs.map(toIAPIPullRequestFromForgejo)
+    } catch (e) {
+      log.warn(`failed fetching open PRs for repository ${owner}/${name}`, e)
+      throw e
+    }
+  }
+
+  public override async fetchUpdatedPullRequests(
+    owner: string,
+    name: string,
+    since: Date,
+    maxResults = 320
+  ) {
+    const sinceTime = since.getTime()
+    const url = urlWithQueryString(`repos/${owner}/${name}/pulls`, {
+      state: 'all',
+      sort: 'recentupdate',
+    })
+
+    try {
+      const prs = await this.fetchAll<IForgejoAPIPullRequest>(url, {
+        // See explanation for perPage=10 in API.fetchUpdatedPullRequests
+        perPage: 10,
+        getNextPagePath: response =>
+          getNextPagePathWithIncreasingPageSize(
+            response,
+            this.perPageParamName,
+            this.pageParamName,
+            this.maxPerPage
+          ),
+        continue(results) {
+          if (results.length >= maxResults) {
+            throw new MaxResultsError('got max pull requests, aborting')
+          }
+
+          const last = results.at(-1)
+          return last !== undefined && Date.parse(last.updated_at) > sinceTime
+        },
+        suppressErrors: false,
+      })
+      return prs
+        .filter(pr => Date.parse(pr.updated_at) >= sinceTime)
+        .map(toIAPIPullRequestFromForgejo)
+    } catch (e) {
+      log.warn(`failed fetching updated PRs for repository ${owner}/${name}`, e)
+      throw e
+    }
+  }
+
+  public override async fetchIssues(
+    owner: string,
+    name: string,
+    state: 'open' | 'closed' | 'all',
+    since: Date | null
+  ): Promise<ReadonlyArray<IAPIIssue>> {
+    const params: { [key: string]: string } = { state, type: 'issues' }
+    if (since && !Number.isNaN(since.getTime())) {
+      params.since = toGitHubIsoDateString(since)
+    }
+
+    const url = urlWithQueryString(`repos/${owner}/${name}/issues`, params)
+    try {
+      const issues = await this.fetchAll<IForgejoAPIIssue>(url)
+      return issues.map(toIAPIIssueFromForgejo)
+    } catch (e) {
+      log.warn(`fetchIssues: failed for repository ${owner}/${name}`, e)
+      throw e
+    }
+  }
+
+  public override async fetchCombinedRefStatus(
+    owner: string,
+    name: string,
+    ref: string
+  ): Promise<IAPIRefStatus | null> {
+    try {
+      const commitRef = await this.ensureCommitRef(owner, name, ref)
+      // Use the combined status endpoint (rather than the plain statuses
+      // list) because it only returns the latest status for each context
+      const path = `repos/${owner}/${name}/commits/${commitRef}/status?limit=${this.maxPerPage}`
+      const response = await this.request(this.endpoint, 'GET', path)
+      const combined = await parsedResponse<IForgejoAPICombinedStatus>(response)
+      const statuses = (combined.statuses ?? []).map(status =>
+        toIAPIRefStatusItemFromForgejo(status, this.endpoint)
+      )
+      return {
+        state: mapRefStateFromForgejo(combined.state),
+        total_count: statuses.length,
+        statuses,
+      }
+    } catch (err) {
+      log.debug(
+        `Failed fetching combined status for ref ${ref} (${owner}/${name})`,
+        err
+      )
+      return null
+    }
+  }
+
+  public override async fetchRefCheckRuns(): Promise<IAPIRefCheckRuns | null> {
+    // Don't call /statuses, otherwise checks will appear twice in the PR view.
+    return null
+  }
+
+  private async ensureCommitRef(
+    owner: string,
+    name: string,
+    ref: string
+  ): Promise<string> {
+    // The ref can be a branch name or a commit SHA, but also the synthetic
+    // refs/pull/{n}/head ref produced by getRefForPullRequest, which
+    // Forgejo's commit status endpoint can't resolve. Look up the pull
+    // request's head SHA in that case.
+    const prMatch = /^refs\/pull\/(\d+)\/head$/.exec(ref)
+    if (!prMatch) {
+      return ref
+    }
+    const prNumber = prMatch[1]
+    const headSha = await this.fetchPullRequestHeadSha(owner, name, prNumber)
+    if (!headSha) {
+      throw new Error(
+        `Unable to resolve head SHA for PR ${prNumber} (${owner}/${name})`
+      )
+    }
+    return encodeURIComponent(headSha)
+  }
+
+  public override async fetchRepositoryCloneInfo(
+    owner: string,
+    name: string,
+    protocol: GitProtocol | undefined
+  ): Promise<IAPIRepositoryCloneInfo | null> {
+    const response = await this.request(
+      this.endpoint,
+      'GET',
+      `repos/${owner}/${name}`
+    )
+
+    if (response.status === HttpStatusCode.NotFound) {
+      return null
+    }
+
+    const forgejoRepo = await parsedResponse<IForgejoAPIRepository>(response)
+    const repo = toIAPIRepositoryFromForgejo(forgejoRepo)
+    return {
+      url: protocol === 'ssh' ? repo.ssh_url : repo.clone_url,
+      defaultBranch: repo.default_branch,
+    }
+  }
+
+  public override async streamUserRepositories(
+    callback: (repos: ReadonlyArray<IAPIRepository>) => void
+  ) {
+    try {
+      const repos = await this.fetchAll<IForgejoAPIRepository>('user/repos')
+      callback(repos.map(toIAPIRepositoryFromForgejo))
+    } catch (error) {
+      log.warn(
+        `streamUserRepositories: failed with endpoint ${this.endpoint}`,
+        error
+      )
+    }
+  }
+
+  public override async fetchProtectedBranches(
+    owner: string,
+    name: string
+  ): Promise<ReadonlyArray<IAPIBranch>> {
+    try {
+      const branches = await this.fetchAll<IForgejoAPIBranch>(
+        `repos/${owner}/${name}/branches`
+      )
+      return branches.filter(branch => branch.protected)
+    } catch (err) {
+      log.info(
+        `[fetchProtectedBranches] unable to list protected branches`,
+        err
+      )
+      return []
+    }
+  }
+
+  public override async fetchPRWorkflowRunsByBranchName(): Promise<IAPIWorkflowRuns | null> {
+    return null
+  }
+
+  public override async fetchWorkflowRunJobs(): Promise<IAPIWorkflowJobs | null> {
+    return null
+  }
+
+  public override async fetchOrgs(): Promise<ReadonlyArray<IAPIOrganization>> {
+    try {
+      const orgs = await this.fetchAll<IForgejoAPIOrganization>('user/orgs')
+      return orgs.map(toIAPIOrganizationFromForgejo)
+    } catch (e) {
+      log.warn(`fetchOrgs: failed with endpoint ${this.endpoint}`, e)
+      return []
+    }
+  }
+
+  public override async createRepository(
+    org: IAPIOrganization | null,
+    name: string,
+    description: string,
+    private_: boolean
+  ): Promise<IAPIFullRepository> {
+    try {
+      const apiPath = org ? `orgs/${org.login}/repos` : 'user/repos'
+      const response = await this.request(this.endpoint, 'POST', apiPath, {
+        body: {
+          name,
+          description,
+          private: private_,
+        },
+      })
+      const repo = await parsedResponse<IForgejoAPIRepository>(response)
+      return toIAPIFullRepositoryFromForgejo(repo)
+    } catch (e) {
+      if (e instanceof APIError) {
+        if (org !== null) {
+          throw new Error(
+            `Unable to create repository for organization '${org.login}'. Verify that the repository does not already exist and that you have permission to create a repository there.`
+          )
+        }
+        throw e
+      }
+
+      log.error(`createRepository: failed with endpoint ${this.endpoint}`, e)
+      throw new Error(
+        `Unable to publish repository. Please check if you have an internet connection and try again.`
+      )
+    }
+  }
+
+  public override async forkRepository(
+    owner: string,
+    name: string
+  ): Promise<IAPIFullRepository> {
+    try {
+      const response = await this.request(
+        this.endpoint,
+        'POST',
+        `repos/${owner}/${name}/forks`,
+        // Forgejo requires a JSON body (CreateForkOption) even if empty
+        { body: {} }
+      )
+      const repo = await parsedResponse<IForgejoAPIRepository>(response)
+      return toIAPIFullRepositoryFromForgejo(repo)
+    } catch (e) {
+      log.error(
+        `forkRepository: failed to fork ${owner}/${name} at endpoint: ${this.endpoint}`,
+        e
+      )
+      throw e
+    }
+  }
+
+  public async fetchPushControl(): Promise<IAPIPushControl> {
+    return {
+      pattern: null,
+      required_signatures: false,
+      required_status_checks: [],
+      required_approving_review_count: 0,
+      required_linear_history: false,
+      allow_actor: true,
+      allow_deletions: true,
+      allow_force_pushes: true,
+    }
+  }
+
+  public override async getFetchPollInterval(): Promise<number | null> {
+    return null
+  }
+
+  private async fetchPullRequestHeadSha(
+    owner: string,
+    name: string,
+    prNumber: string
+  ): Promise<string | null> {
+    const response = await this.request(
+      this.endpoint,
+      'GET',
+      `repos/${owner}/${name}/pulls/${prNumber}`
+    )
+    if (!response.ok) {
+      return null
+    }
+    const pr = await parsedResponse<IForgejoAPIPullRequest>(response)
+    return pr.head.sha || null
+  }
+
+  public override async fetchUserCopilotInfo(): Promise<undefined> {
+    return undefined
+  }
+
+  public override async fetchFeatureFlags(): Promise<undefined> {
+    return undefined
+  }
+}
+
+/**
+ * Gitea's REST API is identical to Forgejo's for everything we use,
+ * only the provider identity differs.
+ */
+export class GiteaAPI extends ForgejoAPI {
+  protected override get apiType(): RegisteredApiType {
+    return 'gitea'
+  }
+}
+
+function instantiateAPI(
+  apiType: AccountAPIType,
+  endpoint: string,
+  token: string,
+  login: string | UnknownLogin,
+  copilotEndpoint: string | undefined,
+  manageAccountToken = true
+): API {
+  switch (apiType) {
+    case 'bitbucket':
+      return new BitbucketAPI(endpoint, token, login, manageAccountToken)
+    case 'gitlab':
+      return new GitLabAPI(endpoint, token, login, manageAccountToken)
+    case 'forgejo':
+      return new ForgejoAPI(endpoint, token, login, manageAccountToken)
+    case 'gitea':
+      return new GiteaAPI(endpoint, token, login, manageAccountToken)
+    case 'dotcom':
+    case 'enterprise':
+      return new API(
+        endpoint,
+        token,
+        login,
+        copilotEndpoint,
+        manageAccountToken
+      )
+    default:
+      assertNever(apiType, `Unknown API type ${apiType}`)
+  }
+}

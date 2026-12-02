@@ -253,6 +253,10 @@ test.describe('GitHub Desktop - App Launch', () => {
 
 test.describe('Auto-update', () => {
   test.skip(
+    process.platform !== 'win32',
+    'Desktop Plus only auto-updates on Windows.'
+  )
+  test.skip(
     process.platform === 'win32' && !process.env.DESKTOP_E2E_APP_PATH,
     'Windows auto-update requires an installed Squirrel app, not a packaged app directory.'
   )
@@ -419,7 +423,7 @@ test.describe('Auto-update', () => {
       await dialog.waitFor({ state: 'visible', timeout: 5000 })
 
       await expect(dialog.locator('.updating-message')).toContainText(
-        'Do not close GitHub Desktop while the update is in progress'
+        'Do not close Desktop Plus while the update is in progress'
       )
 
       // Reset mock and trigger quit again to test Quit Anyway

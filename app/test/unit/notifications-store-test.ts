@@ -56,6 +56,7 @@ describe('NotificationsStore', async () => {
     const endpoint = 'https://api.github.com'
     const gitHubRepository = new GitHubRepository(
       'repo',
+      'github',
       new Owner('owner', endpoint, 1),
       1
     )
@@ -65,7 +66,12 @@ describe('NotificationsStore', async () => {
       gitHubRepository,
       false,
       null,
+      null,
+      null,
+      null,
+      null,
       {},
+      null,
       false,
       undefined,
       undefined,
@@ -87,6 +93,7 @@ describe('NotificationsStore', async () => {
       new Account(
         'author',
         endpoint,
+        'dotcom',
         'test-token',
         [createMockAPIEmail(commit.author.email)],
         '',

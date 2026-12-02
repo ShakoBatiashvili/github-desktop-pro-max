@@ -3,10 +3,25 @@ import { Dialog, DialogContent, DialogFooter } from '../dialog'
 import { Dispatcher } from '../dispatcher'
 import { OkCancelButtonGroup } from '../dialog/ok-cancel-button-group'
 import { Account } from '../../models/account'
+import { getHTMLURL } from '../../lib/api'
+import {
+  isCodebergCloud,
+  isGitLabCloud,
+  isGiteaCloud,
+} from '../../lib/endpoint-capabilities'
 import { Ref } from '../lib/ref'
+import { assertNever } from '../../lib/fatal-error'
 
 interface IInvalidatedTokenProps {
-  readonly dispatcher: Pick<Dispatcher, 'showAccountSignInDialog'>
+  readonly dispatcher: Pick<
+    Dispatcher,
+    | 'showAccountSignInDialog'
+    | 'showBitbucketSignInDialog'
+    | 'showGitLabSignInDialog'
+    | 'showCodebergSignInDialog'
+    | 'showGiteaSignInDialog'
+    | 'showSelfHostedSignInDialog'
+  >
   readonly account: Account
   readonly onDismissed: () => void
 }
@@ -46,8 +61,49 @@ export class InvalidatedToken extends React.Component<IInvalidatedTokenProps> {
 
     onDismissed()
 
-    // Other accounts may still be signed in to the same endpoint, so sign
-    // back in to this specific account rather than any account.
-    dispatcher.showAccountSignInDialog(account.endpoint, account.login)
+    switch (account.apiType) {
+      case 'dotcom':
+      case 'enterprise':
+        // Other accounts may still be signed in to the same endpoint, so sign
+        // back in to this specific account rather than any account.
+        dispatcher.showAccountSignInDialog(account.endpoint, account.login)
+        break
+      case 'bitbucket':
+        dispatcher.showBitbucketSignInDialog()
+        break
+      case 'gitlab':
+        if (isGitLabCloud(account.endpoint)) {
+          dispatcher.showGitLabSignInDialog()
+        } else {
+          dispatcher.showSelfHostedSignInDialog(
+            'gitlab',
+            getHTMLURL(account.endpoint)
+          )
+        }
+        break
+      case 'forgejo':
+        if (isCodebergCloud(account.endpoint)) {
+          dispatcher.showCodebergSignInDialog()
+        } else {
+          dispatcher.showSelfHostedSignInDialog(
+            'forgejo',
+            getHTMLURL(account.endpoint)
+          )
+        }
+        break
+      case 'gitea':
+        if (isGiteaCloud(account.endpoint)) {
+          dispatcher.showGiteaSignInDialog()
+        } else {
+          dispatcher.showSelfHostedSignInDialog(
+            'gitea',
+            getHTMLURL(account.endpoint)
+          )
+        }
+        break
+      default:
+        console.error('Unknown sign-in dialog for account:', account)
+        assertNever(account.apiType, 'Unknown sign-in dialog for account')
+    }
   }
 }

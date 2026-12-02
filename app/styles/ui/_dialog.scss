@@ -29,6 +29,9 @@
 @import 'dialogs/push-protection';
 @import 'dialogs/hook-failed';
 @import 'dialogs/commit_progress';
+@import 'dialogs/manage-remotes';
+@import 'dialogs/snoozed-repositories';
+@import 'dialogs/push-to-remote';
 @import 'dialogs/copilot-conflicts-loading';
 @import 'dialogs/copilot-app-not-found';
 
@@ -547,7 +550,8 @@ dialog {
       $default-tab-height: 500px;
       min-height: $default-tab-height;
 
-      &.accounts-tab {
+      &.accounts-tab,
+      &.appearance-tab {
         max-height: $default-tab-height;
         overflow: auto;
       }
@@ -624,6 +628,27 @@ dialog {
     }
   }
 
+  &#delete-repository-group,
+  &#pull-branch-deleted {
+    .checkbox-component {
+      margin-top: var(--spacing);
+    }
+  }
+
+  &#change-repository-group-name {
+    width: 450px;
+
+    .description {
+      color: var(--text-secondary-color);
+      font-size: var(--font-size-sm);
+      margin-bottom: var(--spacing);
+
+      p {
+        margin: 0;
+      }
+    }
+  }
+
   &#sign-in {
     width: 400px;
 
@@ -634,6 +659,11 @@ dialog {
       .button-component {
         width: 100%;
       }
+    }
+
+    .app-password-note {
+      font-size: var(--font-size-sm);
+      margin-top: var(--spacing);
     }
 
     .forgot-password-row,

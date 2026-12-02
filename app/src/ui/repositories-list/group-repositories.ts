@@ -1,3 +1,4 @@
+import * as Path from 'path'
 import {
   Repository,
   ILocalRepositoryState,
@@ -11,14 +12,18 @@ import { getHTMLURL } from '../../lib/api'
 import { caseInsensitiveCompare, compare } from '../../lib/compare'
 import { IFilterListGroup, IFilterListItem } from '../lib/filter-list'
 import { IAheadBehind } from '../../models/branch'
+import { WorktreeEntry } from '../../models/worktree'
 import { assertNever } from '../../lib/fatal-error'
-import { isDotCom } from '../../lib/endpoint-capabilities'
+import { isGHE, isGHES } from '../../lib/endpoint-capabilities'
 import { Owner } from '../../models/owner'
 import { IAccountIdentity } from '../../models/account'
 
-export type RepositoryListGroup =
+export type RepositoryListGroup = (
   | {
       kind: 'recent'
+    }
+  | {
+      kind: 'pins'
     }
   | ({
       /** Undefined preserves the old heading; null labels it Unassociated. */
@@ -28,18 +33,23 @@ export type RepositoryListGroup =
       | { kind: 'dotcom'; owner: Owner }
       | { kind: 'enterprise'; host: string }
     ))
+) & { displayName: string | null }
 
 const getBaseGroupKey = (group: RepositoryListGroup) => {
   const { kind } = group
+  const { displayName } = group
   switch (kind) {
+    case 'pins':
+      return `-1:pins`
     case 'recent':
       return `0:recent`
     case 'dotcom':
-      return `1:dotcom:${group.owner.login}`
+      return displayName ? `1:${displayName}` : `1:${group.owner.login}`
     case 'enterprise':
-      return `2:enterprise:${group.host}`
+      // Allow mixing together dotcom and enterprise repos when setting a group name manually
+      return displayName ? `1:${displayName}` : `2:${group.host}`
     case 'other':
-      return `3:other`
+      return displayName ? `1:${displayName}` : `3:other`
     default:
       assertNever(group, `Unknown repository group kind ${kind}`)
   }
@@ -48,10 +58,20 @@ const getBaseGroupKey = (group: RepositoryListGroup) => {
 /** Returns a unique grouping key, comparing account logins case-insensitively. */
 export const getGroupKey = (group: RepositoryListGroup) => {
   const key = getBaseGroupKey(group)
+  if (group.kind === 'pins' || group.displayName !== null) {
+    return key
+  }
   return group.kind === 'recent' || group.accountLogin === undefined
     ? key
     : `${key}:${JSON.stringify(group.accountLogin?.toLowerCase() ?? null)}`
 }
+
+/** Returns the value groups are sorted by in their default order */
+const getGroupSortKey = (groupKey: string) => groupKey.toLowerCase()
+
+/** Compares two group keys in the order the groups are displayed by default */
+const compareGroupKeys = (x: string, y: string) =>
+  compare(getGroupSortKey(x), getGroupSortKey(y))
 
 export type Repositoryish = Repository | CloningRepository
 
@@ -62,6 +82,17 @@ export interface IRepositoryListItem extends IFilterListItem {
   readonly needsDisambiguation: boolean
   readonly aheadBehind: IAheadBehind | null
   readonly changedFilesCount: number
+  readonly branchName: string | null
+  readonly defaultBranchName: string | null
+  /**
+   * The worktree this row represents, when worktrees are shown in the list.
+   *
+   * The repository row carries the main worktree (so clicking it switches to
+   * the main worktree); linked worktrees each get their own row nested below
+   * it. `null` when worktree info isn't available (feature disabled or not yet
+   * loaded), in which case the row is a plain repository row.
+   */
+  readonly worktree: WorktreeEntry | null
 }
 
 const recentRepositoriesThreshold = 7
@@ -69,30 +100,43 @@ const recentRepositoriesThreshold = 7
 const getHostForRepository = (repo: RepositoryWithGitHubRepository) =>
   new URL(getHTMLURL(repo.gitHubRepository.endpoint)).host
 
-const getGroupForRepository = (
+export const getGroupForRepository = (
   repo: Repositoryish,
   multiAccountEndpoints: ReadonlySet<string>
 ): RepositoryListGroup => {
+  const displayName = repo instanceof Repository ? repo.groupName : null
   if (repo instanceof Repository && isRepositoryWithGitHubRepository(repo)) {
     const accountLogin = multiAccountEndpoints.has(
       repo.gitHubRepository.endpoint.toLowerCase()
     )
       ? repo.login
       : undefined
-    return isDotCom(repo.gitHubRepository.endpoint)
-      ? { kind: 'dotcom', owner: repo.gitHubRepository.owner, accountLogin }
-      : { kind: 'enterprise', host: getHostForRepository(repo), accountLogin }
+    return isGHE(repo.gitHubRepository.endpoint) ||
+      isGHES(repo.gitHubRepository.endpoint)
+      ? {
+          kind: 'enterprise',
+          host: getHostForRepository(repo),
+          accountLogin,
+          displayName,
+        }
+      : {
+          kind: 'dotcom',
+          owner: repo.gitHubRepository.owner,
+          accountLogin,
+          displayName,
+        }
   }
   return {
     kind: 'other',
     accountLogin:
       repo instanceof Repository ? repo.login ?? undefined : undefined,
+    displayName,
   }
 }
 
 type RepoGroupItem = { group: RepositoryListGroup; repos: Repositoryish[] }
 
-function getMultiAccountEndpoints(
+export function getMultiAccountEndpoints(
   repositories: ReadonlyArray<Repositoryish>,
   accounts: ReadonlyArray<IAccountIdentity>
 ): ReadonlySet<string> {
@@ -147,7 +191,7 @@ export function groupRepositories(
 
   for (const repo of repositories) {
     if (recentSet?.has(repo.id) && repo instanceof Repository) {
-      addToGroup({ kind: 'recent' }, repo)
+      addToGroup({ kind: 'recent', displayName: repo.groupName }, repo)
     }
 
     addToGroup(getGroupForRepository(repo, multiAccountEndpoints), repo)
@@ -156,8 +200,8 @@ export function groupRepositories(
   return Array.from(groups)
     .sort(
       ([xKey, x], [yKey, y]) =>
-        compare(getBaseGroupKey(x.group), getBaseGroupKey(y.group)) ||
-        compare(xKey, yKey)
+        compareGroupKeys(getBaseGroupKey(x.group), getBaseGroupKey(y.group)) ||
+        compareGroupKeys(xKey, yKey)
     )
     .map(([, { group, repos }]) => ({
       identifier: group,
@@ -204,6 +248,13 @@ const toSortedListItems = (
       const repoState = localRepositoryStateLookup.get(r.id)
       const title = getDisplayTitle(r)
 
+      const aheadBehind = repoState?.aheadBehind ?? null
+      const changedFilesCount = repoState?.changedFilesCount ?? 0
+      const mainWorktree =
+        getWorktrees(r, repoState).find(wt => wt.type === 'main') ?? null
+      const isMainWorktreeActive =
+        mainWorktree === null || mainWorktree.path === r.path
+
       return {
         text: r instanceof Repository ? [title, nameOf(r)] : [title],
         id: r.id.toString(),
@@ -217,11 +268,279 @@ const toSortedListItems = (
           // disambiguate it.
           ((groupNames.get(title) ?? 0) > 1 && group.kind === 'enterprise') ||
           ((allNames.get(title) ?? 0) > 1 && group.kind === 'recent'),
-        aheadBehind: repoState?.aheadBehind ?? null,
-        changedFilesCount: repoState?.changedFilesCount ?? 0,
+        aheadBehind: isMainWorktreeActive ? aheadBehind : null,
+        changedFilesCount: isMainWorktreeActive ? changedFilesCount : 0,
+        branchName: mainWorktree
+          ? shortBranchName(mainWorktree.branch)
+          : repoState?.branchName ?? null,
+        defaultBranchName: repoState?.defaultBranchName ?? null,
+        worktree: mainWorktree,
       }
     })
     .sort(({ repository: x }, { repository: y }) =>
       caseInsensitiveCompare(getDisplayTitle(x), getDisplayTitle(y))
     )
+    .flatMap(item => [
+      item,
+      ...buildLinkedWorktreeRows(item, localRepositoryStateLookup),
+    ])
+}
+
+const shortBranchName = (branch: string | null): string | null =>
+  branch ? branch.replace(/^refs\/heads\//, '') : null
+
+function getWorktrees(
+  r: Repositoryish,
+  repoState: ILocalRepositoryState | undefined
+): ReadonlyArray<WorktreeEntry> {
+  return r instanceof Repository ? repoState?.worktrees ?? [] : []
+}
+
+/**
+ * Builds the rows for a repository's linked worktrees, which are nested below
+ * the repository's own row (that one represents the main worktree).
+ */
+function buildLinkedWorktreeRows(
+  item: IRepositoryListItem,
+  localRepositoryStateLookup: ReadonlyMap<number, ILocalRepositoryState>
+): IRepositoryListItem[] {
+  const r = item.repository
+  const repoState = localRepositoryStateLookup.get(r.id)
+  const aheadBehind = repoState?.aheadBehind ?? null
+  const changedFilesCount = repoState?.changedFilesCount ?? 0
+
+  // Linked worktree rows match the same filter text as their repository so they travel with it
+  return getWorktrees(r, repoState)
+    .filter(wt => wt.type === 'linked')
+    .map((wt): IRepositoryListItem => {
+      const isActiveWorktree = wt.path === r.path
+      return {
+        text: [Path.basename(wt.path)],
+        id: `${r.id}:${wt.path}`,
+        repository: r,
+        needsDisambiguation: false,
+        aheadBehind: isActiveWorktree ? aheadBehind : null,
+        changedFilesCount: isActiveWorktree ? changedFilesCount : 0,
+        branchName: shortBranchName(wt.branch),
+        defaultBranchName: repoState?.defaultBranchName ?? null,
+        worktree: wt,
+      }
+    })
+}
+
+/**
+ * Extracts pinned items from existing groups and returns a Pins group, or null
+ * if none of the pinned IDs are found in the groups.
+ */
+export function buildPinnedGroup(
+  pinnedIds: ReadonlyArray<number>,
+  allGroups: ReadonlyArray<
+    IFilterListGroup<IRepositoryListItem, RepositoryListGroup>
+  >
+): IFilterListGroup<IRepositoryListItem, RepositoryListGroup> | null {
+  if (pinnedIds.length === 0) {
+    return null
+  }
+
+  const idToItems = new Map<number, IRepositoryListItem[]>()
+  const completedIds = new Set<number>()
+  for (const group of allGroups) {
+    for (const item of group.items) {
+      const id = item.repository.id
+      if (id <= 0 || completedIds.has(id)) {
+        continue
+      }
+      const rows = idToItems.get(id)
+      if (rows === undefined) {
+        idToItems.set(id, [item])
+      } else {
+        rows.push(item)
+      }
+    }
+    for (const id of idToItems.keys()) {
+      completedIds.add(id)
+    }
+  }
+
+  const items = pinnedIds.flatMap(id => idToItems.get(id) ?? [])
+
+  if (items.length === 0) {
+    return null
+  }
+
+  return { identifier: { kind: 'pins', displayName: null }, items }
+}
+
+/**
+ * Returns groups with pinned items removed so they only appear in the Pins group.
+ */
+export function filterPinnedFromGroups(
+  pinnedIds: ReadonlyArray<number>,
+  groups: ReadonlyArray<
+    IFilterListGroup<IRepositoryListItem, RepositoryListGroup>
+  >
+): ReadonlyArray<IFilterListGroup<IRepositoryListItem, RepositoryListGroup>> {
+  if (pinnedIds.length === 0) {
+    return groups
+  }
+
+  const pinnedIdSet = new Set(pinnedIds)
+  return groups
+    .map(group => ({
+      ...group,
+      items: group.items.filter(item => !pinnedIdSet.has(item.repository.id)),
+    }))
+    .filter(group => group.items.length > 0)
+}
+
+export function isReorderableRepositoryGroup(group: RepositoryListGroup) {
+  return group.kind !== 'pins' && group.kind !== 'recent'
+}
+
+/**
+ * Reorders the groups according to the order saved by the user.
+ */
+export function applyRepositoryGroupOrder<
+  T extends { readonly identifier: RepositoryListGroup }
+>(
+  groups: ReadonlyArray<T>,
+  savedOrder: ReadonlyArray<string>
+): ReadonlyArray<T> {
+  if (savedOrder.length === 0) {
+    return groups
+  }
+
+  const savedIndices = getFirstIndices(savedOrder)
+
+  const fixedGroups = groups.filter(
+    group => !isReorderableRepositoryGroup(group.identifier)
+  )
+  const reorderableGroups = groups
+    .filter(group => isReorderableRepositoryGroup(group.identifier))
+    .map(group => {
+      const key = getGroupKey(group.identifier)
+      return {
+        group,
+        sortKey: getGroupSortKey(key),
+        savedIndex: savedIndices.get(key),
+      }
+    })
+
+  const ordered = reorderableGroups
+    .filter(entry => entry.savedIndex !== undefined)
+    .sort((x, y) => x.savedIndex! - y.savedIndex!)
+
+  for (const entry of reorderableGroups) {
+    if (entry.savedIndex !== undefined) {
+      continue
+    }
+
+    // Ties count as sorting before, so keys that only differ in case keep
+    // their default relative order.
+    const predecessorIndex = ordered.findLastIndex(
+      other => compare(other.sortKey, entry.sortKey) <= 0
+    )
+    ordered.splice(predecessorIndex + 1, 0, entry)
+  }
+
+  return [...fixedGroups, ...ordered.map(entry => entry.group)]
+}
+
+/**
+ * Returns the group order that results from moving a group before or after
+ * another one, or `savedOrder` itself if the displayed order wouldn't change.
+ *
+ * The result also contains the saved keys of groups that aren't currently displayed,
+ * so they get their previous position back when/if they reappear.
+ */
+export function moveRepositoryGroupInOrder(
+  savedOrder: ReadonlyArray<string>,
+  displayedKeys: ReadonlyArray<string>,
+  movedKey: string,
+  targetKey: string,
+  position: 'before' | 'after'
+): ReadonlyArray<string> {
+  const displayed = [...new Set(displayedKeys)]
+  if (
+    movedKey === targetKey ||
+    !displayed.includes(movedKey) ||
+    !displayed.includes(targetKey)
+  ) {
+    return savedOrder
+  }
+
+  const order = [...displayed]
+  for (const [index, key] of savedOrder.entries()) {
+    if (order.includes(key)) {
+      continue
+    }
+
+    const predecessor = savedOrder
+      .slice(0, index)
+      .reverse()
+      .find(k => order.includes(k))
+    order.splice(
+      predecessor === undefined ? 0 : order.indexOf(predecessor) + 1,
+      0,
+      key
+    )
+  }
+
+  order.splice(order.indexOf(movedKey), 1)
+  const targetIndex = order.indexOf(targetKey)
+  order.splice(
+    position === 'before' ? targetIndex : targetIndex + 1,
+    0,
+    movedKey
+  )
+
+  const displayedSet = new Set(displayed)
+  const newDisplayed = order.filter(key => displayedSet.has(key))
+  return newDisplayed.every((key, i) => key === displayed[i])
+    ? savedOrder
+    : order
+}
+
+export interface IRepositoryGroupDropTarget {
+  readonly groupKey: string
+  readonly position: 'before' | 'after'
+}
+
+export function getRepositoryGroupDropBoundary(
+  displayedKeys: ReadonlyArray<string>,
+  target: IRepositoryGroupDropTarget
+): IRepositoryGroupDropTarget {
+  if (target.position === 'before') {
+    return target
+  }
+
+  const index = displayedKeys.indexOf(target.groupKey)
+  const nextKey = index < 0 ? undefined : displayedKeys.at(index + 1)
+  return nextKey === undefined
+    ? target
+    : { groupKey: nextKey, position: 'before' }
+}
+
+export function areRepositoryGroupDropTargetsEqual(
+  x: IRepositoryGroupDropTarget | null,
+  y: IRepositoryGroupDropTarget | null
+) {
+  return (
+    x === y ||
+    (x !== null &&
+      y !== null &&
+      x.groupKey === y.groupKey &&
+      x.position === y.position)
+  )
+}
+
+/** Maps each value to the index of its first occurrence in the array. */
+function getFirstIndices(values: ReadonlyArray<string>) {
+  const indices = new Map<string, number>()
+  for (const [index, value] of values.entries()) {
+    if (!indices.has(value)) {
+      indices.set(value, index)
+    }
+  }
+  return indices
 }

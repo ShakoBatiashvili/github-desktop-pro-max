@@ -25,6 +25,7 @@ import {
   insufficientGitHubRepoPermissions,
   discardChangesHandler,
   secretScanningPushProtectionErrorHandler,
+  pullBranchDeletedHandler,
 } from './dispatcher'
 import {
   AppStore,
@@ -119,6 +120,10 @@ if (!process.env.TEST_ENV) {
 // gets fixed and propagated to electron.
 if (__DARWIN__) {
   require('../lib/fix-emoji-spacing')
+}
+
+if (__FLATPAK__) {
+  process.env['LD_LIBRARY_PATH'] = '/app/lib'
 }
 
 let currentState: IAppState | null = null
@@ -347,6 +352,7 @@ dispatcher.registerErrorHandler(lfsAttributeMismatchHandler)
 dispatcher.registerErrorHandler(insufficientGitHubRepoPermissions)
 dispatcher.registerErrorHandler(pushNeedsPullHandler)
 dispatcher.registerErrorHandler(samlReauthRequired)
+dispatcher.registerErrorHandler(pullBranchDeletedHandler)
 dispatcher.registerErrorHandler(backgroundTaskHandler)
 dispatcher.registerErrorHandler(missingRepositoryHandler)
 dispatcher.registerErrorHandler(localChangesOverwrittenHandler)

@@ -1,9 +1,13 @@
 import * as Path from 'path'
 import * as React from 'react'
 import { Dispatcher } from '../dispatcher'
-import { getDefaultDir, setDefaultDir } from '../lib/default-dir'
+import {
+  getDefaultDirForAccount,
+  setDefaultDirForAccount,
+} from '../lib/default-dir'
 import {
   Account,
+  AccountAPIType,
   IAccountIdentity,
   isDotComAccount,
   isEnterpriseAccount,
@@ -18,9 +22,14 @@ import {
 } from '../../lib/remote-parsing'
 import { resolveURLCloneInfo } from '../../lib/clone-info'
 import { API, IAPIRepository, IAPIRepositoryCloneInfo } from '../../lib/api'
+import { getForgejoNameForAccounts } from '../../lib/forgejo-name'
 import { Dialog, DialogError, DialogFooter, DialogContent } from '../dialog'
 import { TabBar } from '../tab-bar'
-import { CloneRepositoryTab } from '../../models/clone-repository-tab'
+import {
+  ALL_CLONE_REPO_TABS,
+  CloneRepositoryTab,
+  NonGenericCloneRepositoryTab,
+} from '../../models/clone-repository-tab'
 import { CloneGenericRepository } from './clone-generic-repository'
 import { CloneGithubRepository } from './clone-github-repository'
 import { assertNever } from '../../lib/fatal-error'
@@ -90,22 +99,35 @@ interface ICloneRepositoryProps {
 }
 
 interface ICloneRepositoryState {
-  /** A copy of the path state field which is set when the component initializes.
-   *
-   *  This value, as opposed to the path state variable, doesn't change for the
-   *  lifetime of the component. Used to keep track of whether the user has
-   *  modified the path state field which influences whether we show a
-   *  warning about the directory already existing or not.
-   *
-   *  See the onWindowFocus method for more information.
-   */
-  readonly initialPath: string | null
-
   /** Are we currently trying to load the entered repository? */
   readonly loading: boolean
 
   /** The persisted state of the CloneGitHubRepository component. */
   readonly gitHubTabState: IGitHubTabState
+
+  /**
+   * The persisted state of the CloneGitHubRepository component for
+   * the Bitbucket account.
+   */
+  readonly bitbucketTabState: IGitHubTabState
+
+  /**
+   * The persisted state of the CloneGitHubRepository component for
+   * the GitLab account.
+   */
+  readonly gitlabTabState: IGitHubTabState
+
+  /**
+   * The persisted state of the CloneGitHubRepository component for
+   * the Forgejo account.
+   */
+  readonly forgejoTabState: IGitHubTabState
+
+  /**
+   * The persisted state of the CloneGitHubRepository component for
+   * the Gitea account.
+   */
+  readonly giteaTabState: IGitHubTabState
 
   /**
    * The persisted state of the CloneGenericRepository component.
@@ -141,7 +163,7 @@ interface IUrlTabState extends IBaseTabState {
  * Persisted state for the CloneGitHubRepository component.
  */
 interface IGitHubTabState extends IBaseTabState {
-  readonly kind: 'gitHubTabState'
+  readonly kind: 'gitHubTabState' | AccountAPIType
 
   /**
    * The contents of the filter text box used to filter the list of
@@ -154,6 +176,13 @@ interface IGitHubTabState extends IBaseTabState {
    * is selected.
    */
   readonly selectedItem: IAPIRepository | null
+
+  /**
+   * The account picked in a non-GitHub provider tab, or null to use the first
+   * account of that provider. Unused by the GitHub tab, which uses the
+   * `selectedAccount` prop instead.
+   */
+  readonly selectedAccount: Account | null
 }
 
 /** What to clone, captured when the user starts cloning. */
@@ -164,8 +193,8 @@ interface ICloneRequest {
   readonly path: string | null
 
   /**
-   * The account selected in the GitHub tab, or null when cloning from the
-   * URL tab.
+   * The account selected in the GitHub or provider tab, or null when cloning
+   * from the URL tab.
    */
   readonly account: Account | null
 }
@@ -200,6 +229,21 @@ export class CloneRepository extends React.Component<
     ]
   )
 
+  private getAccountsForTab = memoizeOne(
+    (tab: CloneRepositoryTab, accounts: ReadonlyArray<Account>) => {
+      if (tab === CloneRepositoryTab.GitHub) {
+        return this.getAccountsInPickerOrder(accounts)
+      }
+      const apiType = this.getAccountAPIType(tab)
+      if (apiType === 'generic') {
+        return []
+      }
+      return groupAccountsByHost(
+        accounts.filter(account => account.apiType === apiType)
+      ).flatMap(([, hostAccounts]) => hostAccounts)
+    }
+  )
+
   private mounted = false
 
   /**
@@ -220,15 +264,26 @@ export class CloneRepository extends React.Component<
       url: this.props.initialURL || '',
     }
 
+    const initialProviderTabState = {
+      filterText: '',
+      selectedItem: null,
+      selectedAccount: null,
+      ...initialBaseTabState,
+    }
+
     this.state = {
-      initialPath: defaultDirectory,
       loading: false,
       gitHubTabState: {
         kind: 'gitHubTabState',
         filterText: '',
         selectedItem: null,
+        selectedAccount: null,
         ...initialBaseTabState,
       },
+      bitbucketTabState: { kind: 'bitbucket', ...initialProviderTabState },
+      gitlabTabState: { kind: 'gitlab', ...initialProviderTabState },
+      forgejoTabState: { kind: 'forgejo', ...initialProviderTabState },
+      giteaTabState: { kind: 'gitea', ...initialProviderTabState },
       urlTabState: {
         kind: 'urlTabState',
         ...initialBaseTabState,
@@ -237,6 +292,28 @@ export class CloneRepository extends React.Component<
 
     this.gitHubTabAccount = this.getSelectedAccount()
     this.initializePath()
+  }
+
+  private getAccountAPIType(
+    tab: CloneRepositoryTab
+  ): AccountAPIType | 'generic' {
+    switch (tab) {
+      case CloneRepositoryTab.GitHub:
+        // The GitHub tab lists both GitHub.com and GitHub Enterprise accounts.
+        return 'dotcom'
+      case CloneRepositoryTab.Bitbucket:
+        return 'bitbucket'
+      case CloneRepositoryTab.GitLab:
+        return 'gitlab'
+      case CloneRepositoryTab.Forgejo:
+        return 'forgejo'
+      case CloneRepositoryTab.Gitea:
+        return 'gitea'
+      case CloneRepositoryTab.Generic:
+        return 'generic'
+      default:
+        return assertNever(tab, `Unknown tab: ${tab}`)
+    }
   }
 
   public componentDidUpdate(prevProps: ICloneRepositoryProps) {
@@ -281,10 +358,30 @@ export class CloneRepository extends React.Component<
   }
 
   private initializePath = async () => {
-    const initialPath = await getDefaultDir()
-    const gitHubTabState = { ...this.state.gitHubTabState, path: initialPath }
-    const urlTabState = { ...this.state.urlTabState, path: initialPath }
-    this.setState({ initialPath, gitHubTabState, urlTabState })
+    const withDefaultPath = async <T extends IBaseTabState>(
+      tabState: T,
+      tab: CloneRepositoryTab
+    ): Promise<T> => ({
+      ...tabState,
+      path: await getDefaultDirForAccount(this.getAccountForTab(tab)),
+    })
+
+    const { state } = this
+    const Tab = CloneRepositoryTab
+    this.setState({
+      gitHubTabState: await withDefaultPath(state.gitHubTabState, Tab.GitHub),
+      bitbucketTabState: await withDefaultPath(
+        state.bitbucketTabState,
+        Tab.Bitbucket
+      ),
+      gitlabTabState: await withDefaultPath(state.gitlabTabState, Tab.GitLab),
+      forgejoTabState: await withDefaultPath(
+        state.forgejoTabState,
+        Tab.Forgejo
+      ),
+      giteaTabState: await withDefaultPath(state.giteaTabState, Tab.Gitea),
+      urlTabState: await withDefaultPath(state.urlTabState, Tab.Generic),
+    })
 
     // Update the local path based on the current url now that we have an
     // initial path
@@ -294,6 +391,13 @@ export class CloneRepository extends React.Component<
 
   public render() {
     const { error } = this.getSelectedTabState()
+    const filteredTabs = this.getFilteredTabs()
+    const selectedTabBarIndex = filteredTabs.indexOf(this.props.selectedTab)
+    if (selectedTabBarIndex === -1) {
+      // The selected provider tab has no accounts (e.g. they were signed out).
+      // Emulate clicking on the first tab, which is always available.
+      this.onTabClicked(0)
+    }
     return (
       <Dialog
         className="clone-repository"
@@ -305,10 +409,13 @@ export class CloneRepository extends React.Component<
       >
         <TabBar
           onTabClicked={this.onTabClicked}
-          selectedIndex={this.props.selectedTab}
+          selectedIndex={selectedTabBarIndex}
         >
-          <span id="github-tab">GitHub</span>
-          <span id="url-tab">URL</span>
+          {filteredTabs.map(tab => (
+            <span key={tab} id={this.getTabId(tab)}>
+              {this.getTabName(tab)}
+            </span>
+          ))}
         </TabBar>
 
         {error ? <DialogError>{error.message}</DialogError> : null}
@@ -322,10 +429,53 @@ export class CloneRepository extends React.Component<
     )
   }
 
-  private getSelectedTabId = () => {
-    return this.props.selectedTab === CloneRepositoryTab.GitHub
-      ? 'github-tab'
-      : 'url-tab'
+  /**
+   * The tabs shown in the tab bar: the GitHub and URL tabs, and the tab of
+   * every other provider with a signed-in account.
+   */
+  private getFilteredTabs() {
+    return ALL_CLONE_REPO_TABS.filter(
+      tab =>
+        tab === CloneRepositoryTab.GitHub ||
+        tab === CloneRepositoryTab.Generic ||
+        this.getAccountsForTab(tab, this.props.accounts).length > 0
+    )
+  }
+
+  private getSelectedTabId() {
+    return this.getTabId(this.props.selectedTab)
+  }
+
+  private getTabId(tab: CloneRepositoryTab) {
+    switch (tab) {
+      case CloneRepositoryTab.GitHub:
+        return 'github-tab'
+      case CloneRepositoryTab.Generic:
+        return 'url-tab'
+      default:
+        return `tab-${tab}`
+    }
+  }
+
+  private getTabName(tab: CloneRepositoryTab) {
+    switch (tab) {
+      case CloneRepositoryTab.GitHub:
+        return 'GitHub'
+      case CloneRepositoryTab.Bitbucket:
+        return 'Bitbucket'
+      case CloneRepositoryTab.GitLab:
+        return 'GitLab'
+      case CloneRepositoryTab.Forgejo:
+        return getForgejoNameForAccounts(
+          this.getAccountsForTab(tab, this.props.accounts)
+        )
+      case CloneRepositoryTab.Gitea:
+        return 'Gitea'
+      case CloneRepositoryTab.Generic:
+        return 'URL'
+      default:
+        return assertNever(tab, `Unknown tab: ${tab}`)
+    }
   }
 
   private checkIfCloningDisabled = () => {
@@ -359,8 +509,8 @@ export class CloneRepository extends React.Component<
   private renderFooter() {
     const selectedTab = this.props.selectedTab
     if (
-      selectedTab === CloneRepositoryTab.GitHub &&
-      this.getSelectedAccount() === null
+      selectedTab !== CloneRepositoryTab.Generic &&
+      this.getAccountForTab(selectedTab) === null
     ) {
       return null
     }
@@ -374,7 +524,8 @@ export class CloneRepository extends React.Component<
     )
   }
 
-  private onTabClicked = (tab: CloneRepositoryTab) => {
+  private onTabClicked = (index: number) => {
+    const tab = this.getFilteredTabs()[index]
     this.props.onTabSelected(tab)
   }
 
@@ -398,12 +549,16 @@ export class CloneRepository extends React.Component<
           />
         )
 
-      case CloneRepositoryTab.GitHub: {
-        const tabState = this.state.gitHubTabState
-        const selectedAccount = this.getSelectedAccount()
+      case CloneRepositoryTab.GitHub:
+      case CloneRepositoryTab.Bitbucket:
+      case CloneRepositoryTab.GitLab:
+      case CloneRepositoryTab.Forgejo:
+      case CloneRepositoryTab.Gitea: {
+        const tabState = this.getGitHubTabState(tab)
+        const selectedAccount = this.getAccountForTab(tab)
 
         if (selectedAccount === null) {
-          return <DialogContent>{this.renderSignIn()}</DialogContent>
+          return <DialogContent>{this.renderSignIn(tab)}</DialogContent>
         }
 
         const accountState = this.props.apiRepositories.get(selectedAccount)
@@ -416,7 +571,7 @@ export class CloneRepository extends React.Component<
           <CloneGithubRepository
             path={tabState.path ?? ''}
             account={selectedAccount}
-            accounts={this.props.accounts}
+            accounts={this.getAccountsForTab(tab, this.props.accounts)}
             selectedItem={tabState.selectedItem}
             onSelectionChanged={this.onSelectionChanged}
             onPathChanged={this.onPathChanged}
@@ -437,8 +592,42 @@ export class CloneRepository extends React.Component<
   }
 
   private onSelectedAccountChanged = (account: Account) => {
+    const tab = this.props.selectedTab
+    if (tab === CloneRepositoryTab.GitHub) {
+      this.onGitHubAccountChanged(account)
+    } else if (tab !== CloneRepositoryTab.Generic) {
+      if (!isSameAccount(account, this.getAccountForTab(tab))) {
+        this.setGitHubTabState(
+          { selectedAccount: account, selectedItem: null, filterText: '' },
+          tab
+        )
+        this.updateUrl('')
+      }
+      this.updatePathForAccount(account, tab)
+    }
+  }
+
+  private onGitHubAccountChanged(account: Account) {
     this.resetGitHubTabSelectionIfAccountChanged(account)
     this.props.dispatcher.changeCloneRepositoriesAccount(account)
+    this.updatePathForAccount(account, CloneRepositoryTab.GitHub)
+  }
+
+  /**
+   * Point the path field of the given tab to the last clone location used
+   * with the given account, keeping the repository name entered by the user.
+   */
+  private updatePathForAccount = async (
+    account: Account,
+    tab: CloneRepositoryTab
+  ) => {
+    const defaultDir = await getDefaultDirForAccount(account)
+    const { lastParsedIdentifier } = this.getTabState(tab)
+    const safeName = lastParsedIdentifier
+      ? sanitizeCloneName(lastParsedIdentifier.name)
+      : null
+    const path = safeName ? Path.join(defaultDir, safeName) : defaultDir
+    this.setTabState({ path }, tab, this.validatePath)
   }
 
   /**
@@ -495,13 +684,51 @@ export class CloneRepository extends React.Component<
     )
   }
 
-  private getTabState(tab: CloneRepositoryTab): IBaseTabState {
+  /**
+   * The account to browse and clone with in the given tab: see
+   * `getSelectedAccount` for the GitHub tab, and the account last picked in
+   * a provider tab while it's still signed in, otherwise the provider's first
+   * account. Null for the URL tab.
+   */
+  private getAccountForTab(tab: CloneRepositoryTab): Account | null {
+    if (tab === CloneRepositoryTab.GitHub) {
+      return this.getSelectedAccount()
+    }
+    if (tab === CloneRepositoryTab.Generic) {
+      return null
+    }
+    const accounts = this.getAccountsForTab(tab, this.props.accounts)
+    const { selectedAccount } = this.getGitHubTabState(tab)
+    return (
+      accounts.find(a => isSameAccount(a, selectedAccount)) ??
+      accounts.at(0) ??
+      null
+    )
+  }
+
+  private getGitHubTabState(
+    tab: NonGenericCloneRepositoryTab
+  ): IGitHubTabState {
     if (tab === CloneRepositoryTab.GitHub) {
       return this.state.gitHubTabState
-    } else if (tab === CloneRepositoryTab.Generic) {
-      return this.state.urlTabState
+    } else if (tab === CloneRepositoryTab.Bitbucket) {
+      return this.state.bitbucketTabState
+    } else if (tab === CloneRepositoryTab.GitLab) {
+      return this.state.gitlabTabState
+    } else if (tab === CloneRepositoryTab.Forgejo) {
+      return this.state.forgejoTabState
+    } else if (tab === CloneRepositoryTab.Gitea) {
+      return this.state.giteaTabState
     } else {
       return assertNever(tab, `Unknown tab: ${tab}`)
+    }
+  }
+
+  private getTabState(tab: CloneRepositoryTab): IBaseTabState {
+    if (tab === CloneRepositoryTab.Generic) {
+      return this.state.urlTabState
+    } else {
+      return this.getGitHubTabState(tab)
     }
   }
 
@@ -538,6 +765,34 @@ export class CloneRepository extends React.Component<
         }),
         callback
       )
+    } else if (tab === CloneRepositoryTab.Bitbucket) {
+      this.setState(
+        prevState => ({
+          bitbucketTabState: { ...prevState.bitbucketTabState, ...state },
+        }),
+        callback
+      )
+    } else if (tab === CloneRepositoryTab.GitLab) {
+      this.setState(
+        prevState => ({
+          gitlabTabState: { ...prevState.gitlabTabState, ...state },
+        }),
+        callback
+      )
+    } else if (tab === CloneRepositoryTab.Forgejo) {
+      this.setState(
+        prevState => ({
+          forgejoTabState: { ...prevState.forgejoTabState, ...state },
+        }),
+        callback
+      )
+    } else if (tab === CloneRepositoryTab.Gitea) {
+      this.setState(
+        prevState => ({
+          giteaTabState: { ...prevState.giteaTabState, ...state },
+        }),
+        callback
+      )
     } else if (tab === CloneRepositoryTab.Generic) {
       this.setState(
         prevState => ({
@@ -551,15 +806,52 @@ export class CloneRepository extends React.Component<
   }
 
   private setGitHubTabState<K extends keyof IGitHubTabState>(
-    tabState: Pick<IGitHubTabState, K>
+    tabState: Pick<IGitHubTabState, K>,
+    tab: NonGenericCloneRepositoryTab = CloneRepositoryTab.GitHub
   ): void {
-    this.setState(prevState => ({
-      gitHubTabState: merge(prevState.gitHubTabState, tabState),
-    }))
+    if (tab === CloneRepositoryTab.GitHub) {
+      this.setState(prevState => ({
+        gitHubTabState: merge(prevState.gitHubTabState, tabState),
+      }))
+    } else if (tab === CloneRepositoryTab.Bitbucket) {
+      this.setState(prevState => ({
+        bitbucketTabState: merge(prevState.bitbucketTabState, tabState),
+      }))
+    } else if (tab === CloneRepositoryTab.GitLab) {
+      this.setState(prevState => ({
+        gitlabTabState: merge(prevState.gitlabTabState, tabState),
+      }))
+    } else if (tab === CloneRepositoryTab.Forgejo) {
+      this.setState(prevState => ({
+        forgejoTabState: merge(prevState.forgejoTabState, tabState),
+      }))
+    } else if (tab === CloneRepositoryTab.Gitea) {
+      this.setState(prevState => ({
+        giteaTabState: merge(prevState.giteaTabState, tabState),
+      }))
+    } else {
+      return assertNever(tab, `Unknown tab: ${tab}`)
+    }
   }
 
-  private renderSignIn() {
+  private renderSignIn(tab: CloneRepositoryTab) {
     const signInTitle = __DARWIN__ ? 'Sign In' : 'Sign in'
+    if (tab === CloneRepositoryTab.Generic) {
+      return null
+    }
+    if (tab !== CloneRepositoryTab.GitHub) {
+      return (
+        <CallToAction
+          actionTitle={signInTitle}
+          onAction={this.getSignInAction(tab)}
+        >
+          <div>
+            Sign in to your {this.getTabName(tab)} account to access your
+            repositories.
+          </div>
+        </CallToAction>
+      )
+    }
     return (
       <>
         <CallToAction actionTitle={signInTitle} onAction={this.signInDotCom}>
@@ -584,9 +876,26 @@ export class CloneRepository extends React.Component<
       return
     }
     if (this.mounted) {
-      this.onSelectedAccountChanged(result.account)
+      this.onGitHubAccountChanged(result.account)
     } else {
       this.props.dispatcher.changeCloneRepositoriesAccount(result.account)
+    }
+  }
+
+  private getSignInAction(
+    tab: Exclude<NonGenericCloneRepositoryTab, CloneRepositoryTab.GitHub>
+  ) {
+    const { dispatcher } = this.props
+    if (tab === CloneRepositoryTab.Bitbucket) {
+      return () => dispatcher.showBitbucketSignInDialog()
+    } else if (tab === CloneRepositoryTab.GitLab) {
+      return () => dispatcher.showGitLabSignInDialog()
+    } else if (tab === CloneRepositoryTab.Forgejo) {
+      return () => dispatcher.showCodebergSignInDialog()
+    } else if (tab === CloneRepositoryTab.Gitea) {
+      return () => dispatcher.showGiteaSignInDialog()
+    } else {
+      return assertNever(tab, `Unknown sign in tab: ${tab}`)
     }
   }
 
@@ -602,19 +911,27 @@ export class CloneRepository extends React.Component<
   }
 
   private onFilterTextChanged = (filterText: string) => {
-    this.setGitHubTabState({ filterText })
+    const tab = this.props.selectedTab
+    if (tab !== CloneRepositoryTab.Generic) {
+      this.setGitHubTabState({ filterText }, tab)
+    }
   }
 
   private onSelectionChanged = (selectedItem: IAPIRepository | null) => {
-    this.setGitHubTabState({ selectedItem })
+    const tab = this.props.selectedTab
+    if (tab !== CloneRepositoryTab.Generic) {
+      this.setGitHubTabState({ selectedItem }, tab)
+    }
     this.updateUrl(selectedItem === null ? '' : selectedItem.clone_url)
   }
 
   private validatePath = async () => {
     const tabState = this.getSelectedTabState()
     const { path, url, error } = tabState
-    const { initialPath } = this.state
-    const isDefaultPath = initialPath === path
+    const isDefaultPath =
+      (await getDefaultDirForAccount(
+        this.getAccountForTab(this.props.selectedTab)
+      )) === path
     const isURLNotEntered = url === ''
 
     if (isDefaultPath && isURLNotEntered) {
@@ -885,8 +1202,7 @@ export class CloneRepository extends React.Component<
       url,
       lastParsedIdentifier,
       path,
-      account:
-        tab === CloneRepositoryTab.GitHub ? this.getSelectedAccount() : null,
+      account: this.getAccountForTab(tab),
     }
   }
 
@@ -910,7 +1226,7 @@ export class CloneRepository extends React.Component<
     )
     this.props.onDismissed()
 
-    setDefaultDir(Path.resolve(path, '..'))
+    setDefaultDirForAccount(Path.resolve(path, '..'), account)
   }
 
   private onWindowFocus = () => {

@@ -33,6 +33,7 @@ function makePullRequest(
   const owner = new Owner('owner', 'https://example.com', 1)
   const repo = new GitHubRepository(
     'repo',
+    'github',
     owner,
     1,
     false,

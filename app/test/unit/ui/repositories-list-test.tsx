@@ -7,6 +7,7 @@ import { Repository } from '../../../src/models/repository'
 import { Account } from '../../../src/models/account'
 import { gitHubRepoFixture } from '../../helpers/github-repo-builder'
 import { createMockDispatcher } from '../../helpers/mock-dispatcher'
+import { defaultShowBranchNameInRepoListSetting } from '../../../src/models/show-branch-name-in-repo-list'
 
 class ListResizeObserver implements ResizeObserver {
   public constructor(private readonly callback: ResizeObserverCallback) {}
@@ -44,7 +45,12 @@ function repository(id: number, login: string | null, endpoint: string | null) {
       : gitHubRepoFixture({ owner: 'acme', name: `repo-${id}`, endpoint }),
     false,
     null,
+    null,
+    null,
+    null,
+    null,
     undefined,
+    null,
     false,
     undefined,
     undefined,
@@ -74,13 +80,19 @@ function props(
     onChangeRepositoryAccount: () => {},
     onShowRepositorySettings: () => {},
     dispatcher: createMockDispatcher({}),
+    snoozedRepositories: new Map(),
+    onOpenInNewWindow: () => {},
+    showChangedFileCount: false,
+    showBranchNameInRepoList: defaultShowBranchNameInRepoListSetting,
+    showWorktrees: false,
+    showWorktreesInRepoList: false,
   }
 }
 
 describe('RepositoriesList account groups', () => {
   const endpoint = 'https://api.github.com'
-  const alice = new Account('alice', endpoint, '', [], '', 1, '')
-  const bob = new Account('bob', endpoint, '', [], '', 2, '')
+  const alice = new Account('alice', endpoint, 'dotcom', '', [], '', 1, '')
+  const bob = new Account('bob', endpoint, 'dotcom', '', [], '', 2, '')
   const originalResizeObserver = window.ResizeObserver
 
   beforeEach(() => {

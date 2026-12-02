@@ -1,10 +1,12 @@
 export type MenuEvent =
+  | 'open-new-window'
   | 'push'
   | 'force-push'
   | 'pull'
   | 'fetch'
   | 'show-changes'
   | 'show-history'
+  | 'show-compare'
   | 'add-local-repository'
   | 'create-branch'
   | 'show-branches'
@@ -15,8 +17,10 @@ export type MenuEvent =
   | 'rename-branch'
   | 'delete-branch'
   | 'discard-all-changes'
+  | 'permanently-discard-all-changes'
   | 'stash-all-changes'
   | 'show-preferences'
+  | 'show-repository-preferences'
   | 'choose-repository'
   | 'open-working-directory'
   | 'update-branch-with-contribution-target-branch'
@@ -25,6 +29,7 @@ export type MenuEvent =
   | 'squash-and-merge-branch'
   | 'rebase-branch'
   | 'show-repository-settings'
+  | 'manage-remotes'
   | 'open-in-shell'
   | 'compare-on-github'
   | 'branch-on-github'
@@ -49,6 +54,7 @@ export type MenuEvent =
   | 'decrease-active-resizable-width'
   | 'increase-active-resizable-width'
   | 'toggle-changes-filter'
+  | 'toggle-view-mode-switches'
   | TestMenuEvent
 
 /**

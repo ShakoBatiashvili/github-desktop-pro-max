@@ -42,6 +42,22 @@ body.theme-dark {
   --secondary-button-focus-shadow-color: #{rgba($gray-200, 0.75)};
   --secondary-button-focus-border-color: #{$gray-300};
 
+  --button-destructive-background: #{rgba($red-800, 0.25)};
+  --button-destructive-border-color: #{$red-900};
+  --button-destructive-text-color: var(--text-color);
+  --button-destructive-hover-background: #{$red-700};
+  --button-destructive-hover-border-color: #{$red-900};
+  --button-destructive-focus-background: #{$red-900};
+  --button-destructive-focus-border-color: #{$red-900};
+
+  --segmented-control-track-background: var(--box-background-color);
+  --segmented-control-track-border-color: #{$gray-800};
+  --segmented-control-text-color: var(--text-secondary-color);
+  --segmented-control-hover-background: #{rgba($gray-800, 0.6)};
+  --segmented-control-selected-background: #{$gray-800};
+  --segmented-control-selected-border-color: #{$gray-600};
+  --segmented-control-selected-text-color: var(--text-color);
+
   /**
    * Color for icons that are placed on top of a colored backing
    * (like a circle badge icon)
@@ -261,6 +277,7 @@ body.theme-dark {
     */
   --list-item-badge-color: var(--text-color);
   --list-item-badge-background-color: #{$gray-600};
+  --branch-pill-background-color: #{$gray-800};
   --list-item-selected-badge-color: #{$white};
   --list-item-selected-badge-background-color: #{$gray-500};
   --list-item-selected-active-badge-color: #{$gray-900};
@@ -425,6 +442,8 @@ body.theme-dark {
   --pr-approved-icon-background-color: #2da44e;
   --pr-commented-icon-color: #8b949e;
   --pr-commented-icon-background-color: #{$gray-700};
+
+  --unpushed-branch-color: #{$yellow-600};
 
   --call-to-action-bubble-background-color: #{$blue};
   --call-to-action-bubble-color: #{$white};

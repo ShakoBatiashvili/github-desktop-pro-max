@@ -101,6 +101,11 @@ describe('real assisted Changes sidebar wiring', () => {
           skipCommitHooks={state.skipCommitHooks}
           signOffCommits={state.signOffCommits}
           allowEmptyCommit={state.allowEmptyCommit}
+          commitMessageGenerationDisabled={false}
+          askForConfirmationOnDiscardStash={false}
+          showCommitAuthorInfo={false}
+          fileTreeView={false}
+          showViewModeSwitches={false}
           onUpdateCommitOptions={(repo, options) =>
             h.dispatcher.updateCommitOptions(repo, options)
           }
@@ -244,6 +249,11 @@ describe('real assisted Changes sidebar wiring', () => {
           onUpdateCommitOptions={(repo, options) =>
             h.dispatcher.updateCommitOptions(repo, options)
           }
+          commitMessageGenerationDisabled={false}
+          askForConfirmationOnDiscardStash={false}
+          showCommitAuthorInfo={false}
+          fileTreeView={false}
+          showViewModeSwitches={false}
         />
       )
     }
@@ -374,6 +384,11 @@ describe('real assisted Changes sidebar wiring', () => {
         onUpdateCommitOptions={(repo, options) =>
           h.dispatcher.updateCommitOptions(repo, options)
         }
+        commitMessageGenerationDisabled={false}
+        askForConfirmationOnDiscardStash={false}
+        showCommitAuthorInfo={false}
+        fileTreeView={false}
+        showViewModeSwitches={false}
       />
     )
     t.after(() => view.unmount())

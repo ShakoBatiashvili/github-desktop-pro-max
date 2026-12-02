@@ -12,16 +12,18 @@ const repository = new Repository('/repo', 1, null, false)
 const currentBranch = new Branch(
   'main',
   null,
-  { sha: 'abc123' },
+  { sha: 'abc123', author: { date: new Date() } },
   BranchType.Local,
-  'refs/heads/main'
+  'refs/heads/main',
+  false
 )
 const branchToCheckout = new Branch(
   'feature',
   null,
-  { sha: 'def456' },
+  { sha: 'def456', author: { date: new Date() } },
   BranchType.Local,
-  'refs/heads/feature'
+  'refs/heads/feature',
+  false
 )
 
 it('disables the switch button after clicking it', async t => {
@@ -42,7 +44,6 @@ it('disables the switch button after clicking it', async t => {
       dispatcher={dispatcher}
       currentBranch={currentBranch}
       branchToCheckout={branchToCheckout}
-      hasAssociatedStash={false}
       onDismissed={() => {}}
     />
   )

@@ -3,6 +3,11 @@ import assert from 'node:assert'
 import { Account } from '../../src/models/account'
 import { AccountsStore } from '../../src/lib/stores'
 import { InMemoryStore, AsyncInMemoryStore } from '../helpers/stores'
+import {
+  getRegisteredApiType,
+  resetEndpointApiTypeRegistryForTesting,
+} from '../../src/lib/endpoint-api-type-registry'
+import { GitLabCloudAPIEndpoint } from '../../src/lib/api'
 import { TokenRefreshEvent } from '../../src/lib/credential-sessions'
 import { OAuthRefreshRejectedError } from '../../src/lib/oauth-token'
 
@@ -10,6 +15,8 @@ describe('AccountsStore', () => {
   let accountsStore: AccountsStore
 
   beforeEach(() => {
+    localStorage.removeItem('api-endpoint-types')
+    resetEndpointApiTypeRegistryForTesting()
     accountsStore = new AccountsStore(
       new InMemoryStore(),
       new AsyncInMemoryStore()
@@ -28,6 +35,7 @@ describe('AccountsStore', () => {
         const first = new Account(
           'first',
           endpoint,
+          endpoint === 'https://api.github.com' ? 'dotcom' : 'enterprise',
           'first-token',
           [],
           '',
@@ -37,6 +45,7 @@ describe('AccountsStore', () => {
         const second = new Account(
           'second',
           endpoint,
+          endpoint === 'https://api.github.com' ? 'dotcom' : 'enterprise',
           'second-token',
           [],
           '',
@@ -58,6 +67,7 @@ describe('AccountsStore', () => {
       const first = new Account(
         'first',
         'https://enterprise.example.com/api/v3',
+        'enterprise',
         'old-token',
         [],
         '',
@@ -67,6 +77,7 @@ describe('AccountsStore', () => {
       const second = new Account(
         'second',
         'https://enterprise.example.com/api/v3',
+        'enterprise',
         'second-token',
         [],
         '',
@@ -76,6 +87,7 @@ describe('AccountsStore', () => {
       const refreshed = new Account(
         'FIRST',
         'https://ENTERPRISE.EXAMPLE.COM/API/V3',
+        'enterprise',
         'new-token',
         [],
         '',
@@ -95,6 +107,7 @@ describe('AccountsStore', () => {
         new Account(
           newAccountLogin,
           'https://api.github.com',
+          'dotcom',
           'deadbeef',
           [],
           '',
@@ -113,6 +126,7 @@ describe('AccountsStore', () => {
     const account = new Account(
       'octocat',
       'https://api.github.com',
+      'dotcom',
       'old-access',
       [],
       '',
@@ -156,6 +170,7 @@ describe('AccountsStore', () => {
     const account = new Account(
       'octocat',
       'https://api.github.com',
+      'dotcom',
       'old-access',
       [],
       '',
@@ -200,6 +215,7 @@ describe('AccountsStore', () => {
     const account = new Account(
       'octocat',
       'https://api.github.com',
+      'dotcom',
       'test-access',
       [],
       '',
@@ -317,6 +333,218 @@ describe('AccountsStore', () => {
       assert.equal(
         persistedUsers[0].endpoint,
         'https://my-company-repos.com/api/v3'
+      )
+    })
+  })
+
+  describe('persisting apiType', () => {
+    const persistedAccount = (endpoint: string, apiType?: string) => ({
+      login: 'joan',
+      endpoint,
+      token: 'deadbeef',
+      emails: [],
+      avatarURL: '',
+      id: 1,
+      name: '',
+      plan: 'free',
+      ...(apiType !== undefined && { apiType }),
+    })
+
+    it('backfills records without apiType and re-saves them', async () => {
+      const dataStore = new InMemoryStore()
+      dataStore.setItem(
+        'users',
+        JSON.stringify([
+          persistedAccount(GitLabCloudAPIEndpoint),
+          { ...persistedAccount('https://my-company-repos.com/api/v3'), id: 2 },
+        ])
+      )
+      accountsStore = new AccountsStore(dataStore, new AsyncInMemoryStore())
+
+      const users = await accountsStore.getAll()
+      assert.equal(users[0].apiType, 'gitlab')
+      assert.equal(users[1].apiType, 'enterprise')
+
+      const persistedUsers = JSON.parse(dataStore.getItem('users'))
+      assert.equal(persistedUsers[0].apiType, 'gitlab')
+      assert.equal(persistedUsers[1].apiType, 'enterprise')
+    })
+
+    it('loads self-hosted records and rebuilds the endpoint registry', async () => {
+      const endpoint = 'https://gitlab.example.com/api/v4'
+      const dataStore = new InMemoryStore()
+      dataStore.setItem(
+        'users',
+        JSON.stringify([persistedAccount(endpoint, 'gitlab')])
+      )
+      accountsStore = new AccountsStore(dataStore, new AsyncInMemoryStore())
+
+      const users = await accountsStore.getAll()
+      assert.equal(users[0].apiType, 'gitlab')
+      assert.equal(getRegisteredApiType(endpoint), 'gitlab')
+    })
+
+    it('registers self-hosted endpoints when adding an account', async () => {
+      const endpoint = 'https://gitlab.example.com/api/v4'
+      const added = await accountsStore.addAccount(
+        new Account('joan', endpoint, 'gitlab', 't', [], '', 1, '', 'free')
+      )
+
+      assert.notEqual(added, null)
+      assert.equal(getRegisteredApiType(endpoint), 'gitlab')
+    })
+
+    it('never registers the Cloud endpoints', async () => {
+      await accountsStore.addAccount(
+        new Account(
+          'joan',
+          GitLabCloudAPIEndpoint,
+          'gitlab',
+          't',
+          [],
+          '',
+          1,
+          ''
+        )
+      )
+
+      assert.equal(getRegisteredApiType(GitLabCloudAPIEndpoint), undefined)
+    })
+
+    it('rejects an account whose hostname is used by another provider', async () => {
+      const ghesAccount = new Account(
+        'joan',
+        'https://git.example.com/api/v3',
+        'enterprise',
+        't',
+        [],
+        '',
+        1,
+        ''
+      )
+      assert.notEqual(await accountsStore.addAccount(ghesAccount), null)
+
+      const gitlabAccount = new Account(
+        'other',
+        'https://git.example.com/api/v4',
+        'gitlab',
+        't',
+        [],
+        '',
+        2,
+        ''
+      )
+      assert.equal(await accountsStore.addAccount(gitlabAccount), null)
+
+      const users = await accountsStore.getAll()
+      assert.equal(users.length, 1)
+      assert.equal(users[0].apiType, 'enterprise')
+    })
+
+    it('keeps accounts for several providers on the same hostname but different ports', async () => {
+      const gitlabAccount = new Account(
+        'joan',
+        'https://git.example.com:8443/api/v4',
+        'gitlab',
+        't',
+        [],
+        '',
+        1,
+        ''
+      )
+      const forgejoAccount = new Account(
+        'joan',
+        'https://git.example.com:3000/api/v1',
+        'forgejo',
+        't',
+        [],
+        '',
+        2,
+        ''
+      )
+      const giteaAccount = new Account(
+        'joan',
+        'https://git.example.com:3001/api/v1',
+        'gitea',
+        't',
+        [],
+        '',
+        3,
+        ''
+      )
+
+      assert.notEqual(await accountsStore.addAccount(gitlabAccount), null)
+      assert.notEqual(await accountsStore.addAccount(forgejoAccount), null)
+      assert.notEqual(await accountsStore.addAccount(giteaAccount), null)
+
+      const users = await accountsStore.getAll()
+      assert.equal(users.length, 3)
+      assert.equal(
+        getRegisteredApiType('https://git.example.com:8443/api/v4'),
+        'gitlab'
+      )
+      assert.equal(
+        getRegisteredApiType('https://git.example.com:3000/api/v1'),
+        'forgejo'
+      )
+      assert.equal(
+        getRegisteredApiType('https://git.example.com:3001/api/v1'),
+        'gitea'
+      )
+    })
+  })
+
+  describe('findApiTypeConflict', () => {
+    beforeEach(async () => {
+      await accountsStore.addAccount(
+        new Account(
+          'joan',
+          'https://git.example.com/api/v3',
+          'enterprise',
+          't',
+          [],
+          '',
+          1,
+          ''
+        )
+      )
+    })
+
+    it('describes the conflict when the host runs another provider', async () => {
+      const conflict = await accountsStore.findApiTypeConflict(
+        'https://git.example.com/api/v4',
+        'gitlab'
+      )
+
+      assert.notEqual(conflict, null)
+      assert.match(conflict?.message ?? '', /git\.example\.com/)
+      assert.match(conflict?.message ?? '', /GitHub Enterprise/)
+    })
+
+    it('returns null for the same provider on the same host', async () => {
+      assert.equal(
+        await accountsStore.findApiTypeConflict(
+          'https://git.example.com/api/v3',
+          'enterprise'
+        ),
+        null
+      )
+    })
+
+    it('returns null for the same hostname on a different port', async () => {
+      assert.equal(
+        await accountsStore.findApiTypeConflict(
+          'https://git.example.com:8443/api/v4',
+          'gitlab'
+        ),
+        null
+      )
+    })
+
+    it('returns null for an unparseable endpoint', async () => {
+      assert.equal(
+        await accountsStore.findApiTypeConflict('not a url', 'gitlab'),
+        null
       )
     })
   })

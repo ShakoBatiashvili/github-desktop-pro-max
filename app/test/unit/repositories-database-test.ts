@@ -73,6 +73,8 @@ describe('RepositoriesDatabase', () => {
         gitHubRepositoryID: id,
         missing: false,
         alias: 'Synthetic',
+        groupName: null,
+        defaultBranch: null,
         gitDir: '/synthetic/repository/.git',
         login: 'alice',
         lastStashCheckDate: 12345,

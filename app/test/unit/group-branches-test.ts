@@ -3,6 +3,7 @@ import assert from 'node:assert'
 import { groupBranches } from '../../src/ui/branches'
 import { Branch, BranchType } from '../../src/models/branch'
 import { CommitIdentity } from '../../src/models/commit-identity'
+import { BranchSortOrder } from '../../src/models/branch-sort-order'
 
 describe('Branches grouping', () => {
   const author = new CommitIdentity('Hubot', 'hubot@github.com', new Date())
@@ -17,24 +18,34 @@ describe('Branches grouping', () => {
     null,
     branchTip,
     BranchType.Local,
-    ''
+    '',
+    false
   )
   const defaultBranch = new Branch(
     'master',
     null,
     branchTip,
     BranchType.Local,
-    ''
+    '',
+    false
   )
   const recentBranches = [
-    new Branch('some-recent-branch', null, branchTip, BranchType.Local, ''),
+    new Branch(
+      'some-recent-branch',
+      null,
+      branchTip,
+      BranchType.Local,
+      '',
+      false
+    ),
   ]
   const otherBranch = new Branch(
     'other-branch',
     null,
     branchTip,
     BranchType.Local,
-    ''
+    '',
+    false
   )
 
   const allBranches = [currentBranch, ...recentBranches, otherBranch]
@@ -44,7 +55,8 @@ describe('Branches grouping', () => {
       defaultBranch,
       currentBranch,
       allBranches,
-      recentBranches
+      recentBranches,
+      BranchSortOrder.Alphabetical
     )
     assert.equal(groups.length, 3)
 

@@ -1,6 +1,7 @@
 # Table of contents
 
 - [macOS](#macos)
+  - ['Apple could not verify this app is free of malware' error when launching the app](#apple-could-not-verify-this-app-is-free-of-malware-error-when-launching-the-app)
   - ['The username or passphrase you entered is not correct' error after signing into account](#the-username-or-passphrase-you-entered-is-not-correct-error-after-signing-into-account)
   - [Checking for updates triggers a 'Could not create temporary directory: Permission denied' message](#checking-for-updates-triggers-a-could-not-create-temporary-directory-permission-denied-message)
 - [Windows](#windows)
@@ -11,6 +12,9 @@
   - [I get a black screen when launching Desktop](#i-get-a-black-screen-when-launching-desktop)
   - [Failed to open CA file after an update](#failed-to-open-ca-file-after-an-update)
   - [Authentication errors due to modified registry entries](#authentication-errors-due-to-modified-registry-entries)
+- [Linux](#linux)
+   - [I cannot sign in using "Continue with browser"](#i-cannot-sign-in-using-continue-with-browser)
+   - [I get a white screen when launching Desktop](#i-get-a-white-screen-when-launching-desktop)
 
 # Known Issues
 
@@ -28,9 +32,18 @@ Each known issue links off to an existing GitHub issue. If you have additional q
 
 ### My issue is not listed here?
 
-Please check the [open](https://github.com/desktop/desktop/labels/bug) and [closed](https://github.com/desktop/desktop/issues?q=is%3Aclosed+label%3Abug) bugs in the issue tracker for the details of your bug. If you can't find it, or if you're not sure, open a [new issue](https://github.com/desktop/desktop/issues/new?template=bug_report.md).
+Please check the [open](https://github.com/desktop-plus/desktop-plus/issues) and [closed](https://github.com/desktop-plus/desktop-plus/issues?q=is%3Aissue%20state%3Aclosed) bugs in the issue tracker for the details of your bug. If you can't find it, or if you're not sure, open a [new issue](https://github.com/desktop-plus/desktop-plus/issues/new?template=bug_report.yaml).
 
 ## macOS
+
+### 'Apple could not verify this app is free of malware' error when launching the app
+
+Related issue: [#33](https://github.com/desktop-plus/desktop-plus/issues/33)
+
+This error is caused by the app not being notarized by Apple, as notarization requires a paid Apple Developer account.
+
+When installing from Homebrew, this error should not appear as the app will automatically be added to the list of allowed apps.
+However, if you insist on installing manually, simply go to "System Settings" > "Privacy & Security", scroll down to "Security" and click "Open Anyway" on "Desktop Plus".
 
 ### 'The username or passphrase you entered is not correct' error after signing into account
 
@@ -225,3 +238,37 @@ Related issue: [#15217](https://github.com/desktop/desktop/issues/15217)
 If you see an error that says "Not enough resources are available to process this command" when signing in to GitHub Desktop, it's likely that you have too many credentials stored in Windows Credentials Manager.
 
 **Workaround:** open the Credential Manager application, click on Windows Credentials and go through the list to see if there are some you can delete.
+
+## Linux
+
+### I cannot sign in using "Continue with browser"
+
+Related issue: [#54](https://github.com/desktop-plus/desktop-plus/issues/54)
+
+First of all, make sure you are not using the AppImage package, as it requires some manual setup for the sign-in feature to work. Instead, I strongly recommend using your distribution's native package manager (APT, RPM and AUR packages above) or Flatpak.
+
+If the app remains stuck on the "Continue with browser" screen after following the instructions in your web browser, the most likely cause is that the URI scheme used by Desktop Plus for authorization (`x-github-desktop-auth://`) is not linked to the correct program. You can verify if this is the case by fully closing Desktop Plus (Menu: **File** -> **Exit**) and running the following command in your terminal:
+
+```bash
+xdg-open "x-github-desktop-auth://test"
+```
+
+This should open the Desktop Plus app. If it doesn't, it means the URI scheme is not linked to the app, and you can fix it by running the following command:
+
+```bash
+# Prints the current default app for the URI scheme
+xdg-mime query default x-scheme-handler/x-github-desktop-auth
+
+# Set Desktop Plus as the default app for the URI scheme
+xdg-mime default desktop-plus.desktop x-scheme-handler/x-github-desktop-auth
+
+# Alternatively, if you are using the flatpak:
+xdg-mime default org.desktop_plus.desktop-plus.desktop x-scheme-handler/x-github-desktop-auth
+```
+
+
+### I get a white screen when launching Desktop
+
+Electron enables hardware accelerated graphics by default, but some graphics cards have issues with hardware acceleration which means the application will launch successfully but it will be a white screen. If you are running GitHub Desktop within virtualization software like Parallels Desktop, hardware accelerated graphics may not be available.
+
+**Workaround:** if you set the `GITHUB_DESKTOP_DISABLE_HARDWARE_ACCELERATION` environment variable to any value and launch Desktop again it will disable hardware acceleration on launch, so the application is usable.

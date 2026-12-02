@@ -1,9 +1,11 @@
 import * as React from 'react'
+import * as Path from 'path'
 
 import { Repository } from '../../models/repository'
 import { Octicon, iconForRepository } from '../octicons'
 import * as octicons from '../octicons/octicons.generated'
 import { Repositoryish } from './group-repositories'
+import { WorktreeEntry } from '../../models/worktree'
 import { HighlightText } from '../lib/highlight-text'
 import { IMatches } from '../../lib/fuzzy-find'
 import { IAheadBehind } from '../../models/branch'
@@ -12,6 +14,8 @@ import { createObservableRef } from '../lib/observable-ref'
 import { Tooltip } from '../lib/tooltip'
 import { enableAccessibleListToolTips } from '../../lib/feature-flag'
 import { TooltippedContent } from '../lib/tooltipped-content'
+import { FilesChangedBadge } from '../changes/files-changed-badge'
+import { getCustomRepositoryIconProps } from '../octicons/repository-icon'
 
 interface IRepositoryListItemProps {
   readonly repository: Repositoryish
@@ -27,6 +31,32 @@ interface IRepositoryListItemProps {
 
   /** Number of uncommitted changes */
   readonly changedFilesCount: number
+
+  /** Whether to show changed file counts in the repository list */
+  readonly showChangedFileCount: boolean
+
+  /** The name of the current branch, if it should be displayed */
+  readonly branchName: string | null
+
+  /**
+   * When set to a linked worktree, this row renders as a worktree nested below
+   * its repository instead of as the repository itself.
+   */
+  readonly worktree: WorktreeEntry | null
+}
+
+/** Renders the branch name badge shown next to a repository or worktree. */
+function renderBranchNameBadge(branchName: string | null) {
+  if (!branchName) {
+    return null
+  }
+
+  return (
+    <span className="branch-name">
+      <Octicon className="branch-icon" symbol={octicons.gitBranch} />
+      {branchName}
+    </span>
+  )
 }
 
 /** A repository item. */
@@ -37,10 +67,16 @@ export class RepositoryListItem extends React.Component<
   private readonly listItemRef = createObservableRef<HTMLDivElement>()
 
   public render() {
+    const { worktree } = this.props
+    return worktree !== null && worktree.type === 'linked'
+      ? this.renderWorktree(worktree)
+      : this.renderRepository()
+  }
+
+  private renderRepository() {
     const repository = this.props.repository
     const gitHubRepo =
       repository instanceof Repository ? repository.gitHubRepository : null
-    const hasChanges = this.props.changedFilesCount > 0
 
     const alias: string | null =
       repository instanceof Repository ? repository.alias : null
@@ -66,6 +102,7 @@ export class RepositoryListItem extends React.Component<
         <Octicon
           className="icon-for-repository"
           symbol={iconForRepository(repository)}
+          {...getCustomRepositoryIconProps(repository)}
         />
 
         <div className={classNames(classNameList)}>
@@ -76,11 +113,50 @@ export class RepositoryListItem extends React.Component<
           />
         </div>
 
+        {renderBranchNameBadge(this.props.branchName)}
+
         {repository instanceof Repository &&
           renderRepoIndicators({
             aheadBehind: this.props.aheadBehind,
-            hasChanges: hasChanges,
+            changedFilesCount: this.props.changedFilesCount,
+            showChangedFileCount: this.props.showChangedFileCount,
           })}
+      </div>
+    )
+  }
+
+  private renderWorktree(worktree: WorktreeEntry) {
+    return (
+      <div
+        className="repository-list-item repository-worktree-item"
+        ref={this.listItemRef}
+      >
+        <Tooltip
+          target={this.listItemRef}
+          disabled={enableAccessibleListToolTips()}
+        >
+          {this.renderWorktreeTooltip(worktree)}
+        </Tooltip>
+
+        <Octicon
+          className="icon-for-repository"
+          symbol={octicons.fileDirectory}
+        />
+
+        <div className="name">
+          <HighlightText
+            text={Path.basename(worktree.path)}
+            highlight={this.props.matches.title}
+          />
+        </div>
+
+        {renderBranchNameBadge(this.props.branchName)}
+
+        {renderRepoIndicators({
+          aheadBehind: this.props.aheadBehind,
+          changedFilesCount: this.props.changedFilesCount,
+          showChangedFileCount: this.props.showChangedFileCount,
+        })}
       </div>
     )
   }
@@ -98,6 +174,16 @@ export class RepositoryListItem extends React.Component<
           {alias && <> ({alias})</>}
         </div>
         <div>{repo.path}</div>
+        {this.props.branchName && <div>Branch: {this.props.branchName}</div>}
+      </>
+    )
+  }
+
+  private renderWorktreeTooltip(worktree: WorktreeEntry) {
+    return (
+      <>
+        <div>{worktree.path}</div>
+        {this.props.branchName && <div>Branch: {this.props.branchName}</div>}
       </>
     )
   }
@@ -109,7 +195,14 @@ export class RepositoryListItem extends React.Component<
     ) {
       return (
         nextProps.repository.id !== this.props.repository.id ||
-        nextProps.matches !== this.props.matches
+        nextProps.repository !== this.props.repository ||
+        nextProps.matches !== this.props.matches ||
+        nextProps.showChangedFileCount !== this.props.showChangedFileCount ||
+        nextProps.branchName !== this.props.branchName ||
+        nextProps.needsDisambiguation !== this.props.needsDisambiguation ||
+        nextProps.aheadBehind !== this.props.aheadBehind ||
+        nextProps.changedFilesCount !== this.props.changedFilesCount ||
+        nextProps.worktree !== this.props.worktree
       )
     } else {
       return true
@@ -119,12 +212,17 @@ export class RepositoryListItem extends React.Component<
 
 const renderRepoIndicators: React.FunctionComponent<{
   aheadBehind: IAheadBehind | null
-  hasChanges: boolean
+  changedFilesCount: number
+  showChangedFileCount: boolean
 }> = props => {
   return (
     <div className="repo-indicators">
       {props.aheadBehind && renderAheadBehindIndicator(props.aheadBehind)}
-      {props.hasChanges && renderChangesIndicator()}
+      {props.changedFilesCount > 0 &&
+        renderChangesIndicator(
+          props.changedFilesCount,
+          props.showChangedFileCount
+        )}
     </div>
   )
 }
@@ -155,14 +253,21 @@ const renderAheadBehindIndicator = (aheadBehind: IAheadBehind) => {
   )
 }
 
-const renderChangesIndicator = () => {
+const renderChangesIndicator = (
+  changedFilesCount: number,
+  showChangedFileCount: boolean
+) => {
   return (
     <TooltippedContent
       className="change-indicator-wrapper"
       tooltip="There are uncommitted changes in this repository"
       disabled={enableAccessibleListToolTips()}
     >
-      <Octicon symbol={octicons.dotFill} />
+      {showChangedFileCount ? (
+        <FilesChangedBadge filesChangedCount={changedFilesCount} />
+      ) : (
+        <Octicon symbol={octicons.dotFill} />
+      )}
     </TooltippedContent>
   )
 }

@@ -29,6 +29,7 @@ describe('AppStore token refresh usage stats wiring', () => {
         ...(await import('../../../src/ui/main-process-proxy')),
         getAppMenu: () => {},
         updateAccounts: () => {},
+        updateMenuState: () => {},
       },
     })
     const { AppStore } = await import('../../../src/lib/stores/app-store')
@@ -122,6 +123,7 @@ describe('AppStore token refresh usage stats wiring', () => {
     const legacy = new Account(
       'legacy',
       'https://api.github.com',
+      'dotcom',
       'legacy-access',
       [],
       '',
@@ -134,6 +136,7 @@ describe('AppStore token refresh usage stats wiring', () => {
     const enterprise = new Account(
       'mona',
       'https://api.mona.ghe.com',
+      'enterprise',
       'old-access',
       [],
       '',
@@ -202,6 +205,7 @@ describe('AppStore token refresh usage stats wiring', () => {
     const account = new Account(
       'transient',
       'https://api.github.com',
+      'dotcom',
       'old-access',
       [],
       '',
@@ -243,6 +247,7 @@ describe('AppStore token refresh usage stats wiring', () => {
     const account = new Account(
       'octocat',
       'https://api.github.com',
+      'dotcom',
       'old-access',
       [],
       '',

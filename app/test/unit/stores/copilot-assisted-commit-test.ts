@@ -395,6 +395,7 @@ describe('CopilotStore constrained assisted planner', () => {
     const disabled = new Account(
       account.login,
       account.endpoint,
+      account.apiType,
       account.token,
       [],
       '',

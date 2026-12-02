@@ -5,6 +5,8 @@
 const invalidCharacterRegex =
   /[\x00-\x20\x7F~^:?*\[\\|""<>]+|@{|\.\.+|^\.|\.$|\.lock$|\/$/g
 
+const alwaysInvalidCharacters = /[\x00-\x20\x7F~^:?*\[\\|""<>]+/g
+
 // Validation must not retain lastIndex between calls. Keep the global regex
 // above for replacing all invalid characters when sanitizing.
 const invalidCharacterTestRegex = new RegExp(invalidCharacterRegex.source)
@@ -12,6 +14,10 @@ const invalidCharacterTestRegex = new RegExp(invalidCharacterRegex.source)
 /** Sanitize a proposed reference name by replacing illegal characters. */
 export function sanitizedRefName(name: string): string {
   return name.replace(invalidCharacterRegex, '-').replace(/^[-\+]*/g, '')
+}
+
+export function almostSanitizedRefName(name: string): string {
+  return name.replace(alwaysInvalidCharacters, '-').replace(/^[-\+]*/g, '')
 }
 
 /** Validate that a reference does not contain any invalid characters */

@@ -7,6 +7,14 @@ import { Account } from '../../../src/models/account'
 import { DialogStackContext } from '../../../src/ui/dialog/dialog'
 import { render, screen, fireEvent, waitFor } from '../../helpers/ui/render'
 
+const unexpectedProviderSignIns = {
+  showBitbucketSignInDialog: () => assert.fail('Unexpected sign-in'),
+  showGitLabSignInDialog: () => assert.fail('Unexpected sign-in'),
+  showCodebergSignInDialog: () => assert.fail('Unexpected sign-in'),
+  showGiteaSignInDialog: () => assert.fail('Unexpected sign-in'),
+  showSelfHostedSignInDialog: () => assert.fail('Unexpected sign-in'),
+}
+
 describe('Session recovery dialog', () => {
   let view: ReturnType<typeof render> | undefined
   let restoreIpc: (() => void) | undefined
@@ -57,10 +65,22 @@ describe('Session recovery dialog', () => {
         showAccountSignInDialog: async (endpoint: string, login: string) => {
           actions.push(`${endpoint} ${login}`)
         },
+        ...unexpectedProviderSignIns,
       }
       view = render(
         <InvalidatedToken
-          account={new Account('octocat', endpoint, '', [], '', 1, 'Octocat')}
+          account={
+            new Account(
+              'octocat',
+              endpoint,
+              endpoint === 'https://api.github.com' ? 'dotcom' : 'enterprise',
+              '',
+              [],
+              '',
+              1,
+              'Octocat'
+            )
+          }
           dispatcher={dispatcher}
           onDismissed={() => actions.push('dismiss')}
         />
@@ -78,6 +98,7 @@ describe('Session recovery dialog', () => {
     const account = new Account(
       'octocat',
       'https://api.github.com',
+      'dotcom',
       '',
       [],
       '',
@@ -90,6 +111,7 @@ describe('Session recovery dialog', () => {
           account={account}
           dispatcher={{
             showAccountSignInDialog: () => assert.fail('Unexpected sign-in'),
+            ...unexpectedProviderSignIns,
           }}
           onDismissed={() => dismissed++}
         />
@@ -104,6 +126,11 @@ describe('Session recovery dialog', () => {
         accounts={[]}
         onDotComSignIn={() => signIns++}
         onEnterpriseSignIn={() => assert.fail('Unexpected Enterprise sign-in')}
+        onBitbucketSignIn={() => assert.fail('Unexpected Bitbucket sign-in')}
+        onGitLabSignIn={() => assert.fail('Unexpected GitLab sign-in')}
+        onCodebergSignIn={() => assert.fail('Unexpected Codeberg sign-in')}
+        onGiteaSignIn={() => assert.fail('Unexpected Gitea sign-in')}
+        onSelfHostedSignIn={() => assert.fail('Unexpected self-hosted sign-in')}
         onLogout={() => assert.fail('Account should already be signed out')}
         onManageRepositories={() => assert.fail('Unexpected manage')}
       />

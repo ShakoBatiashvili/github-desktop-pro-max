@@ -1,7 +1,9 @@
 import * as React from 'react'
+import * as Path from 'path'
 import memoize from 'memoize-one'
 import { GitHubRepository } from '../../models/github-repository'
 import { Commit, CommitOneLine } from '../../models/commit'
+import { Branch } from '../../models/branch'
 import { CommitListItem } from './commit-list-item'
 import { KeyboardInsertionData, List } from '../lib/list'
 import { arrayEquals } from '../../lib/equality'
@@ -13,6 +15,7 @@ import { getDotComAPIEndpoint } from '../../lib/api'
 import { writeClipboardText } from '../main-process-proxy'
 import { RowIndexPath } from '../lib/list/list-row-index-path'
 import { assertNever } from '../../lib/fatal-error'
+import { getForgejoName } from '../../lib/forgejo-name'
 import { CommitDragElement } from '../drag-elements/commit-drag-element'
 import { AriaLiveContainer } from '../accessibility/aria-live-container'
 import debounce from 'lodash/debounce'
@@ -24,6 +27,9 @@ import {
 import { KeyboardShortcut } from '../keyboard-shortcut/keyboard-shortcut'
 import { Account } from '../../models/account'
 import { Emoji } from '../../lib/emoji'
+import { Repository } from '../../models/repository'
+import { Dispatcher } from '../dispatcher'
+import { AppFileStatusKind } from '../../models/status'
 import { getAvatarUsersForCommit, IAvatarUser } from '../../models/avatar'
 import { formatDate } from '../../lib/format-date'
 import { Avatar } from '../lib/avatar'
@@ -32,9 +38,21 @@ import * as octicons from '../octicons/octicons.generated'
 
 const RowHeight = 50
 
+const RowFocusTooltipHoverTargetSelector = '.AvatarStack, .byline .authors'
+
+export interface ICommitListItemRenderProps {
+  readonly row: number
+  readonly commit: Commit
+  readonly showUnpushedIndicator: boolean
+  readonly unpushedIndicatorTitle?: string
+}
+
 interface ICommitListProps {
-  /** The GitHub repository associated with this commit (if found) */
-  readonly gitHubRepository: GitHubRepository | null
+  /** The Repository associated with this commit (if found) */
+  readonly repository: Repository | null
+
+  /** Dispatcher for handling actions */
+  readonly dispatcher: Dispatcher
 
   /** The list of commits SHAs to display, in order. */
   readonly commitSHAs: ReadonlyArray<string>
@@ -44,6 +62,20 @@ interface ICommitListProps {
 
   /** The SHAs of the selected commits */
   readonly selectedSHAs: ReadonlyArray<string>
+
+  /**
+   * The full list of commit SHAs in history (unfiltered), used to determine
+   * the actual position of commits regardless of filtering/searching.
+   */
+  readonly allHistoryCommitSHAs?: ReadonlyArray<string>
+
+  /**
+   * The SHA of the HEAD commit (tip of the checked-out branch). When provided,
+   * this is used to identify the amendable/undoable commit instead of relying
+   * on position in allHistoryCommitSHAs (which may not have HEAD at index 0 in
+   * the commit graph view where multiple branches are shown).
+   */
+  readonly headCommitSha?: string
 
   /** Whether or not commits in this list can be undone. */
   readonly canUndoCommits?: boolean
@@ -84,6 +116,9 @@ interface ICommitListProps {
   /** Callback to fire to revert a given commit in the current repository */
   readonly onRevertCommit?: (commit: Commit) => void
 
+  /** Callback to fire to revert the given commits in the current repository. */
+  readonly onRevertCommits?: (commits: ReadonlyArray<Commit>) => void
+
   readonly onAmendCommit?: (commit: Commit, isLocalCommit: boolean) => void
 
   /** Callback to fire to open a given commit on GitHub */
@@ -107,8 +142,8 @@ interface ICommitListProps {
   /** Callback to fire to open the dialog to create a new tag on the given commit */
   readonly onCreateTag?: (targetCommitSha: string) => void
 
-  /** Callback to fire to delete an unpushed tag */
-  readonly onDeleteTag?: (tagName: string) => void
+  /** Callback to fire to delete a tag */
+  readonly onDeleteTag?: (tagName: string, unpushed: boolean) => void
 
   /**
    * A handler called whenever the user drops commits on the list to be inserted.
@@ -183,10 +218,39 @@ interface ICommitListProps {
 
   readonly accounts: ReadonlyArray<Account>
 
+  /**
+   * The source branch for dragged commits in compare view.
+   * When in compare behind mode, this should be the comparison branch.
+   */
+  readonly dragSourceBranch?: Branch
+
   readonly preferAbsoluteDates: boolean
+
+  /**
+   * Whether to render recognised Conventional Commits prefixes as colored
+   * badges in the commit summary.
+   */
+  readonly showConventionalCommitBadges: boolean
 
   /** This will make the list semantics friendly to screen reader users in browse mode. */
   readonly isInformationalView?: boolean
+
+  /** Optional fixed row height override for the commitGraph renderer. */
+  readonly commitGraphRowHeight?: number
+
+  /** Optional class name for list-specific styling. */
+  readonly className?: string
+
+  /** Optional custom renderer for commit rows. */
+  readonly renderCommitItem?: (
+    props: ICommitListItemRenderProps
+  ) => JSX.Element | null
+
+  /** Extra invalidation data for custom commit row renderers. */
+  readonly additionalInvalidationProps?: unknown
+
+  /** Whether to suppress the default row focus tooltip. */
+  readonly disableRowFocusTooltip?: boolean
 }
 
 interface ICommitListState {
@@ -219,6 +283,10 @@ export class CommitList extends React.Component<
 
       if (keyboardReorderData === undefined) {
         this.setState({ reorderingMessage: '' })
+        return
+      }
+
+      if (keyboardReorderData.type !== DragType.Commit) {
         return
       }
 
@@ -291,11 +359,22 @@ export class CommitList extends React.Component<
     const showUnpushedIndicator =
       (isLocal || unpushedTags.length > 0) &&
       this.props.isLocalRepository === false
+    if (this.props.renderCommitItem !== undefined) {
+      return this.props.renderCommitItem({
+        row,
+        commit,
+        showUnpushedIndicator,
+        unpushedIndicatorTitle: this.getUnpushedIndicatorTitle(
+          isLocal,
+          unpushedTags.length
+        ),
+      })
+    }
 
     return (
       <CommitListItem
         key={commit.sha}
-        gitHubRepository={this.props.gitHubRepository}
+        gitHubRepository={this.props.repository?.gitHubRepository ?? null}
         showUnpushedIndicator={showUnpushedIndicator}
         unpushedIndicatorTitle={this.getUnpushedIndicatorTitle(
           isLocal,
@@ -314,7 +393,9 @@ export class CommitList extends React.Component<
         onRemoveDragElement={this.props.onRemoveCommitDragElement}
         disableSquashing={this.props.disableSquashing}
         accounts={this.props.accounts}
+        dragSourceBranch={this.props.dragSourceBranch}
         preferAbsoluteDates={this.props.preferAbsoluteDates}
+        showConventionalCommitBadges={this.props.showConventionalCommitBadges}
       />
     )
   }
@@ -422,6 +503,26 @@ export class CommitList extends React.Component<
     }
   }
 
+  private onRowDoubleClick = async (row: number) => {
+    const sha = this.props.commitSHAs[row]
+    const commit = this.props.commitLookup.get(sha)
+    if (!this.props.repository || !commit) {
+      return
+    }
+    const files = await this.props.dispatcher.getCommitChangedFiles(
+      this.props.repository,
+      commit
+    )
+    if (
+      files.length === 1 &&
+      files[0].status.kind !== AppFileStatusKind.Deleted
+    ) {
+      const relativePath = files[0].path
+      const absPath = Path.join(this.props.repository.path, relativePath)
+      this.props.dispatcher.openInExternalEditor(this.props.repository, absPath)
+    }
+  }
+
   private lookupCommits(
     commitSHAs: ReadonlyArray<string>
   ): ReadonlyArray<Commit> {
@@ -440,6 +541,19 @@ export class CommitList extends React.Component<
   }
 
   private onScroll = (scrollTop: number, clientHeight: number) => {
+    const commitGraphRowHeight = this.props.commitGraphRowHeight
+
+    if (commitGraphRowHeight !== undefined) {
+      const numberOfRows = Math.ceil(clientHeight / commitGraphRowHeight)
+      const top = Math.floor(scrollTop / commitGraphRowHeight)
+      const bottom = top + numberOfRows
+      this.props.onScroll?.(top, bottom)
+
+      // Pass new scroll value so the scroll position will be remembered (if the callback has been supplied).
+      this.props.onCompareListScrolled?.(scrollTop)
+      return
+    }
+
     const numberOfRows = Math.ceil(clientHeight / RowHeight)
     const top = Math.floor(scrollTop / RowHeight)
     const bottom = top + numberOfRows
@@ -501,7 +615,7 @@ export class CommitList extends React.Component<
     }
 
     const avatarUsers = getAvatarUsersForCommit(
-      this.props.gitHubRepository,
+      this.props.repository?.gitHubRepository ?? null,
       commit
     )
 
@@ -556,6 +670,17 @@ export class CommitList extends React.Component<
     this.listRef.current?.focus()
   }
 
+  public scrollToSelectedCommit() {
+    const { selectedSHAs } = this.props
+    if (selectedSHAs.length === 0) {
+      return
+    }
+    const row = this.rowForSHA(selectedSHAs[0])
+    if (row !== -1) {
+      this.listRef.current?.scrollToRow(row)
+    }
+  }
+
   public render() {
     const {
       commitSHAs,
@@ -574,10 +699,11 @@ export class CommitList extends React.Component<
       )
     }
 
-    const classes = classNames({
+    const upstreamClasses = classNames({
       'has-highlighted-commits':
         shasToHighlight !== undefined && shasToHighlight.length > 0,
     })
+    const classes = classNames(upstreamClasses, this.props.className)
 
     const selectedRows = selectedSHAs
       .map(sha => this.rowForSHA(sha))
@@ -591,12 +717,13 @@ export class CommitList extends React.Component<
           role={this.props.isInformationalView === true ? 'list' : 'listbox'}
           ref={this.listRef}
           rowCount={commitSHAs.length}
-          rowHeight={RowHeight}
+          rowHeight={this.props.commitGraphRowHeight ?? RowHeight}
           selectedRows={selectedRows}
           rowRenderer={this.renderCommit}
           onDropDataInsertion={this.onDropDataInsertion}
           onSelectionChanged={this.onSelectionChanged}
           onSelectedRowChanged={this.onSelectedRowChanged}
+          onRowDoubleClick={this.onRowDoubleClick}
           onKeyboardInsertionIndexPathChanged={
             this.onKeyboardInsertionIndexPathChanged
           }
@@ -621,11 +748,21 @@ export class CommitList extends React.Component<
             tagsToPush: this.props.tagsToPush,
             shasToHighlight: this.props.shasToHighlight,
             preferAbsoluteDates: this.props.preferAbsoluteDates,
+            showConventionalCommitBadges:
+              this.props.showConventionalCommitBadges,
+            additionalInvalidationProps: this.props.additionalInvalidationProps,
             isAssistedCommitRepositoryLocked,
           }}
           setScrollTop={this.props.compareListScrollTop}
           rowCustomClassNameMap={this.getRowCustomClassMap()}
-          renderRowFocusTooltip={this.renderRowFocusTooltip}
+          renderRowFocusTooltip={
+            this.props.disableRowFocusTooltip === true
+              ? undefined
+              : this.renderRowFocusTooltip
+          }
+          rowFocusTooltipHoverTargetSelector={
+            RowFocusTooltipHoverTargetSelector
+          }
         />
         <AriaLiveContainer message={this.state.reorderingMessage} />
       </div>
@@ -670,7 +807,10 @@ export class CommitList extends React.Component<
   private renderKeyboardInsertionElement = (
     data: KeyboardInsertionData
   ): JSX.Element | null => {
-    const { emoji, gitHubRepository } = this.props
+    const { emoji, repository } = this.props
+    if (data.type !== DragType.Commit) {
+      return null
+    }
     const { commits } = data
 
     if (commits.length === 0) {
@@ -681,7 +821,7 @@ export class CommitList extends React.Component<
       case DragType.Commit:
         return (
           <CommitDragElement
-            gitHubRepository={gitHubRepository}
+            gitHubRepository={repository?.gitHubRepository ?? null}
             commit={commits[0]}
             selectedCommits={commits}
             isKeyboardInsertion={true}
@@ -690,7 +830,7 @@ export class CommitList extends React.Component<
           />
         )
       default:
-        return assertNever(data.type, `Unknown drag element type: ${data}`)
+        return assertNever(data, `Unknown drag element type: ${data}`)
     }
   }
 
@@ -731,27 +871,25 @@ export class CommitList extends React.Component<
   ): IMenuItem[] {
     const isLocal = this.isLocalCommit(commit.sha)
 
-    const canBeUndone =
-      this.props.canUndoCommits === true && isLocal && row === 0
-    const canBeAmended = this.props.canAmendCommits === true && row === 0
-    // The user can reset to any commit up to the first non-local one (included).
+    // Determine the actual position in unfiltered history
+    const actualRow =
+      this.props.allHistoryCommitSHAs?.indexOf(commit.sha) ?? row
+
+    const isHeadCommit =
+      this.props.headCommitSha !== undefined
+        ? commit.sha === this.props.headCommitSha
+        : actualRow === 0
+
+    const canBeUndone = this.props.canUndoCommits === true && isHeadCommit
+    const canBeAmended = this.props.canAmendCommits === true && isHeadCommit
     // They cannot reset to the most recent commit... because they're already
     // in it.
-    const isResettableCommit =
-      row > 0 && row <= this.props.localCommitSHAs.length
+    const isResettableCommit = !isHeadCommit
     const canBeResetTo =
       this.props.canResetToCommits === true && isResettableCommit
-    const canBeCheckedOut = row > 0 //Cannot checkout the current commit
+    const canBeCheckedOut = !isHeadCommit //Cannot checkout the current commit
 
-    let viewOnGitHubLabel = 'View on GitHub'
-    const gitHubRepository = this.props.gitHubRepository
-
-    if (
-      gitHubRepository &&
-      gitHubRepository.endpoint !== getDotComAPIEndpoint()
-    ) {
-      viewOnGitHubLabel = 'View on GitHub Enterprise'
-    }
+    const gitHubRepository = this.props.repository?.gitHubRepository
 
     const items: IMenuItem[] = []
 
@@ -859,13 +997,37 @@ export class CommitList extends React.Component<
         enabled: commit.tags.length > 0,
       },
       {
-        label: viewOnGitHubLabel,
+        label: gitHubRepository
+          ? this.getViewOnGitHubLabel(gitHubRepository)
+          : 'Not uploaded to GitHub',
         action: () => this.props.onViewCommitOnGitHub?.(commit.sha),
         enabled: !isLocal && !!gitHubRepository,
       }
     )
 
     return items
+  }
+
+  private getViewOnGitHubLabel(gitHubRepository: GitHubRepository) {
+    switch (gitHubRepository.type) {
+      case 'github':
+        return gitHubRepository.endpoint === getDotComAPIEndpoint()
+          ? 'View on GitHub'
+          : 'View on GitHub Enterprise'
+      case 'bitbucket':
+        return 'View on Bitbucket'
+      case 'gitlab':
+        return 'View on GitLab'
+      case 'forgejo':
+        return `View on ${getForgejoName(gitHubRepository.endpoint)}`
+      case 'gitea':
+        return 'View on Gitea'
+      default:
+        assertNever(
+          gitHubRepository.type,
+          `Unknown type: ${gitHubRepository.type}`
+        )
+    }
   }
 
   private canCherryPick(): boolean {
@@ -909,10 +1071,10 @@ export class CommitList extends React.Component<
     if (commit.tags.length === 1) {
       const tagName = commit.tags[0]
 
+      const unpushed = unpushedTags.includes(tagName)
       return {
         label: `Delete tag ${tagName}`,
-        action: () => onDeleteTag(tagName),
-        enabled: unpushedTags.includes(tagName),
+        action: () => onDeleteTag(tagName, unpushed),
       }
     }
 
@@ -922,10 +1084,10 @@ export class CommitList extends React.Component<
     return {
       label: 'Delete tag…',
       submenu: commit.tags.map(tagName => {
+        const unpushed = unpushedTagsSet.has(tagName)
         return {
           label: tagName,
-          action: () => onDeleteTag(tagName),
-          enabled: unpushedTagsSet.has(tagName),
+          action: () => onDeleteTag(tagName, unpushed),
         }
       }),
     }
@@ -956,7 +1118,23 @@ export class CommitList extends React.Component<
         action: () => this.props.onKeyboardReorder?.(this.selectedCommits),
         enabled: this.canReorder(),
       },
+      {
+        label: __DARWIN__
+          ? `Revert Changes in ${count} Commits`
+          : `Revert changes in ${count} commits`,
+        action: this.onRevertSelectedCommits,
+        enabled:
+          this.props.onRevertCommits !== undefined &&
+          this.props.isMultiCommitOperationInProgress === false,
+      },
     ]
+  }
+
+  private onRevertSelectedCommits = () => {
+    const newestFirst = this.selectedCommits.toSorted(
+      (a, b) => this.rowForSHA(a.sha) - this.rowForSHA(b.sha)
+    )
+    this.props.onRevertCommits?.(newestFirst)
   }
 
   private onKeyboardInsertionIndexPathChanged = (indexPath: RowIndexPath) => {

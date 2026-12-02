@@ -22,5 +22,79 @@
     flex: 0 0 auto;
     padding: 0 var(--spacing);
     text-align: center;
+    // Filter button, left-aligned label and view mode switch in a row
+    display: flex;
+    align-items: center;
+    padding: 0 var(--spacing-half);
+    line-height: normal;
+    text-align: left;
+
+    .file-list-header-label {
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .file-list-filter-button {
+      display: flex;
+      flex-shrink: 0;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      position: relative;
+      top: 1px;
+      margin-right: var(--spacing-half);
+      padding: 0;
+      border: 0;
+      border-radius: var(--border-radius);
+      background: transparent;
+      color: var(--text-secondary-color);
+      opacity: 0.5;
+
+      &:hover {
+        background: var(--box-selected-background-color);
+        color: var(--text-color);
+      }
+
+      &:focus-visible {
+        opacity: 1;
+      }
+    }
+
+    &:hover .file-list-filter-button {
+      opacity: 1;
+    }
+
+    .file-list-filter {
+      flex: 1 1 auto;
+      min-width: 0;
+
+      input {
+        width: 100%;
+      }
+
+      &.display-prefixed-icon input {
+        padding-left: 22px;
+      }
+
+      .prefixed-icon {
+        width: 12px;
+        height: 12px;
+        top: 50%;
+        left: 6px;
+        transform: translateY(-50%);
+      }
+    }
+  }
+
+  .file-list-no-results {
+    flex: 0 0 auto;
+    padding: var(--spacing);
+    border-right: var(--base-border);
+    color: var(--text-secondary-color);
+    text-align: center;
   }
 }

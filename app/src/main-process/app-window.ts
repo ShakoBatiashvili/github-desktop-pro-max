@@ -13,6 +13,7 @@ import {
   getWindowState,
   registerWindowStateChangedEvents,
 } from '../lib/window-state'
+import { readMainProcessConfig } from '../lib/main-process-config'
 import { MenuEvent } from './menu'
 import { URLActionType } from '../lib/parse-app-url'
 import { ILaunchStats } from '../lib/stats'
@@ -22,10 +23,7 @@ import * as path from 'path'
 import windowStateKeeper from 'electron-window-state'
 import * as ipcMain from './ipc-main'
 import * as ipcWebContents from './ipc-webcontents'
-import {
-  installNotificationCallback,
-  terminateDesktopNotifications,
-} from './notifications'
+import { installNotificationCallback } from './notifications'
 import { addTrustedIPCSender } from './trusted-ipc-sender'
 import { getUpdaterGUID } from '../lib/get-updater-guid'
 import { CLIAction } from '../lib/cli-action'
@@ -33,16 +31,30 @@ import { CLIAction } from '../lib/cli-action'
 export class AppWindow {
   private window: Electron.BrowserWindow
   private emitter = new Emitter()
+  private readonly cleanupTasks = new Array<() => void>()
 
   private _loadTime: number | null = null
   private _rendererReadyTime: number | null = null
   private isDownloadingUpdate: boolean = false
+
+  /**
+   * The path of the repository currently selected in this window, as reported
+   * by the renderer, or null if no repository is selected. Used to route
+   * `open-repository` actions to the window that already has the repository
+   * open.
+   */
+  private _selectedRepositoryPath: string | null = null
 
   private minWidth = 960
   private minHeight = 660
 
   // See https://github.com/desktop/desktop/pull/11162
   private shouldMaximizeOnShow = false
+  private quitting = false
+  private quittingEvenIfUpdating = false
+
+  /** Whether the window was created with a Window Controls Overlay */
+  private hasTitleBarOverlay = false
 
   public constructor() {
     const savedWindowState = windowStateKeeper({
@@ -78,47 +90,56 @@ export class AppWindow {
     } else if (__WIN32__) {
       windowOptions.frame = false
     } else if (__LINUX__) {
-      windowOptions.icon = path.join(__dirname, 'static', 'icon-logo.png')
+      const config = readMainProcessConfig()
+      if (config.titleBarStyle === 'custom') {
+        windowOptions.titleBarStyle = 'hidden'
+        windowOptions.titleBarOverlay = {
+          color: '#24292e',
+          height: 27,
+        }
+        this.hasTitleBarOverlay = true
+      }
+      windowOptions.icon = path.join(
+        __dirname,
+        'static',
+        'logos',
+        '512x512.png'
+      )
+      windowOptions.autoHideMenuBar =
+        config.titleBarStyle === 'native-without-menu-bar'
+
+      // relax restriction here for users trying to run app at a small
+      // resolution and any other side-effects of dropping this restriction are
+      // currently unsupported
+      delete windowOptions.minHeight
+      delete windowOptions.minWidth
     }
 
     this.window = new BrowserWindow(windowOptions)
     addTrustedIPCSender(this.window.webContents)
 
-    installNotificationCallback(this.window)
+    this.addCleanupTask(installNotificationCallback(this.window))
 
     savedWindowState.manage(this.window)
     this.shouldMaximizeOnShow = savedWindowState.isMaximized
 
-    let quitting = false
-    let quittingEvenIfUpdating = false
-    app.on('before-quit', () => {
-      quitting = true
-    })
-
-    ipcMain.on('will-quit', event => {
-      quitting = true
-      event.returnValue = true
-    })
-
-    ipcMain.on('will-quit-even-if-updating', event => {
-      quitting = true
-      quittingEvenIfUpdating = true
-      event.returnValue = true
-    })
-
-    ipcMain.on('cancel-quitting', event => {
-      quitting = false
-      quittingEvenIfUpdating = false
-      event.returnValue = true
-    })
+    const onBeforeQuit = () => {
+      this.quitting = true
+    }
+    app.on('before-quit', onBeforeQuit)
+    this.addCleanupTask(() => app.removeListener('before-quit', onBeforeQuit))
 
     this.window.on('close', e => {
+      const hideInsteadOfClose = this.shouldHideWindowInsteadOfClose()
       // On macOS, closing the window doesn't mean the app is quitting. If the
       // app is updating, we will prevent the window from closing only when the
       // app is also quitting.
+      // Closing a window other than the last one doesn't quit the app, so it
+      // can't interrupt the update.
       if (
-        (!__DARWIN__ || quitting) &&
-        !quittingEvenIfUpdating &&
+        !hideInsteadOfClose &&
+        BrowserWindow.getAllWindows().length === 1 &&
+        !this.quittingEvenIfUpdating &&
         this.isDownloadingUpdate
       ) {
         e.preventDefault()
@@ -136,7 +157,7 @@ export class AppWindow {
       // on macOS, when the user closes the window we really just hide it. This
       // lets us activate quickly and keep all our interesting logic in the
       // renderer.
-      if (__DARWIN__ && !quitting) {
+      if (hideInsteadOfClose) {
         e.preventDefault()
         // https://github.com/desktop/desktop/issues/12838
         if (this.window.isFullScreen()) {
@@ -147,10 +168,22 @@ export class AppWindow {
         }
         return
       }
-      nativeTheme.removeAllListeners()
-      autoUpdater.removeAllListeners()
-      terminateDesktopNotifications()
     })
+
+    this.window.on('closed', () => this.cleanup())
+  }
+
+  private shouldHideWindowInsteadOfClose() {
+    // If this is not the last window, we should always close instead of hiding. Otherwise we leak resources.
+    const thisIsLastWindow = BrowserWindow.getAllWindows().length === 1
+    if (!thisIsLastWindow) {
+      return false
+    }
+    // Closing the last window: check the user preference (always hide on macOS to preserve old behavior),
+    // unless explicitly quitting (Ctrl+Q, Cmd+Q, Alt+F4).
+    const userWantsToHideOnQuit =
+      __DARWIN__ || readMainProcessConfig().hideWindowOnQuit
+    return userWantsToHideOnQuit && !this.quitting
   }
 
   /** The main renderer, used to authenticate and target IPC requests. */
@@ -187,16 +220,42 @@ export class AppWindow {
       this.window.webContents.setVisualZoomLevelLimits(1, 1)
     })
 
-    this.window.webContents.on('did-fail-load', () => {
-      this.window.webContents.openDevTools()
-      this.window.show()
-    })
+    this.window.webContents.on(
+      'did-fail-load',
+      (event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+        // Ignore in subframes (like PR quick view)
+        if (!isMainFrame) {
+          return
+        }
+        this.window.webContents.openDevTools()
+        this.window.show()
+      }
+    )
 
-    // TODO: This should be scoped by the window.
-    ipcMain.once('renderer-ready', (_, readyTime) => {
-      this._rendererReadyTime = readyTime
-      this.maybeEmitDidLoad()
-    })
+    const rendererReadyListener = ipcMain.on(
+      'renderer-ready',
+      (_, readyTime) => {
+        this._rendererReadyTime = readyTime
+        this.maybeEmitDidLoad()
+        ipcMain.removeListener('renderer-ready', rendererReadyListener)
+      }
+    )
+    this.addCleanupTask(() =>
+      ipcMain.removeListener('renderer-ready', rendererReadyListener)
+    )
+
+    const backgroundColorUpdatedListener = ipcMain.on(
+      'update-window-background-color',
+      (_, color) => {
+        this.window.setBackgroundColor(color)
+      }
+    )
+    this.addCleanupTask(() =>
+      ipcMain.removeListener(
+        'update-window-background-color',
+        backgroundColorUpdatedListener
+      )
+    )
 
     this.window.on('focus', () =>
       ipcWebContents.send(this.window.webContents, 'focus')
@@ -217,13 +276,13 @@ export class AppWindow {
         `#lc=${encodeURIComponent(localeCountryCode)}`
     )
 
-    nativeTheme.addListener('updated', () => {
+    const onNativeThemeUpdated = () => {
       ipcWebContents.send(this.window.webContents, 'native-theme-updated')
-    })
-
-    ipcMain.on('update-window-background-color', (_, color) => {
-      this.window.setBackgroundColor(color)
-    })
+    }
+    nativeTheme.addListener('updated', onNativeThemeUpdated)
+    this.addCleanupTask(() =>
+      nativeTheme.removeListener('updated', onNativeThemeUpdated)
+    )
 
     this.setupAutoUpdater()
   }
@@ -243,6 +302,10 @@ export class AppWindow {
   /** Is the page loaded and has the renderer signalled it's ready? */
   private get rendererLoaded(): boolean {
     return !!this.loadTime && !!this.rendererReadyTime
+  }
+
+  public get isLoaded(): boolean {
+    return this.rendererLoaded
   }
 
   public onClosed(fn: () => void) {
@@ -274,8 +337,42 @@ export class AppWindow {
     return this.window.isFocused()
   }
 
+  public get id() {
+    return this.window.id
+  }
+
   public focus() {
     this.window.focus()
+  }
+
+  public revealAndFocus() {
+    if (this.window.isMinimized()) {
+      this.window.restore()
+    }
+
+    if (!this.window.isVisible()) {
+      this.show()
+      return
+    }
+
+    this.window.focus()
+  }
+
+  public setTitle(title: string) {
+    this.window.setTitle(title)
+  }
+
+  /** The path of the repository currently selected in this window, if any. */
+  public get selectedRepositoryPath(): string | null {
+    return this._selectedRepositoryPath
+  }
+
+  public setSelectedRepositoryPath(path: string | null) {
+    this._selectedRepositoryPath = path
+  }
+
+  public hasSelectedRepositoryPath(): this is AppWindowWithSelectedRepository {
+    return this.isLoaded && this.selectedRepositoryPath !== null
   }
 
   /** Selects all the windows web contents */
@@ -408,42 +505,62 @@ export class AppWindow {
   }
 
   public setupAutoUpdater() {
-    autoUpdater.on('error', (error: Error) => {
+    const onAutoUpdaterError = (error: Error) => {
       this.isDownloadingUpdate = false
       ipcWebContents.send(this.window.webContents, 'auto-updater-error', error)
-    })
+    }
+    autoUpdater.on('error', onAutoUpdaterError)
+    this.addCleanupTask(() =>
+      autoUpdater.removeListener('error', onAutoUpdaterError)
+    )
 
-    autoUpdater.on('checking-for-update', () => {
+    const onCheckingForUpdate = () => {
       this.isDownloadingUpdate = false
       ipcWebContents.send(
         this.window.webContents,
         'auto-updater-checking-for-update'
       )
-    })
+    }
+    autoUpdater.on('checking-for-update', onCheckingForUpdate)
+    this.addCleanupTask(() =>
+      autoUpdater.removeListener('checking-for-update', onCheckingForUpdate)
+    )
 
-    autoUpdater.on('update-available', () => {
+    const onUpdateAvailable = () => {
       this.isDownloadingUpdate = true
       ipcWebContents.send(
         this.window.webContents,
         'auto-updater-update-available'
       )
-    })
+    }
+    autoUpdater.on('update-available', onUpdateAvailable)
+    this.addCleanupTask(() =>
+      autoUpdater.removeListener('update-available', onUpdateAvailable)
+    )
 
-    autoUpdater.on('update-not-available', () => {
+    const onUpdateNotAvailable = () => {
       this.isDownloadingUpdate = false
       ipcWebContents.send(
         this.window.webContents,
         'auto-updater-update-not-available'
       )
-    })
+    }
+    autoUpdater.on('update-not-available', onUpdateNotAvailable)
+    this.addCleanupTask(() =>
+      autoUpdater.removeListener('update-not-available', onUpdateNotAvailable)
+    )
 
-    autoUpdater.on('update-downloaded', () => {
+    const onUpdateDownloaded = () => {
       this.isDownloadingUpdate = false
       ipcWebContents.send(
         this.window.webContents,
         'auto-updater-update-downloaded'
       )
-    })
+    }
+    autoUpdater.on('update-downloaded', onUpdateDownloaded)
+    this.addCleanupTask(() =>
+      autoUpdater.removeListener('update-downloaded', onUpdateDownloaded)
+    )
   }
 
   public async checkForUpdates(url: string) {
@@ -474,6 +591,12 @@ export class AppWindow {
 
   public closeWindow() {
     this.window.close()
+  }
+
+  public setTitleBarOverlayHeight(height: number) {
+    if (this.hasTitleBarOverlay && !this.window.isDestroyed()) {
+      this.window.setTitleBarOverlay({ height })
+    }
   }
 
   public isMaximized() {
@@ -510,6 +633,34 @@ export class AppWindow {
     const { filePaths } = await dialog.showOpenDialog(this.window, options)
     return filePaths.length > 0 ? filePaths[0] : null
   }
+
+  public markWillQuit() {
+    this.quitting = true
+  }
+
+  public markWillQuitEvenIfUpdating() {
+    this.quitting = true
+    this.quittingEvenIfUpdating = true
+  }
+
+  public cancelQuitting() {
+    this.quitting = false
+    this.quittingEvenIfUpdating = false
+  }
+
+  private addCleanupTask(task: () => void) {
+    this.cleanupTasks.push(task)
+  }
+
+  private cleanup() {
+    for (const task of this.cleanupTasks.splice(0).reverse()) {
+      task()
+    }
+  }
+}
+
+export type AppWindowWithSelectedRepository = AppWindow & {
+  selectedRepositoryPath: string
 }
 
 const trySetUpdaterGuid = async (url: string) => {

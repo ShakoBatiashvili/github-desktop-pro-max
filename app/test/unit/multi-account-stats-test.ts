@@ -17,7 +17,16 @@ const ghes = 'https://ghes.example.com/api/v3'
 const otherGhes = 'https://other.example.com/api/v3'
 
 const account = (login: string, endpoint: string, id: number) =>
-  new Account(login, endpoint, `${login}-token`, [], '', id, login)
+  new Account(
+    login,
+    endpoint,
+    endpoint === dotCom ? 'dotcom' : 'enterprise',
+    `${login}-token`,
+    [],
+    '',
+    id,
+    login
+  )
 
 const alice = account('alice', dotCom, 1)
 const bob = account('bob', dotCom, 2)
@@ -33,10 +42,20 @@ function repository(endpoint: string | null, login: string | null = null) {
     id,
     endpoint === null
       ? null
-      : new GitHubRepository('repo', new Owner('owner', endpoint, 1), id),
+      : new GitHubRepository(
+          'repo',
+          'github',
+          new Owner('owner', endpoint, 1),
+          id
+        ),
     false,
     null,
+    null,
+    null,
+    null,
+    null,
     {},
+    null,
     false,
     undefined,
     undefined,
@@ -122,6 +141,7 @@ describe('multi-account stats', () => {
       const refreshed = new Account(
         'alice',
         dotCom,
+        'dotcom',
         'new-token',
         [],
         '',

@@ -1,4 +1,5 @@
-import { Branch } from '../../models/branch'
+import { Branch, BranchType } from '../../models/branch'
+import { BranchSortOrder } from '../../models/branch-sort-order'
 import { IFilterListGroup, IFilterListItem } from '../lib/filter-list'
 
 export type BranchGroupIdentifier = 'default' | 'recent' | 'other'
@@ -9,11 +10,20 @@ export interface IBranchListItem extends IFilterListItem {
   readonly branch: Branch
 }
 
+/**
+ * Whether a branch is local-only, i.e. a local branch that has either never
+ * been published to a remote or whose upstream has since been deleted.
+ */
+export function isLocalOnlyBranch(branch: Branch): boolean {
+  return branch.type === BranchType.Local && (!branch.upstream || branch.isGone)
+}
+
 export function groupBranches(
   defaultBranch: Branch | null,
   currentBranch: Branch | null,
   allBranches: ReadonlyArray<Branch>,
-  recentBranches: ReadonlyArray<Branch>
+  recentBranches: ReadonlyArray<Branch>,
+  sortOrder: BranchSortOrder
 ): ReadonlyArray<IFilterListGroup<IBranchListItem>> {
   const groups = new Array<IFilterListGroup<IBranchListItem>>()
 
@@ -59,6 +69,11 @@ export function groupBranches(
       !recentBranchNames.has(b.name) &&
       !b.isDesktopForkRemoteBranch
   )
+  const branchComparer = getBranchComparer(sortOrder)
+  remainingBranches.sort((a, b) =>
+    // Local branches are always sorted above remote branches, regardless of the sort order
+    a.type === b.type ? branchComparer(a, b) : a.type - b.type
+  )
 
   const remainingItems = remainingBranches.map(b => ({
     text: [b.name],
@@ -71,4 +86,15 @@ export function groupBranches(
   })
 
   return groups
+}
+
+function getBranchComparer(
+  sortOrder: BranchSortOrder
+): (a: Branch, b: Branch) => number {
+  switch (sortOrder) {
+    case BranchSortOrder.Alphabetical:
+      return (a, b) => a.name.localeCompare(b.name)
+    case BranchSortOrder.LastModified:
+      return (a, b) => b.tip.author.date.getTime() - a.tip.author.date.getTime()
+  }
 }

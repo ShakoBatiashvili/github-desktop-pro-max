@@ -17,6 +17,7 @@ import { DesktopNotificationPermission } from 'desktop-notifications'
 import { NotificationCallback } from 'desktop-notifications'
 import { DesktopAliveEvent } from './stores/alive-store'
 import { CLIAction } from './cli-action'
+import { MainProcessConfig } from './main-process-config'
 
 /**
  * Defines the simplex IPC channel names we use from the renderer
@@ -74,11 +75,16 @@ export type RequestChannels = {
   ) => void
   'resolved-image-token': (requestId: number, token: string | null) => void
   'quit-and-install-updates': () => void
+  'restart-app': () => void
   'quit-app': () => void
+  'open-repository-in-new-window': (path: string) => void
+  'set-window-title': (title: string) => void
+  'set-window-selected-repository': (path: string | null) => void
   'minimize-window': () => void
   'maximize-window': () => void
   'unmaximize-window': () => void
   'close-window': () => void
+  'set-title-bar-overlay-height': (height: number) => void
   'auto-updater-error': (error: Error) => void
   'auto-updater-checking-for-update': () => void
   'auto-updater-update-available': () => void
@@ -136,6 +142,11 @@ export type RequestResponseChannels = {
   'should-use-dark-colors': () => Promise<boolean>
   'save-guid': (guid: string) => Promise<void>
   'get-guid': () => Promise<string>
+  'update-main-process-config': (
+    configDiff: Partial<MainProcessConfig>
+  ) => Promise<void>
+  'get-main-process-config': () => Promise<MainProcessConfig>
+  'get-config-migration-result': () => Promise<string | null>
   'show-notification': (
     title: string,
     body: string,

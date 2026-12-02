@@ -4,6 +4,7 @@ import * as React from 'react'
 import { ipcRenderer } from 'electron'
 import { ISerializableMenuItem } from '../../../src/lib/menu-item'
 import { Account } from '../../../src/models/account'
+import { AccountAPIType } from '../../../src/models/account'
 import { Accounts } from '../../../src/ui/preferences/accounts'
 import {
   fireEvent,
@@ -13,8 +14,28 @@ import {
   within,
 } from '../../helpers/ui/render'
 
-const account = (login: string, endpoint: string, id: number) =>
-  new Account(login, endpoint, 'token', [], '', id, `Name of ${login}`)
+const account = (
+  login: string,
+  endpoint: string,
+  id: number,
+  apiType: AccountAPIType = endpoint === 'https://api.github.com'
+    ? 'dotcom'
+    : 'enterprise'
+) =>
+  new Account(login, endpoint, apiType, 'token', [], '', id, `Name of ${login}`)
+
+const addAccountMenu = [
+  'github.com',
+  'github enterprise',
+  'bitbucket',
+  'gitlab',
+  'codeberg',
+  'gitea',
+  'separator',
+  'self-hosted gitlab',
+  'self-hosted forgejo',
+  'self-hosted gitea',
+]
 
 /** Stub the contextual menu so that it picks the item at `choice.index`. */
 function mockContextualMenu(t: TestContext) {
@@ -41,6 +62,11 @@ function renderAccounts(
       accounts={accounts}
       onDotComSignIn={() => {}}
       onEnterpriseSignIn={() => {}}
+      onBitbucketSignIn={() => {}}
+      onGitLabSignIn={() => {}}
+      onCodebergSignIn={() => {}}
+      onGiteaSignIn={() => {}}
+      onSelfHostedSignIn={() => {}}
       onLogout={() => {}}
       onManageRepositories={() => {}}
       {...props}
@@ -95,10 +121,7 @@ describe('Accounts preferences', () => {
     await waitFor(() => assert.strictEqual(enterprise, 1))
 
     assert.strictEqual(dotCom, 1)
-    assert.deepStrictEqual(menus, [
-      ['github.com', 'github enterprise'],
-      ['github.com', 'github enterprise'],
-    ])
+    assert.deepStrictEqual(menus, [addAccountMenu, addAccountMenu])
   })
 
   it('manages repositories and signs out from each account menu', async t => {
@@ -141,5 +164,102 @@ describe('Accounts preferences', () => {
     assert.ok(screen.getByText(/not signed in to any accounts/i))
     assert.strictEqual(screen.queryByRole('list'), null)
     assert.ok(screen.getByRole('button', { name: /add account/i }))
+  })
+})
+
+describe('Accounts preferences with other providers', () => {
+  it('adds accounts on every provider from the Add account menu', async t => {
+    const { menus, choice } = mockContextualMenu(t)
+    const signIns = new Array<string>()
+    renderAccounts([], {
+      onDotComSignIn: () => signIns.push('dotcom'),
+      onEnterpriseSignIn: () => signIns.push('enterprise'),
+      onBitbucketSignIn: () => signIns.push('bitbucket'),
+      onGitLabSignIn: () => signIns.push('gitlab'),
+      onCodebergSignIn: () => signIns.push('codeberg'),
+      onGiteaSignIn: () => signIns.push('gitea'),
+      onSelfHostedSignIn: apiType => signIns.push(`self-hosted ${apiType}`),
+    })
+
+    const expected = [
+      'dotcom',
+      'enterprise',
+      'bitbucket',
+      'gitlab',
+      'codeberg',
+      'gitea',
+      'self-hosted gitlab',
+      'self-hosted forgejo',
+      'self-hosted gitea',
+    ]
+    const add = screen.getByRole('button', { name: /add account/i })
+    for (const [index, label] of addAccountMenu.entries()) {
+      if (label === 'separator') {
+        continue
+      }
+      const count = signIns.length
+      choice.index = index
+      fireEvent.click(add)
+      await waitFor(() => assert.strictEqual(signIns.length, count + 1))
+    }
+
+    assert.deepStrictEqual(signIns, expected)
+    assert.deepStrictEqual(
+      menus,
+      expected.map(() => addAccountMenu)
+    )
+  })
+
+  it('lists accounts by provider after GitHub.com, with cloud before self-hosted', () => {
+    renderAccounts([
+      account('own-gitea', 'https://tea.example.com/api/v1', 8, 'gitea'),
+      account('gitea', 'https://gitea.com/api/v1', 1, 'gitea'),
+      account('forge', 'https://forge.example.com/api/v1', 9, 'forgejo'),
+      account('joan', 'https://git.example.com:3000/api/v4', 2, 'gitlab'),
+      account('codeberg', 'https://codeberg.org/api/v1', 3, 'forgejo'),
+      account('bitbucket', 'https://api.bitbucket.org/2.0', 4, 'bitbucket'),
+      account('gitlab', 'https://gitlab.com/api/v4', 5, 'gitlab'),
+      account('work', 'https://enterprise.example.com/api/v3', 6),
+      account('personal', 'https://api.github.com', 7),
+    ])
+
+    const list = screen.getByRole('list', { name: 'Accounts' })
+    const rows = within(list)
+      .getAllByRole('listitem')
+      .map(row => row.querySelector('.login')?.textContent)
+    assert.deepStrictEqual(rows, [
+      '@personal · GitHub.com',
+      '@work · enterprise.example.com',
+      '@bitbucket · bitbucket.org',
+      '@gitlab · gitlab.com',
+      '@joan · git.example.com:3000 (GitLab)',
+      '@codeberg · codeberg.org',
+      '@forge · forge.example.com (Forgejo)',
+      '@gitea · gitea.com',
+      '@own-gitea · tea.example.com (Gitea)',
+    ])
+  })
+
+  it('manages repositories for accounts on other providers', async t => {
+    const { menus, choice } = mockContextualMenu(t)
+    const bitbucket = account(
+      'bitbucket',
+      'https://api.bitbucket.org/2.0',
+      1,
+      'bitbucket'
+    )
+    const managed: Account[] = []
+    renderAccounts([bitbucket], {
+      onManageRepositories: a => managed.push(a),
+    })
+
+    choice.index = 0
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Actions for @bitbucket' })
+    )
+    await waitFor(() => assert.deepStrictEqual(managed, [bitbucket]))
+    assert.deepStrictEqual(menus, [
+      ['manage repositories…', 'separator', 'sign out'],
+    ])
   })
 })

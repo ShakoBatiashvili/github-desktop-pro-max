@@ -65,6 +65,7 @@ function toDispatcher(dispatcher: TestDispatcher): Dispatcher {
 function createEndpointState(): IEndpointEntryState {
   return {
     kind: SignInStep.EndpointEntry,
+    apiType: 'enterprise',
     error: null,
     loading: false,
     resultCallback: noopResultCallback,
@@ -75,6 +76,7 @@ function createAuthenticationState(endpoint: string): IAuthenticationState {
   return {
     kind: SignInStep.Authentication,
     endpoint,
+    apiType: 'dotcom',
     error: null,
     loading: false,
     resultCallback: noopResultCallback,
@@ -85,6 +87,7 @@ function createConfirmationState(): IAuthenticationState {
   return {
     kind: SignInStep.Authentication,
     endpoint: 'https://enterprise.example.com/api/v3',
+    apiType: 'enterprise',
     isUnrecognizedEnterpriseServer: true,
     error: null,
     loading: false,

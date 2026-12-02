@@ -63,6 +63,7 @@ import {
 } from '../copilot-prompt'
 import { IAssistedCommitAnalysis } from '../../models/assisted-commit'
 import { getCopilotRuntimePath } from '../copilot-runtime'
+import { getPath } from '../../ui/main-process-proxy'
 import { startTimer } from '../../ui/lib/timing'
 import { join } from 'path'
 import { getManagedCommitEnvironment } from '../managed-commit-identity'
@@ -175,6 +176,11 @@ interface ICopilotCredentialContext {
 }
 
 /**
+ * Sentinel value for hiding the Copilot button
+ */
+export const DisabledCopilotModel = 'hide-copilot-button'
+
+/**
  * Per-feature model selections. An absent key means the default model
  * will be used for that feature.
  */
@@ -270,6 +276,10 @@ export function getCopilotGHHost(account: Account): string | undefined {
     : new URL(account.endpoint).host
 
   return isGHE(account.endpoint) && host ? host.replace(/^api\./, '') : host
+}
+
+async function getCopilotBaseDirectory(): Promise<string> {
+  return join(await getPath('userData'), 'copilot')
 }
 
 const CopilotTokenRefreshMarginMs = 60 * 60 * 1000
@@ -825,6 +835,7 @@ export class CopilotStore extends BaseStore {
     }
 
     const client = new CopilotClient({
+      baseDirectory: await getCopilotBaseDirectory(),
       connection: RuntimeConnection.forStdio({
         path: runtimePath,
       }),

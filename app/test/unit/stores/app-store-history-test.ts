@@ -17,6 +17,7 @@ describe('AppStore history pagination', () => {
       namedExports: {
         ...(await import('../../../src/ui/main-process-proxy')),
         getAppMenu: () => {},
+        updateMenuState: () => {},
       },
     })
     const { AppStore } = await import('../../../src/lib/stores/app-store')
@@ -93,7 +94,7 @@ describe('AppStore history pagination', () => {
     cache.updateCompareState(repository, () => ({
       formState: { kind: HistoryTabMode.History },
       tip: 'second',
-      commitSHAs: ['second', 'initial'],
+      allHistoryCommitSHAs: ['second', 'initial'],
     }))
     return { repository, cache, gitStore }
   }
@@ -107,16 +108,16 @@ describe('AppStore history pagination', () => {
       const load = t.mock.method(gitStore, 'loadCommitBatch', async () => {
         cache.updateCompareState(repository, () => ({
           tip: 'third',
-          commitSHAs: refreshed,
+          allHistoryCommitSHAs: refreshed,
         }))
         return batch
       })
 
-      await appStore._loadNextCommitBatch(repository)
+      await appStore._loadNextCommitBatch(repository, 0)
 
-      assert.deepStrictEqual(load.mock.calls[0].arguments, ['HEAD', 2])
+      assert.deepStrictEqual(load.mock.calls[0].arguments, ['HEAD', 2, false])
       assert.strictEqual(
-        cache.get(repository).compareState.commitSHAs,
+        cache.get(repository).compareState.allHistoryCommitSHAs,
         refreshed
       )
       assert.strictEqual(cache.get(repository).compareState.tip, 'third')
@@ -128,9 +129,10 @@ describe('AppStore history pagination', () => {
     const branch = new Branch(
       'main',
       null,
-      { sha: 'second' },
+      { sha: 'second', author: { date: new Date() } },
       BranchType.Local,
-      'refs/heads/main'
+      'refs/heads/main',
+      false
     )
     cache.updateBranchesState(repository, () => ({
       tip: { kind: TipState.Valid, branch },
@@ -140,33 +142,35 @@ describe('AppStore history pagination', () => {
     const localLoad = t.mock.method(gitStore, 'loadLocalCommits', async () => {
       cache.updateCompareState(repository, () => ({
         tip: 'third',
-        commitSHAs: refreshed,
+        allHistoryCommitSHAs: refreshed,
       }))
       return ['older']
     })
     const load = t.mock.method(gitStore, 'loadCommitBatch', async () => [])
 
-    await appStore._loadNextCommitBatch(repository)
+    await appStore._loadNextCommitBatch(repository, 0)
 
     assert.deepStrictEqual(localLoad.mock.calls[0].arguments, [branch, 2])
     assert.strictEqual(load.mock.callCount(), 0)
-    assert.strictEqual(cache.get(repository).compareState.commitSHAs, refreshed)
+    assert.strictEqual(
+      cache.get(repository).compareState.allHistoryCommitSHAs,
+      refreshed
+    )
   })
 
   it('appends the next batch when history has not been refreshed', async t => {
     const { repository, cache, gitStore } = await setupHistory(t)
-    const load = t.mock.method(gitStore, 'loadCommitBatch', async () => [
-      'older',
-    ])
+    // Later pages are empty so the fork's fill-to-minimum loop terminates.
+    const load = t.mock.method(gitStore, 'loadCommitBatch', async () => [])
+    load.mock.mockImplementationOnce(async () => ['older'])
 
-    await appStore._loadNextCommitBatch(repository)
+    await appStore._loadNextCommitBatch(repository, 0)
 
-    assert.deepStrictEqual(load.mock.calls[0].arguments, ['HEAD', 2])
-    assert.deepStrictEqual(cache.get(repository).compareState.commitSHAs, [
-      'second',
-      'initial',
-      'older',
-    ])
+    assert.deepStrictEqual(load.mock.calls[0].arguments, ['HEAD', 2, false])
+    assert.deepStrictEqual(
+      cache.get(repository).compareState.allHistoryCommitSHAs,
+      ['second', 'initial', 'older']
+    )
     assert.strictEqual(cache.get(repository).compareState.tip, 'second')
   })
 })

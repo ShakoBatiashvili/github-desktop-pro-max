@@ -25,6 +25,8 @@ import {
   wholeSelectionResponse,
 } from './copilot-assisted-commit'
 
+const RegisteredDefaultBranch = 'master'
+
 /** Real AppStore/Dispatcher and Git, with synthetic model/auth and UI clock only. */
 export async function createAssistedCommitRunHarness(
   t: TestContext,
@@ -125,6 +127,8 @@ export async function createAssistedCommitRunHarness(
       gitHubRepositoryID: null,
       missing: false,
       alias: null,
+      groupName: null,
+      defaultBranch: RegisteredDefaultBranch,
       gitDir: join(source.path, '.git'),
       lastStashCheckDate: null,
     })
@@ -134,7 +138,12 @@ export async function createAssistedCommitRunHarness(
       source.gitHubRepository,
       false,
       null,
+      null,
+      null,
+      null,
+      RegisteredDefaultBranch,
       {},
+      null,
       false,
       join(source.path, '.git')
     )

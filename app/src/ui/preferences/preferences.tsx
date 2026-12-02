@@ -4,6 +4,7 @@ import { PreferencesTab } from '../../models/preferences'
 import { Dispatcher } from '../dispatcher'
 import { TabBar, TabBarType } from '../tab-bar'
 import { Accounts } from './accounts'
+import { SelfHostedApiType } from '../../lib/stores/sign-in-store'
 import { Advanced } from './advanced'
 import { Git } from './git'
 import { assertNever } from '../../lib/fatal-error'
@@ -21,8 +22,11 @@ import {
 } from '../lib/identifier-rules'
 import { Appearance } from './appearance'
 import { ApplicationTheme } from '../lib/application-theme'
+import { TitleBarStyle } from '../lib/title-bar-style'
 import { OkCancelButtonGroup } from '../dialog/ok-cancel-button-group'
 import { Integrations } from './integrations'
+import { BranchSortOrder } from '../../models/branch-sort-order'
+import { DiffFontFamily } from '../../models/diff-font'
 import {
   UncommittedChangesStrategy,
   defaultUncommittedChangesStrategy,
@@ -42,6 +46,11 @@ import { Prompts } from './prompts'
 import { Repository } from '../../models/repository'
 import { Notifications } from './notifications'
 import { Accessibility } from './accessibility'
+import { ShowBranchNameInRepoListSetting } from '../../models/show-branch-name-in-repo-list'
+import {
+  CopyPathNormalization,
+  defaultCopyPathNormalization,
+} from '../../models/copy-path-normalization'
 import { CopilotPreferences } from './copilot'
 import type {
   CopilotFeature,
@@ -95,6 +104,7 @@ interface IPreferencesProps {
   readonly onDismissed: () => void
   readonly useWindowsOpenSSH: boolean
   readonly showCommitLengthWarning: boolean
+  readonly showCommitAuthorInfo: boolean
   readonly notificationsEnabled: boolean
   readonly optOutOfUsageTracking: boolean
   readonly useExternalCredentialHelper: boolean
@@ -115,15 +125,31 @@ interface IPreferencesProps {
   readonly selectedTheme: ApplicationTheme
   readonly selectedTabSize: number
   readonly alwaysShowWorktreeList: boolean
+  readonly recentRepositoriesCount: number
+  readonly selectedDiffFontSize: number
+  readonly selectedDiffFontFamily: DiffFontFamily
   readonly useCustomEditor: boolean
   readonly customEditor: ICustomIntegration | null
+  readonly useSystemDefaultProgram: boolean
   readonly useCustomShell: boolean
   readonly customShell: ICustomIntegration | null
   readonly copilotAppPath: string | null
+  readonly branchPresetScript: ICustomIntegration | null
+  readonly titleBarStyle: TitleBarStyle
+  readonly showChangedFileCount: boolean
+  readonly showWorktrees: boolean
+  readonly showWorktreesInRepoList: boolean
+  readonly showCompareTab: boolean
+  readonly showConventionalCommitBadges: boolean
   readonly repositoryIndicatorsEnabled: boolean
+  readonly showBranchNameInRepoList: ShowBranchNameInRepoListSetting
+  readonly branchSortOrder: BranchSortOrder
+  readonly hideWindowOnQuit: boolean
+  readonly autoInstallUpdates: boolean
   readonly onEditGlobalGitConfig: () => void
   readonly underlineLinks: boolean
   readonly showDiffCheckMarks: boolean
+  readonly copyPathNormalization: CopyPathNormalization
   readonly selectedCopilotModelsByAccount: CopilotModelSelectionsByAccount
   readonly copilotModelsByAccount: CopilotModelsByAccount
   readonly copilotQuotaSnapshotsByAccount: CopilotQuotaSnapshotsByAccount
@@ -141,9 +167,13 @@ interface IPreferencesState {
   readonly initialCommitterName: string | null
   readonly initialCommitterEmail: string | null
   readonly initialDefaultBranch: string | null
+  /** Prevents saving prefilled account defaults over an includeIf identity. */
+  readonly committerNameEdited: boolean
+  readonly committerEmailEdited: boolean
   readonly disallowedCharactersMessage: string | null
   readonly useWindowsOpenSSH: boolean
   readonly showCommitLengthWarning: boolean
+  readonly showCommitAuthorInfo: boolean
   readonly notificationsEnabled: boolean
   readonly optOutOfUsageTracking: boolean
   readonly useExternalCredentialHelper: boolean
@@ -161,14 +191,22 @@ interface IPreferencesState {
   readonly availableEditors: ReadonlyArray<string>
   readonly useCustomEditor: boolean
   readonly customEditor: ICustomIntegration
+  readonly useSystemDefaultProgram: boolean
   readonly useCustomShell: boolean
   readonly customShell: ICustomIntegration
   readonly copilotAppPath: string
   readonly copilotAppPathError?: string
+  readonly branchPresetScript: ICustomIntegration
   readonly selectedExternalEditor: string | null
   readonly availableShells: ReadonlyArray<Shell>
   readonly selectedShell: Shell
-
+  readonly titleBarStyle: TitleBarStyle
+  readonly showChangedFileCount: boolean
+  readonly recentRepositoriesCount: number
+  readonly showWorktrees: boolean
+  readonly showWorktreesInRepoList: boolean
+  readonly showCompareTab: boolean
+  readonly showConventionalCommitBadges: boolean
   /**
    * If unable to save Git configuration values (name, email)
    * due to an existing configuration lock file this property
@@ -178,10 +216,16 @@ interface IPreferencesState {
    */
   readonly existingLockFilePath?: string
   readonly repositoryIndicatorsEnabled: boolean
+  readonly showBranchNameInRepoList: ShowBranchNameInRepoListSetting
+  readonly branchSortOrder: BranchSortOrder
+  readonly hideWindowOnQuit: boolean
+  readonly autoInstallUpdates: boolean
 
   readonly initiallySelectedTheme: ApplicationTheme
   readonly initiallySelectedTabSize: number
   readonly alwaysShowWorktreeList: boolean
+  readonly initiallySelectedDiffFontSize: number
+  readonly initiallySelectedDiffFontFamily: DiffFontFamily
 
   readonly isLoadingGitConfig: boolean
 
@@ -195,6 +239,7 @@ interface IPreferencesState {
   readonly selectedGitHookEnvShell: string | undefined
   // Whether the preferences related to Git hooks environment have been changed
   readonly hooksPreferencesDirty: boolean
+  readonly copyPathNormalization: CopyPathNormalization
 
   readonly selectedCopilotModelsByAccount: CopilotModelSelectionsByAccount
   readonly alwaysUseCopilotForConflictResolution: boolean
@@ -232,15 +277,21 @@ export class Preferences extends React.Component<
       initialCommitterName: null,
       initialCommitterEmail: null,
       initialDefaultBranch: null,
+      committerNameEdited: false,
+      committerEmailEdited: false,
       disallowedCharactersMessage: null,
       availableEditors: [],
       useCustomEditor: this.props.useCustomEditor,
       customEditor: this.props.customEditor ?? DefaultCustomIntegration,
+      useSystemDefaultProgram: this.props.useSystemDefaultProgram,
       useCustomShell: this.props.useCustomShell,
       customShell: this.props.customShell ?? DefaultCustomIntegration,
       copilotAppPath: this.props.copilotAppPath ?? '',
+      branchPresetScript:
+        this.props.branchPresetScript ?? DefaultCustomIntegration,
       useWindowsOpenSSH: false,
       showCommitLengthWarning: false,
+      showCommitAuthorInfo: false,
       notificationsEnabled: true,
       optOutOfUsageTracking: false,
       useExternalCredentialHelper: false,
@@ -258,10 +309,23 @@ export class Preferences extends React.Component<
       selectedExternalEditor: this.props.selectedExternalEditor,
       availableShells: [],
       selectedShell: this.props.selectedShell,
+      titleBarStyle: this.props.titleBarStyle,
+      showChangedFileCount: this.props.showChangedFileCount,
+      recentRepositoriesCount: this.props.recentRepositoriesCount,
+      showWorktrees: this.props.showWorktrees,
+      showWorktreesInRepoList: this.props.showWorktreesInRepoList,
+      showCompareTab: this.props.showCompareTab,
+      showConventionalCommitBadges: this.props.showConventionalCommitBadges,
       repositoryIndicatorsEnabled: this.props.repositoryIndicatorsEnabled,
+      showBranchNameInRepoList: this.props.showBranchNameInRepoList,
+      branchSortOrder: this.props.branchSortOrder,
+      hideWindowOnQuit: this.props.hideWindowOnQuit,
+      autoInstallUpdates: this.props.autoInstallUpdates,
       initiallySelectedTheme: this.props.selectedTheme,
       initiallySelectedTabSize: this.props.selectedTabSize,
       alwaysShowWorktreeList: this.props.alwaysShowWorktreeList,
+      initiallySelectedDiffFontSize: this.props.selectedDiffFontSize,
+      initiallySelectedDiffFontFamily: this.props.selectedDiffFontFamily,
       isLoadingGitConfig: true,
       underlineLinks: this.props.underlineLinks,
       showDiffCheckMarks: this.props.showDiffCheckMarks,
@@ -269,6 +333,8 @@ export class Preferences extends React.Component<
       cacheGitHookEnv: getCacheHooksEnv(),
       selectedGitHookEnvShell: getGitHookEnvShell(),
       hooksPreferencesDirty: false,
+      copyPathNormalization:
+        this.props.copyPathNormalization ?? defaultCopyPathNormalization,
       selectedCopilotModelsByAccount: this.props.selectedCopilotModelsByAccount,
       alwaysUseCopilotForConflictResolution:
         this.props.alwaysUseCopilotForConflictResolution,
@@ -326,6 +392,7 @@ export class Preferences extends React.Component<
       initialDefaultBranch,
       useWindowsOpenSSH: this.props.useWindowsOpenSSH,
       showCommitLengthWarning: this.props.showCommitLengthWarning,
+      showCommitAuthorInfo: this.props.showCommitAuthorInfo,
       notificationsEnabled: this.props.notificationsEnabled,
       optOutOfUsageTracking: this.props.optOutOfUsageTracking,
       useExternalCredentialHelper: this.props.useExternalCredentialHelper,
@@ -346,9 +413,12 @@ export class Preferences extends React.Component<
       availableEditors,
       useCustomEditor: this.props.useCustomEditor,
       customEditor: this.props.customEditor ?? DefaultCustomIntegration,
+      useSystemDefaultProgram: this.props.useSystemDefaultProgram,
       useCustomShell: this.props.useCustomShell,
       customShell: this.props.customShell ?? DefaultCustomIntegration,
       copilotAppPath: this.props.copilotAppPath ?? '',
+      branchPresetScript:
+        this.props.branchPresetScript ?? DefaultCustomIntegration,
       isLoadingGitConfig: false,
     })
   }
@@ -381,6 +451,22 @@ export class Preferences extends React.Component<
     }
     if (this.state.initiallySelectedTabSize !== this.props.selectedTabSize) {
       this.onSelectedTabSizeChanged(this.state.initiallySelectedTabSize)
+    }
+    if (
+      this.state.initiallySelectedDiffFontSize !==
+      this.props.selectedDiffFontSize
+    ) {
+      this.onSelectedDiffFontSizeChanged(
+        this.state.initiallySelectedDiffFontSize
+      )
+    }
+    if (
+      this.state.initiallySelectedDiffFontFamily !==
+      this.props.selectedDiffFontFamily
+    ) {
+      this.onSelectedDiffFontFamilyChanged(
+        this.state.initiallySelectedDiffFontFamily
+      )
     }
 
     this.props.onDismissed()
@@ -497,6 +583,31 @@ export class Preferences extends React.Component<
     this.props.dispatcher.showManageAccountRepositories(account)
   }
 
+  private onBitbucketSignIn = () => {
+    this.props.onDismissed()
+    this.props.dispatcher.showAccountSettingsSignIn('bitbucket')
+  }
+
+  private onGitLabSignIn = () => {
+    this.props.onDismissed()
+    this.props.dispatcher.showAccountSettingsSignIn('gitlab')
+  }
+
+  private onCodebergSignIn = () => {
+    this.props.onDismissed()
+    this.props.dispatcher.showAccountSettingsSignIn('codeberg')
+  }
+
+  private onGiteaSignIn = () => {
+    this.props.onDismissed()
+    this.props.dispatcher.showAccountSettingsSignIn('gitea')
+  }
+
+  private onSelfHostedSignIn = (apiType: SelfHostedApiType) => {
+    this.props.onDismissed()
+    this.props.dispatcher.showAccountSettingsSignIn({ selfHosted: apiType })
+  }
+
   private onCopilotSignIn = () => {
     this.setState({ selectedIndex: PreferencesTab.Accounts })
   }
@@ -555,6 +666,11 @@ export class Preferences extends React.Component<
             accounts={this.props.accounts}
             onDotComSignIn={this.onDotComSignIn}
             onEnterpriseSignIn={this.onEnterpriseSignIn}
+            onBitbucketSignIn={this.onBitbucketSignIn}
+            onGitLabSignIn={this.onGitLabSignIn}
+            onCodebergSignIn={this.onCodebergSignIn}
+            onGiteaSignIn={this.onGiteaSignIn}
+            onSelfHostedSignIn={this.onSelfHostedSignIn}
             onLogout={this.onLogout}
             onManageRepositories={this.onManageRepositories}
           />
@@ -570,16 +686,24 @@ export class Preferences extends React.Component<
             selectedShell={this.state.selectedShell}
             useCustomEditor={this.state.useCustomEditor}
             customEditor={this.state.customEditor}
+            useSystemDefaultProgram={this.state.useSystemDefaultProgram}
             useCustomShell={this.state.useCustomShell}
             customShell={this.state.customShell}
             copilotAppPath={this.state.copilotAppPath}
             copilotAppPathError={this.state.copilotAppPathError}
+            branchPresetScript={this.state.branchPresetScript}
             onSelectedShellChanged={this.onSelectedShellChanged}
             onUseCustomEditorChanged={this.onUseCustomEditorChanged}
             onCustomEditorChanged={this.onCustomEditorChanged}
+            onUseSystemDefaultProgramChanged={
+              this.onUseSystemDefaultProgramChanged
+            }
             onUseCustomShellChanged={this.onUseCustomShellChanged}
             onCustomShellChanged={this.onCustomShellChanged}
             onCopilotAppPathChanged={this.onCopilotAppPathChanged}
+            onBranchPresetScriptChanged={this.onBranchPresetScriptChanged}
+            copyPathNormalization={this.state.copyPathNormalization}
+            onCopyPathNormalizationChanged={this.onCopyPathNormalizationChanged}
           />
         )
         break
@@ -654,6 +778,8 @@ export class Preferences extends React.Component<
               selectedShell={
                 this.state.selectedGitHookEnvShell ?? defaultGitHookEnvShell
               }
+              showCommitAuthorInfo={this.state.showCommitAuthorInfo}
+              onShowCommitAuthorInfoChanged={this.onShowCommitAuthorInfoChanged}
             />
           </>
         )
@@ -670,6 +796,40 @@ export class Preferences extends React.Component<
             onAlwaysShowWorktreeListChanged={
               this.onAlwaysShowWorktreeListChanged
             }
+            showChangedFileCount={this.state.showChangedFileCount}
+            onShowChangedFileCountChange={this.onShowChangedFileCountChange}
+            recentRepositoriesCount={this.state.recentRepositoriesCount}
+            onRecentRepositoriesCountChanged={
+              this.onRecentRepositoriesCountChanged
+            }
+            selectedDiffFontSize={this.props.selectedDiffFontSize}
+            onSelectedDiffFontSizeChanged={this.onSelectedDiffFontSizeChanged}
+            selectedDiffFontFamily={this.props.selectedDiffFontFamily}
+            onSelectedDiffFontFamilyChanged={
+              this.onSelectedDiffFontFamilyChanged
+            }
+            titleBarStyle={this.props.titleBarStyle}
+            onTitleBarStyleChanged={this.onTitleBarStyleChanged}
+            showWorktrees={this.state.showWorktrees}
+            onShowWorktreesChanged={this.onShowWorktreesChanged}
+            showWorktreesInRepoList={this.state.showWorktreesInRepoList}
+            onShowWorktreesInRepoListChanged={
+              this.onShowWorktreesInRepoListChanged
+            }
+            showCompareTab={this.state.showCompareTab}
+            onShowCompareTabChanged={this.onShowCompareTabChanged}
+            showConventionalCommitBadges={
+              this.state.showConventionalCommitBadges
+            }
+            onShowConventionalCommitBadgesChanged={
+              this.onShowConventionalCommitBadgesChanged
+            }
+            showBranchNameInRepoList={this.state.showBranchNameInRepoList}
+            onShowBranchNameInRepoListChanged={
+              this.onShowBranchNameInRepoListChanged
+            }
+            branchSortOrder={this.state.branchSortOrder}
+            onBranchSortOrderChanged={this.onBranchSortOrderChanged}
             selectedDateFormat={
               this.state.selectedDateFormat ?? getDateFormatPreference()
             }
@@ -755,6 +915,8 @@ export class Preferences extends React.Component<
             optOutOfUsageTracking={this.state.optOutOfUsageTracking}
             useExternalCredentialHelper={this.state.useExternalCredentialHelper}
             repositoryIndicatorsEnabled={this.state.repositoryIndicatorsEnabled}
+            hideWindowOnQuit={this.state.hideWindowOnQuit}
+            autoInstallUpdates={this.state.autoInstallUpdates}
             onUseWindowsOpenSSHChanged={this.onUseWindowsOpenSSHChanged}
             onOptOutofReportingChanged={this.onOptOutofReportingChanged}
             onUseExternalCredentialHelperChanged={
@@ -763,6 +925,8 @@ export class Preferences extends React.Component<
             onRepositoryIndicatorsEnabledChanged={
               this.onRepositoryIndicatorsEnabledChanged
             }
+            onHideWindowOnQuitChanged={this.onHideWindowOnQuitChanged}
+            onAutoInstallUpdatesChanged={this.onAutoInstallUpdatesChanged}
           />
         )
         break
@@ -798,6 +962,14 @@ export class Preferences extends React.Component<
     this.setState({ repositoryIndicatorsEnabled })
   }
 
+  private onHideWindowOnQuitChanged = (hideWindowOnQuit: boolean) => {
+    this.setState({ hideWindowOnQuit })
+  }
+
+  private onAutoInstallUpdatesChanged = (autoInstallUpdates: boolean) => {
+    this.setState({ autoInstallUpdates })
+  }
+
   private onLockFileDeleted = () => {
     this.setState({ existingLockFilePath: undefined })
   }
@@ -814,6 +986,10 @@ export class Preferences extends React.Component<
     showCommitLengthWarning: boolean
   ) => {
     this.setState({ showCommitLengthWarning })
+  }
+
+  private onShowCommitAuthorInfoChanged = (showCommitAuthorInfo: boolean) => {
+    this.setState({ showCommitAuthorInfo })
   }
 
   private onNotificationsEnabledChanged = (notificationsEnabled: boolean) => {
@@ -877,6 +1053,7 @@ export class Preferences extends React.Component<
   private onCommitterNameChanged = (committerName: string) => {
     this.setState({
       committerName,
+      committerNameEdited: true,
       disallowedCharactersMessage: gitAuthorNameIsValid(committerName)
         ? null
         : InvalidGitAuthorNameMessage,
@@ -884,7 +1061,7 @@ export class Preferences extends React.Component<
   }
 
   private onCommitterEmailChanged = (committerEmail: string) => {
-    this.setState({ committerEmail })
+    this.setState({ committerEmail, committerEmailEdited: true })
   }
 
   private onDefaultBranchChanged = (defaultBranch: string) => {
@@ -917,12 +1094,24 @@ export class Preferences extends React.Component<
     this.setState({ preferAbsoluteDates })
   }
 
+  private onCopyPathNormalizationChanged = (
+    copyPathNormalization: CopyPathNormalization
+  ) => {
+    this.setState({ copyPathNormalization })
+  }
+
   private onUseCustomEditorChanged = (useCustomEditor: boolean) => {
     this.setState({ useCustomEditor })
   }
 
   private onCustomEditorChanged = (customEditor: ICustomIntegration) => {
     this.setState({ customEditor })
+  }
+
+  private onUseSystemDefaultProgramChanged = (
+    useSystemDefaultProgram: boolean
+  ) => {
+    this.setState({ useSystemDefaultProgram })
   }
 
   private onUseCustomShellChanged = (useCustomShell: boolean) => {
@@ -937,6 +1126,12 @@ export class Preferences extends React.Component<
     this.setState({ copilotAppPath, copilotAppPathError: undefined })
   }
 
+  private onBranchPresetScriptChanged = (
+    branchPresetScript: ICustomIntegration
+  ) => {
+    this.setState({ branchPresetScript })
+  }
+
   private onSelectedThemeChanged = (theme: ApplicationTheme) => {
     this.props.dispatcher.setSelectedTheme(theme)
   }
@@ -947,6 +1142,16 @@ export class Preferences extends React.Component<
 
   private onShowDiffCheckMarksChanged = (showDiffCheckMarks: boolean) => {
     this.setState({ showDiffCheckMarks })
+  }
+
+  private onShowBranchNameInRepoListChanged = (
+    showBranchNameInRepoList: ShowBranchNameInRepoListSetting
+  ) => {
+    this.setState({ showBranchNameInRepoList })
+  }
+
+  private onBranchSortOrderChanged = (branchSortOrder: BranchSortOrder) => {
+    this.setState({ branchSortOrder })
   }
 
   private onSelectedCopilotModelChanged = (
@@ -1005,6 +1210,50 @@ export class Preferences extends React.Component<
     alwaysShowWorktreeList: boolean
   ) => {
     this.setState({ alwaysShowWorktreeList })
+  }
+
+  private onSelectedDiffFontSizeChanged = (diffFontSize: number) => {
+    this.props.dispatcher.setSelectedDiffFontSize(diffFontSize)
+  }
+
+  private onSelectedDiffFontFamilyChanged = (
+    diffFontFamily: DiffFontFamily
+  ) => {
+    this.props.dispatcher.setSelectedDiffFontFamily(diffFontFamily)
+  }
+
+  private onTitleBarStyleChanged = (titleBarStyle: TitleBarStyle) => {
+    this.setState({ titleBarStyle })
+  }
+
+  private onShowChangedFileCountChange = (showChangedFileCount: boolean) => {
+    this.setState({ showChangedFileCount })
+  }
+
+  private onRecentRepositoriesCountChanged = (
+    recentRepositoriesCount: number
+  ) => {
+    this.setState({ recentRepositoriesCount })
+  }
+
+  private onShowWorktreesChanged = (showWorktrees: boolean) => {
+    this.setState({ showWorktrees })
+  }
+
+  private onShowWorktreesInRepoListChanged = (
+    showWorktreesInRepoList: boolean
+  ) => {
+    this.setState({ showWorktreesInRepoList })
+  }
+
+  private onShowCompareTabChanged = (showCompareTab: boolean) => {
+    this.setState({ showCompareTab })
+  }
+
+  private onShowConventionalCommitBadgesChanged = (
+    showConventionalCommitBadges: boolean
+  ) => {
+    this.setState({ showConventionalCommitBadges })
   }
 
   private renderFooter() {
@@ -1083,6 +1332,7 @@ export class Preferences extends React.Component<
 
       if (
         this.state.commitIdentityMode === 'git' &&
+        this.state.committerNameEdited &&
         this.state.committerName !== this.state.initialCommitterName
       ) {
         await setGlobalConfigValue('user.name', this.state.committerName)
@@ -1091,6 +1341,7 @@ export class Preferences extends React.Component<
 
       if (
         this.state.commitIdentityMode === 'git' &&
+        this.state.committerEmailEdited &&
         this.state.committerEmail !== this.state.initialCommitterEmail
       ) {
         await setGlobalConfigValue('user.email', this.state.committerEmail)
@@ -1131,6 +1382,53 @@ export class Preferences extends React.Component<
         )
       }
 
+      if (this.state.showChangedFileCount !== this.props.showChangedFileCount) {
+        dispatcher.setShowChangedFileCount(this.state.showChangedFileCount)
+      }
+
+      if (
+        this.state.recentRepositoriesCount !==
+        this.props.recentRepositoriesCount
+      ) {
+        dispatcher.setRecentRepositoriesCount(
+          this.state.recentRepositoriesCount
+        )
+      }
+
+      if (this.state.showWorktrees !== this.props.showWorktrees) {
+        dispatcher.setShowWorktrees(this.state.showWorktrees)
+      }
+
+      if (
+        this.state.showWorktreesInRepoList !==
+        this.props.showWorktreesInRepoList
+      ) {
+        dispatcher.setShowWorktreesInRepoList(
+          this.state.showWorktreesInRepoList
+        )
+      }
+
+      if (this.state.showCompareTab !== this.props.showCompareTab) {
+        dispatcher.setShowCompareTab(this.state.showCompareTab)
+      }
+
+      if (
+        this.state.showConventionalCommitBadges !==
+        this.props.showConventionalCommitBadges
+      ) {
+        dispatcher.setShowConventionalCommitBadges(
+          this.state.showConventionalCommitBadges
+        )
+      }
+
+      if (this.state.hideWindowOnQuit !== this.props.hideWindowOnQuit) {
+        dispatcher.setHideWindowOnQuit(this.state.hideWindowOnQuit)
+      }
+
+      if (this.state.autoInstallUpdates !== this.props.autoInstallUpdates) {
+        dispatcher.setAutoInstallUpdates(this.state.autoInstallUpdates)
+      }
+
       if (this.state.hooksPreferencesDirty) {
         if (this.state.enableGitHookEnv !== undefined) {
           setHooksEnvEnabled(this.state.enableGitHookEnv)
@@ -1164,12 +1462,20 @@ export class Preferences extends React.Component<
 
     dispatcher.setUseWindowsOpenSSH(this.state.useWindowsOpenSSH)
     dispatcher.setShowCommitLengthWarning(this.state.showCommitLengthWarning)
+    dispatcher.setShowCommitAuthorInfo(this.state.showCommitAuthorInfo)
     dispatcher.setNotificationsEnabled(this.state.notificationsEnabled)
 
     await dispatcher.setStatsOptOut(this.state.optOutOfUsageTracking, false)
 
-    const { useCustomEditor, customEditor, useCustomShell, customShell } =
-      this.state
+    const {
+      useCustomEditor,
+      customEditor,
+      useCustomShell,
+      customShell,
+      branchPresetScript,
+    } = this.state
+
+    dispatcher.setUseSystemDefaultProgram(this.state.useSystemDefaultProgram)
 
     const isValidCustomEditor =
       customEditor && (await isValidCustomIntegration(customEditor))
@@ -1189,6 +1495,12 @@ export class Preferences extends React.Component<
       await dispatcher.setCopilotAppPath(
         copilotAppPath.length === 0 ? null : copilotAppPath
       )
+    }
+
+    const isValidBranchPresetScript =
+      branchPresetScript && (await isValidCustomIntegration(branchPresetScript))
+    if (isValidBranchPresetScript) {
+      dispatcher.setBranchPresetScript(branchPresetScript)
     }
 
     if (
@@ -1228,7 +1540,9 @@ export class Preferences extends React.Component<
     if (this.state.selectedExternalEditor) {
       await dispatcher.setExternalEditor(this.state.selectedExternalEditor)
     }
+
     await dispatcher.setShell(this.state.selectedShell)
+    await dispatcher.setTitleBarStyle(this.state.titleBarStyle)
     await dispatcher.setConfirmDiscardChangesSetting(
       this.state.confirmDiscardChanges
     )
@@ -1244,6 +1558,11 @@ export class Preferences extends React.Component<
 
     dispatcher.setDiffCheckMarksSetting(this.state.showDiffCheckMarks)
     dispatcher.setAlwaysShowWorktreeList(this.state.alwaysShowWorktreeList)
+
+    dispatcher.setShowBranchNameInRepoList(this.state.showBranchNameInRepoList)
+    dispatcher.setBranchSortOrder(this.state.branchSortOrder)
+
+    dispatcher.setCopyPathNormalization(this.state.copyPathNormalization)
 
     dispatcher.setSelectedCopilotModelsByAccount(
       this.state.selectedCopilotModelsByAccount

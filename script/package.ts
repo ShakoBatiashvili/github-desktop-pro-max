@@ -1,9 +1,17 @@
 /* eslint-disable no-sync */
 
 import * as cp from 'child_process'
+import { createReadStream } from 'fs'
+import { writeFile, chmod, readFile } from 'fs/promises'
 import * as path from 'path'
 import * as electronInstaller from 'electron-winstaller'
-import { getProductName, getCompanyName } from '../app/package-info'
+import * as crypto from 'crypto'
+
+import {
+  getProductName,
+  getCompanyName,
+  getSemverCompatibleVersion,
+} from '../app/package-info'
 import {
   getDistPath,
   getOSXZipPath,
@@ -17,7 +25,9 @@ import {
   getDistRoot,
   getDistArchitecture,
   getIconDirectory,
+  getWindowsReleaseNugetPackageName,
 } from './dist-info'
+import { rewriteWindowsReleasesFile } from './windows-releases'
 import { isGitHubActions } from './build-platforms'
 import { existsSync, rmSync, writeFileSync } from 'fs'
 import { getVersion } from '../app/package-info'
@@ -25,6 +35,10 @@ import { computeBundleHashSync } from '../app/src/lib/compute-bundle-hash'
 import { rename } from 'fs/promises'
 import { join } from 'path'
 import { assertNonNullable } from '../app/src/lib/fatal-error'
+
+import { packageAppImage } from './package-appimage'
+import { packageDebian, packageTransitionalDebian } from './package-debian'
+import { packageRedhat } from './package-redhat'
 
 const distPath = getDistPath()
 const productName = getProductName()
@@ -40,6 +54,8 @@ if (process.platform === 'darwin') {
   packageOSX()
 } else if (process.platform === 'win32') {
   packageWindows()
+} else if (process.platform === 'linux') {
+  packageLinux()
 } else {
   console.error(`I don't know how to package for ${process.platform} :(`)
   process.exit(1)
@@ -96,6 +112,8 @@ function packageWindows() {
     name: nugetPkgName,
     appDirectory: distPath,
     outputDirectory: outputDir,
+    version: getSemverCompatibleVersion(),
+    description: productName, // Required by SignPath
     authors: getCompanyName(),
     iconUrl: iconUrl,
     setupIcon: iconSource,
@@ -144,18 +162,112 @@ function packageWindows() {
       // the architecture similar to how the setup exe and msi do so we'll just
       // have to rename them here after the fact.
       const arch = getDistArchitecture()
-      const prefix = `${getWindowsIdentifierName()}-${getVersion()}`
+      const releasesFileNames = new Map<string, string>()
 
       for (const kind of shouldMakeDelta() ? ['full', 'delta'] : ['full']) {
-        const from = join(outputDir, `${prefix}-${kind}.nupkg`)
-        const to = join(outputDir, `${prefix}-${arch}-${kind}.nupkg`)
+        const fromName = `${getWindowsIdentifierName()}-${getSemverCompatibleVersion()}-${kind}.nupkg`
+        const toName = getWindowsReleaseNugetPackageName(arch, kind)
+        const from = join(outputDir, fromName)
+        const to = join(outputDir, toName)
 
         console.log(`Renaming ${from} to ${to}`)
         await rename(from, to)
+        releasesFileNames.set(fromName, getGitHubReleaseAssetURL(toName))
       }
+
+      // The update feed only hosts RELEASES, so its entries must point at the
+      // packages attached to the GitHub release.
+      const releasesPath = join(outputDir, 'RELEASES')
+      const releases = await readFile(releasesPath, 'utf8')
+      await writeFile(
+        releasesPath,
+        rewriteWindowsReleasesFile(releases, releasesFileNames)
+      )
     })
     .catch(e => {
       console.error(`Error packaging: ${e}`)
       process.exit(1)
     })
+}
+
+function getSha256Checksum(fullPath: string): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const algo = 'sha256'
+    const shasum = crypto.createHash(algo)
+
+    const s = createReadStream(fullPath)
+    s.on('data', function (d) {
+      shasum.update(d)
+    })
+    s.on('error', err => {
+      reject(err)
+    })
+    s.on('end', function () {
+      const d = shasum.digest('hex')
+      resolve(d)
+    })
+  })
+}
+
+async function generateChecksums(files: Array<string>) {
+  const distRoot = getDistRoot()
+
+  const checksums = new Map<string, string>()
+
+  for (const f of files) {
+    const checksum = await getSha256Checksum(f)
+    checksums.set(f, checksum)
+  }
+
+  let checksumsText = `Checksums: \n`
+
+  for (const [fullPath, checksum] of checksums) {
+    const fileName = path.basename(fullPath)
+    checksumsText += `${checksum} - ${fileName}\n`
+
+    const checksumFilePath = `${fullPath}.sha256`
+    await writeFile(checksumFilePath, checksum)
+  }
+
+  const checksumFile = path.join(distRoot, 'checksums.txt')
+
+  await writeFile(checksumFile, checksumsText)
+}
+
+async function packageLinux() {
+  const helperPath = path.join(getDistPath(), 'chrome-sandbox')
+  const exists = existsSync(helperPath)
+
+  if (exists) {
+    console.log('Updating file mode for chrome-sandbox…')
+    await chmod(helperPath, 0o4755)
+  }
+  try {
+    const appImagePackage = await packageAppImage()
+    const debianPackage = await packageDebian()
+    const transitionalDebianPackage = await packageTransitionalDebian()
+    const redhatPackage = await packageRedhat()
+
+    const installers = [
+      appImagePackage,
+      debianPackage,
+      transitionalDebianPackage,
+      redhatPackage,
+    ]
+
+    console.log(`Installers created:`)
+    for (const installer of installers) {
+      console.log(` - ${installer}`)
+    }
+
+    generateChecksums(installers)
+  } catch (err) {
+    console.error('A problem occurred with the packaging step', err)
+    process.exit(1)
+  }
+}
+
+/** URL from which a file attached to this version's GitHub release is downloaded. */
+function getGitHubReleaseAssetURL(fileName: string) {
+  return `https://github.com/desktop-plus/desktop-plus/releases/download/v${getVersion()}/${fileName}`
 }

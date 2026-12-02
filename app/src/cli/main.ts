@@ -18,7 +18,7 @@ const run = (...args: Array<string>) => {
   if (process.platform === 'darwin') {
     execFile('open', ['-n', join(__dirname, '../../..'), '--args', ...args], cb)
   } else if (process.platform === 'win32') {
-    const exeName = `GitHubDesktop${__DEV__ ? '-dev' : ''}.exe`
+    const exeName = `DesktopPlus${__DEV__ ? '-dev' : ''}.exe`
     spawn(join(__dirname, `../../${exeName}`), args, {
       detached: true,
       stdio: 'ignore',
@@ -26,29 +26,36 @@ const run = (...args: Array<string>) => {
       .on('error', cb)
       .on('exit', code => (process.exitCode = code ?? process.exitCode))
       .unref()
+  } else if (process.platform === 'linux') {
+    execFile('/bin/desktop-plus', args, cb)
   } else {
     throw new Error('Unsupported platform')
   }
 }
 
 const args = parse(process.argv.slice(2), {
-  alias: { help: 'h', branch: 'b' },
-  boolean: ['help'],
+  alias: { help: 'h', branch: 'b', 'new-window': 'n' },
+  boolean: ['help', 'new-window'],
 })
 
 const usage = (exitCode = 1): never => {
   process.stderr.write(
-    'GitHub Desktop CLI usage: \n' +
-      '  github                            Open the current directory\n' +
-      '  github open [path]                Open the provided path\n' +
-      '  github clone [-b branch] <url>    Clone the repository by url or name/owner\n' +
-      '                                    (ex torvalds/linux), optionally checking out\n' +
-      '                                    the branch\n'
+    'Desktop Plus CLI usage: \n' +
+      '  desktop-plus-cli                           Open the current directory\n' +
+      '  desktop-plus-cli open [path]               Open the provided path\n' +
+      '  desktop-plus-cli clone [-b branch] <url>   Clone the repository by url or name/owner\n' +
+      '                                             (ex torvalds/linux), optionally checking\n' +
+      '                                             out the branch\n' +
+      '\nOptions:\n' +
+      '  -n, --new-window                           Open in a new window instead of reusing\n' +
+      '                                             an existing one\n'
   )
   process.exit(exitCode)
 }
 
 delete process.env.ELECTRON_RUN_AS_NODE
+
+const newWindowArgs = args['new-window'] ? ['--cli-new-window'] : []
 
 if (args.help || args._.at(0) === 'help') {
   usage(0)
@@ -63,13 +70,13 @@ if (args.help || args._.at(0) === 'help') {
   if (!url) {
     usage(1)
   } else if (typeof args.branch === 'string') {
-    run(`--cli-clone=${url}`, `--cli-branch=${args.branch}`)
+    run(`--cli-clone=${url}`, `--cli-branch=${args.branch}`, ...newWindowArgs)
   } else {
-    run(`--cli-clone=${url}`)
+    run(`--cli-clone=${url}`, ...newWindowArgs)
   }
 } else {
   const [firstArg, secondArg] = args._
   const pathArg = firstArg === 'open' ? secondArg : firstArg
   const path = resolve(pathArg ?? '.')
-  run(`--cli-open=${path}`)
+  run(`--cli-open=${path}`, ...newWindowArgs)
 }

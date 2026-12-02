@@ -71,6 +71,11 @@ describe('IPC channel contract', () => {
     'show-installing-update',
     'install-windows-cli',
     'uninstall-windows-cli',
+    'open-repository-in-new-window',
+    'set-window-title',
+    'set-window-selected-repository',
+    'restart-app',
+    'set-title-bar-overlay-height',
   ] as const
 
   const expectedResponseChannels = [
@@ -102,6 +107,9 @@ describe('IPC channel contract', () => {
     'show-notification',
     'get-notifications-permission',
     'request-notifications-permission',
+    'update-main-process-config',
+    'get-main-process-config',
+    'get-config-migration-result',
   ] as const
 
   describe('RequestChannels', () => {

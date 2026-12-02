@@ -2,23 +2,12 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "type": "node",
+      "command": "npm start",
+      "name": "Start app",
       "request": "launch",
-      "name": "Debug current test file",
-      "cwd": "${workspaceFolder}",
-      "args": [
-        "--disable-warning=ExperimentalWarning",
-        "--experimental-test-module-mocks",
-        "--import",
-        "tsx",
-        "--import",
-        "./app/test/globals.mts",
-        "--test",
-        "${relativeFile}"
-      ],
-      "envFile": ".test.env",
-      "console": "integratedTerminal",
-      "internalConsoleOptions": "neverOpen"
+      "type": "node-terminal",
+      "nodeVersionHint": 24,
+      "preLaunchTask": "Build"
     }
   ]
 }

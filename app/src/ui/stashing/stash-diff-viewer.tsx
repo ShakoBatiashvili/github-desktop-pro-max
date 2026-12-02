@@ -10,6 +10,7 @@ import { StashDiffHeader } from './stash-diff-header'
 import { SeamlessDiffSwitcher } from '../diff/seamless-diff-switcher'
 import { IConstrainedValue } from '../../lib/app-state'
 import { clamp } from '../../lib/clamp'
+import { getFolderPathMenuItems } from '../lib/file-tree-folder'
 
 interface IStashDiffViewerProps {
   /** The stash in question. */
@@ -32,6 +33,15 @@ interface IStashDiffViewerProps {
 
   /** Whether we should display side by side diffs. */
   readonly showSideBySideDiff: boolean
+
+  /** Whether we should display the diff minimap. */
+  readonly showDiffMinimap: boolean
+
+  /** Whether text diff lines should wrap within the viewport. */
+  readonly wrapDiffLines: boolean
+
+  /** Whether the list of changed files is shown as a tree */
+  readonly fileTreeView: boolean
 
   /**
    * Called when the user requests to open a binary file in an the
@@ -69,7 +79,19 @@ export const StashDiffViewerId = 'stash-diff-viewer'
  */
 export class StashDiffViewer extends React.PureComponent<IStashDiffViewerProps> {
   private onSelectedFileChanged = (file: CommittedFileChange) =>
-    this.props.dispatcher.selectStashedFile(this.props.repository, file)
+    this.props.dispatcher.selectStashedFile(
+      this.props.repository,
+      this.props.stashEntry,
+      file
+    )
+
+  private onFileSelectionChanged = (
+    files: ReadonlyArray<CommittedFileChange>
+  ) => {
+    if (files.length > 0) {
+      this.onSelectedFileChanged(files[0])
+    }
+  }
 
   private onRowDoubleClick = (row: number) => {
     const files = this.getFiles()
@@ -77,6 +99,9 @@ export class StashDiffViewer extends React.PureComponent<IStashDiffViewerProps> 
 
     this.props.onOpenInExternalEditor(file.path)
   }
+
+  private getFolderContextMenuItems = (path: string) =>
+    getFolderPathMenuItems(this.props.repository, this.props.dispatcher, path)
 
   private onResize = (width: number) =>
     this.props.dispatcher.setStashedFilesWidth(width)
@@ -114,6 +139,8 @@ export class StashDiffViewer extends React.PureComponent<IStashDiffViewerProps> 
           hideWhitespaceInDiff={false}
           showDiffCheckMarks={false}
           showSideBySideDiff={this.props.showSideBySideDiff}
+          showDiffMinimap={this.props.showDiffMinimap}
+          wrapDiffLines={this.props.wrapDiffLines}
           onOpenBinaryFile={onOpenBinaryFile}
           onChangeImageDiffType={onChangeImageDiffType}
           onHideWhitespaceInDiffChanged={
@@ -146,10 +173,12 @@ export class StashDiffViewer extends React.PureComponent<IStashDiffViewerProps> 
           >
             <FileList
               files={files}
-              onSelectedFileChanged={this.onSelectedFileChanged}
-              selectedFile={selectedStashedFile}
+              onSelectionChanged={this.onFileSelectionChanged}
+              selectedFiles={selectedStashedFile ? [selectedStashedFile] : []}
               availableWidth={availableWidth}
               onRowDoubleClick={this.onRowDoubleClick}
+              treeView={this.props.fileTreeView}
+              getFolderContextMenuItems={this.getFolderContextMenuItems}
             />
           </Resizable>
           {diffComponent}

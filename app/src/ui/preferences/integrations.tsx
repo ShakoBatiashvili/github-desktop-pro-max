@@ -12,8 +12,16 @@ import { Button } from '../lib/button'
 import { InputError } from '../lib/input-description/input-error'
 import { showOpenDialog } from '../main-process-proxy'
 import { copilotAppMarketingUrl } from '../../lib/copilot-app'
+import {
+  CopyPathNormalization,
+  defaultCopyPathNormalization,
+} from '../../models/copy-path-normalization'
 
 const CustomIntegrationValue = 'other'
+const SystemDefaultProgramValue = 'system-default-program'
+
+const BranchPresetScriptDocumentationUrl =
+  'https://github.com/desktop-plus/desktop-plus/blob/main/docs/branch-name-presets.md'
 
 interface IIntegrationsPreferencesProps {
   readonly availableEditors: ReadonlyArray<string>
@@ -22,17 +30,29 @@ interface IIntegrationsPreferencesProps {
   readonly selectedShell: Shell
   readonly useCustomEditor: boolean
   readonly customEditor: ICustomIntegration
+  readonly useSystemDefaultProgram: boolean
   readonly useCustomShell: boolean
   readonly customShell: ICustomIntegration
   readonly copilotAppPath: string
   readonly copilotAppPathError?: string
+  readonly branchPresetScript: ICustomIntegration
   readonly onSelectedEditorChanged: (editor: string) => void
   readonly onSelectedShellChanged: (shell: Shell) => void
   readonly onUseCustomEditorChanged: (useCustomEditor: boolean) => void
   readonly onCustomEditorChanged: (customEditor: ICustomIntegration) => void
+  readonly onUseSystemDefaultProgramChanged: (
+    useSystemDefaultProgram: boolean
+  ) => void
   readonly onUseCustomShellChanged: (useCustomShell: boolean) => void
   readonly onCustomShellChanged: (customShell: ICustomIntegration) => void
   readonly onCopilotAppPathChanged: (path: string) => void
+  readonly onBranchPresetScriptChanged: (
+    branchPresetScript: ICustomIntegration
+  ) => void
+  readonly copyPathNormalization: CopyPathNormalization
+  readonly onCopyPathNormalizationChanged: (
+    value: CopyPathNormalization
+  ) => void
 }
 
 interface IIntegrationsPreferencesState {
@@ -40,9 +60,12 @@ interface IIntegrationsPreferencesState {
   readonly selectedShell: Shell
   readonly useCustomEditor: boolean
   readonly customEditor: ICustomIntegration
+  readonly useSystemDefaultProgram: boolean
   readonly useCustomShell: boolean
   readonly customShell: ICustomIntegration
   readonly copilotAppPath: string
+  readonly branchPresetScript: ICustomIntegration
+  readonly copyPathNormalization: CopyPathNormalization
 }
 
 export class Integrations extends React.Component<
@@ -60,9 +83,13 @@ export class Integrations extends React.Component<
       selectedShell: this.props.selectedShell,
       useCustomEditor: this.props.useCustomEditor,
       customEditor: this.props.customEditor,
+      useSystemDefaultProgram: this.props.useSystemDefaultProgram,
       useCustomShell: this.props.useCustomShell,
       customShell: this.props.customShell,
       copilotAppPath: this.props.copilotAppPath,
+      branchPresetScript: this.props.branchPresetScript,
+      copyPathNormalization:
+        this.props.copyPathNormalization ?? defaultCopyPathNormalization,
     }
   }
 
@@ -97,6 +124,7 @@ export class Integrations extends React.Component<
       useCustomShell: nextProps.useCustomShell,
       customShell: nextProps.customShell,
       customEditor: nextProps.customEditor,
+      useSystemDefaultProgram: nextProps.useSystemDefaultProgram,
       copilotAppPath: nextProps.copilotAppPath,
     })
   }
@@ -114,7 +142,11 @@ export class Integrations extends React.Component<
     // to handle that as initial value, otherwise the custom integration
     // form won't be rendered.
 
-    if (availableEditors.length === 0 && !useCustomEditor) {
+    if (
+      availableEditors.length === 0 &&
+      !useCustomEditor &&
+      !this.props.useSystemDefaultProgram
+    ) {
       this.setSelectedEditor(CustomIntegrationValue)
     }
 
@@ -150,6 +182,16 @@ export class Integrations extends React.Component<
   }
 
   private setSelectedEditor = (editor: string) => {
+    if (editor === SystemDefaultProgramValue) {
+      this.setState({ useSystemDefaultProgram: true, useCustomEditor: false })
+      this.props.onUseSystemDefaultProgramChanged(true)
+      this.props.onUseCustomEditorChanged(false)
+      return
+    }
+
+    this.setState({ useSystemDefaultProgram: false })
+    this.props.onUseSystemDefaultProgramChanged(false)
+
     if (editor === CustomIntegrationValue) {
       this.setState({ useCustomEditor: true })
       this.props.onUseCustomEditorChanged(true)
@@ -197,7 +239,9 @@ export class Integrations extends React.Component<
       <Select
         aria-label="External editor"
         value={
-          useCustomEditor
+          this.state.useSystemDefaultProgram
+            ? SystemDefaultProgramValue
+            : useCustomEditor
             ? CustomIntegrationValue
             : selectedExternalEditor ?? undefined
         }
@@ -208,6 +252,14 @@ export class Integrations extends React.Component<
             {n}
           </option>
         ))}
+        <option
+          key={SystemDefaultProgramValue}
+          value={SystemDefaultProgramValue}
+        >
+          {__DARWIN__
+            ? 'Use System Default Program'
+            : 'Use system default program'}
+        </option>
         <option key={CustomIntegrationValue} value={CustomIntegrationValue}>
           {__DARWIN__ ? 'Configure Custom Editor…' : 'Configure custom editor…'}
         </option>
@@ -351,6 +403,10 @@ export class Integrations extends React.Component<
   }
 
   private renderCopilotApp() {
+    if (__LINUX__) {
+      return null
+    }
+
     return (
       <fieldset>
         <legend>
@@ -400,10 +456,69 @@ export class Integrations extends React.Component<
     )
   }
 
+  private renderBranchPresetScript() {
+    return (
+      <Row>
+        <CustomIntegrationForm
+          id="branch-preset-script"
+          path={this.state.branchPresetScript.path}
+          arguments={this.state.branchPresetScript.arguments}
+          onPathChanged={this.onBranchPresetPathChanged}
+          onArgumentsChanged={this.onBranchPresetArgumentsChanged}
+          hideArgumentsWhenPathEmpty={true}
+        />
+      </Row>
+    )
+  }
+
+  private onBranchPresetPathChanged = (path: string) => {
+    const branchPresetScript: ICustomIntegration = {
+      path,
+      arguments: this.state.branchPresetScript.arguments ?? [],
+    }
+
+    this.setState({ branchPresetScript })
+    this.props.onBranchPresetScriptChanged(branchPresetScript)
+  }
+
+  private onBranchPresetArgumentsChanged = (args: string) => {
+    const branchPresetScript: ICustomIntegration = {
+      path: this.state.branchPresetScript.path ?? '',
+      arguments: args,
+    }
+
+    this.setState({ branchPresetScript })
+    this.props.onBranchPresetScriptChanged(branchPresetScript)
+  }
+
+  private onCopyPathNormalizationChanged = (
+    event: React.FormEvent<HTMLSelectElement>
+  ) => {
+    const value = event.currentTarget.value as CopyPathNormalization
+    this.setState({ copyPathNormalization: value })
+    this.props.onCopyPathNormalizationChanged(value)
+  }
+
+  private renderCopyPathNormalization() {
+    return (
+      <Select
+        label="Normalize copied paths"
+        value={this.state.copyPathNormalization}
+        onChange={this.onCopyPathNormalizationChanged}
+      >
+        <option value={CopyPathNormalization.None}>{"Don't normalize"}</option>
+        <option value={CopyPathNormalization.Unix}>Convert to UNIX (/)</option>
+        <option value={CopyPathNormalization.Windows}>
+          Convert to Windows (\)
+        </option>
+      </Select>
+    )
+  }
+
   public render() {
     return (
       <DialogContent>
-        <fieldset>
+        <fieldset className="advanced-section">
           <legend>
             <h2>{__DARWIN__ ? 'External Editor' : 'External editor'}</h2>
           </legend>
@@ -411,7 +526,7 @@ export class Integrations extends React.Component<
           {this.state.useCustomEditor && this.renderCustomExternalEditor()}
           {this.renderNoExternalEditorHint()}
         </fieldset>
-        <fieldset>
+        <fieldset className="advanced-section">
           <legend>
             <h2>Shell</h2>
           </legend>
@@ -419,6 +534,19 @@ export class Integrations extends React.Component<
           {this.state.useCustomShell && this.renderCustomShell()}
         </fieldset>
         {this.renderCopilotApp()}
+        <fieldset className="advanced-section">
+          <legend>
+            <h2>Generate branch name presets</h2>
+          </legend>
+          {this.renderBranchPresetScript()}
+          <p>
+            This script will be run to generate suggested branch names.
+            <LinkButton uri={BranchPresetScriptDocumentationUrl}>
+              Click here to learn more.
+            </LinkButton>
+          </p>
+        </fieldset>
+        <Row>{this.renderCopyPathNormalization()}</Row>
       </DialogContent>
     )
   }

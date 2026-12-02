@@ -30,6 +30,7 @@ describe('BranchListItem', () => {
         isCurrentBranch={true}
         matches={noMatches}
         authorDate={new Date(now - 30 * 1000)}
+        isLocalOnly={false}
       />
     )
 
@@ -57,6 +58,7 @@ describe('BranchListItem', () => {
         matches={noMatches}
         authorDate={undefined}
         onDropOntoBranch={onDropOntoBranch}
+        isLocalOnly={false}
       />
     )
 
@@ -96,6 +98,7 @@ describe('BranchListItem', () => {
         matches={noMatches}
         authorDate={undefined}
         onDropOntoCurrentBranch={onDropOntoCurrentBranch}
+        isLocalOnly={false}
       />
     )
 

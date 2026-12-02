@@ -17,6 +17,7 @@ describe('emails', () => {
       const account = new Account(
         'shiftkey',
         getDotComAPIEndpoint(),
+        'dotcom',
         '',
         [],
         '',
@@ -35,6 +36,7 @@ describe('emails', () => {
       const account = new Account(
         'shiftkey',
         'https://github.example.com/api/v3',
+        'enterprise',
         '',
         [],
         '',
@@ -74,6 +76,7 @@ describe('emails', () => {
       const account = new Account(
         'shiftkey',
         getDotComAPIEndpoint(),
+        'dotcom',
         '',
         emails,
         '',
@@ -113,6 +116,7 @@ describe('emails', () => {
       const account = new Account(
         'shiftkey',
         getDotComAPIEndpoint(),
+        'dotcom',
         '',
         emails,
         '',
@@ -152,6 +156,7 @@ describe('emails', () => {
       const account = new Account(
         'shiftkey',
         getDotComAPIEndpoint(),
+        'dotcom',
         '',
         emails,
         '',
@@ -191,6 +196,7 @@ describe('emails', () => {
       const account = new Account(
         'shiftkey',
         getEnterpriseAPIURL('https://github.example.com'),
+        'enterprise',
         '',
         emails,
         '',
@@ -224,6 +230,7 @@ describe('emails', () => {
       const account = new Account(
         'shiftkey',
         getDotComAPIEndpoint(),
+        'dotcom',
         '',
         emails,
         '',
@@ -263,6 +270,7 @@ describe('emails', () => {
       const account = new Account(
         'niik',
         endpoint,
+        'dotcom',
         '',
         emails,
         '',
@@ -285,7 +293,17 @@ describe('emails', () => {
 
     it('considers stealth emails when account has no emails', () => {
       const endpoint = getDotComAPIEndpoint()
-      const account = new Account('niik', endpoint, '', [], '', 123, '', 'free')
+      const account = new Account(
+        'niik',
+        endpoint,
+        'dotcom',
+        '',
+        [],
+        '',
+        123,
+        '',
+        'free'
+      )
 
       assert.equal(
         isAttributableEmailFor(account, 'niik@users.noreply.github.com'),
@@ -299,7 +317,17 @@ describe('emails', () => {
 
     it('considers stealth emails for GitHub Enterprise', () => {
       const endpoint = getDotComAPIEndpoint()
-      const account = new Account('niik', endpoint, '', [], '', 123, '', 'free')
+      const account = new Account(
+        'niik',
+        endpoint,
+        'dotcom',
+        '',
+        [],
+        '',
+        123,
+        '',
+        'free'
+      )
 
       assert.equal(
         isAttributableEmailFor(account, 'niik@users.noreply.github.com'),
@@ -315,6 +343,7 @@ describe('emails', () => {
       const account = new Account(
         'niik',
         getDotComAPIEndpoint(),
+        'dotcom',
         '',
         [
           {

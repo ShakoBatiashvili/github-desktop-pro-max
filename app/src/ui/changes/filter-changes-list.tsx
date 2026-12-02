@@ -13,6 +13,7 @@ import {
 } from '../../models/status'
 import { DiffSelectionType } from '../../models/diff'
 import { CommitIdentity } from '../../models/commit-identity'
+import { IConfigValueOrigin } from '../../lib/git/config'
 import { ICommitMessage } from '../../models/commit-message'
 import { CommitMode } from '../../models/commit-mode'
 import { ICopilotAssistedCommitRequest } from '../../models/copilot-assisted-commit'
@@ -43,7 +44,6 @@ import { ChangedFile } from './changed-file'
 import { IAutocompletionProvider } from '../autocompletion'
 import { showContextualMenu } from '../../lib/menu-item'
 import { arrayEquals } from '../../lib/equality'
-import { writeClipboardText } from '../main-process-proxy'
 import { basename } from 'path'
 import { Commit, ICommitContext } from '../../models/commit'
 import {
@@ -54,13 +54,12 @@ import {
 import { ContinueRebase } from './continue-rebase'
 import { Octicon, OcticonSymbolVariant } from '../octicons'
 import * as octicons from '../octicons/octicons.generated'
-import { IStashEntry } from '../../models/stash-entry'
+import { entryToString, IStashEntry } from '../../models/stash-entry'
 import classNames from 'classnames'
 import { hasWritePermission } from '../../models/github-repository'
 import { hasConflictedFiles } from '../../lib/status'
 import { createObservableRef } from '../lib/observable-ref'
 import { Popup, PopupType } from '../../models/popup'
-import { EOL } from 'os'
 import { RepoRulesInfo } from '../../models/repo-rules'
 import { IAheadBehind } from '../../models/branch'
 import { StashDiffViewerId } from '../stashing'
@@ -80,14 +79,31 @@ import {
   applyFilters,
 } from './filter-changes-logic'
 import { ChangesListFilterOptions } from './changes-list-filter-options'
+import { generateStashListContextMenu } from '../stashing/stash-list-item-context-menu'
 import { HookProgress } from '../../lib/git'
 import { formatNumber } from '../../lib/format-number'
+import {
+  buildFileTreeRows,
+  FileTreeRow,
+  getNestedFolderPaths,
+} from '../../lib/file-tree'
+import {
+  FileTreeFolder,
+  FileTreeViewToggle,
+  getFolderPathMenuItems,
+} from '../lib/file-tree-folder'
+import { match } from '../../lib/fuzzy-find'
+import { getText } from '../lib/augmented-filter-list'
+import { SelectionSource } from '../lib/filter-list'
+import { FancyTextBox } from '../lib/fancy-text-box'
 import { CommitIdentityMode } from '../../lib/managed-commit-identity'
 
 export interface IChangesListItem extends IFilterListItem {
   readonly id: string
   readonly text: ReadonlyArray<string>
   readonly change: WorkingDirectoryFileChange
+  /** Tree depth when the list is shown as a tree */
+  readonly depth?: number
 }
 
 const RowHeight = 29
@@ -135,9 +151,15 @@ interface IFilterChangesListProps {
   readonly focusCommitMessage: boolean
   readonly isShowingModal: boolean
   readonly isShowingFoldout: boolean
+  readonly askForConfirmationOnDiscardStash: boolean
   readonly onDiscardChangesFromFiles: (
     files: ReadonlyArray<WorkingDirectoryFileChange>,
-    isDiscardingAllChanges: boolean
+    isDiscardingAllChanges: boolean,
+    permanentlyDelete: boolean
+  ) => void
+  readonly onStashChangesFromFiles: (
+    files: ReadonlyArray<WorkingDirectoryFileChange>,
+    isStashingAllChanges: boolean
   ) => void
 
   /** Callback that fires on page scroll to pass the new scrollTop location */
@@ -165,6 +187,8 @@ interface IFilterChangesListProps {
    */
   readonly branch: string | null
   readonly commitAuthor: CommitIdentity | null
+  readonly commitAuthorNameOrigin?: IConfigValueOrigin | null
+  readonly commitAuthorEmailOrigin?: IConfigValueOrigin | null
   readonly dispatcher: Dispatcher
   readonly availableWidth: number
   readonly isCommitting: boolean
@@ -172,6 +196,7 @@ interface IFilterChangesListProps {
   readonly onShowCommitProgress?: (() => void) | undefined
   readonly isGeneratingCommitMessage: boolean
   readonly shouldShowGenerateCommitMessageCallOut: boolean
+  readonly commitMessageGenerationDisabled: boolean
   readonly commitToAmend: Commit | null
   readonly currentBranchProtected: boolean
   readonly currentRepoRulesInfo: RepoRulesInfo
@@ -227,9 +252,12 @@ interface IFilterChangesListProps {
   /** The name of the currently selected external editor */
   readonly externalEditorLabel?: string
 
-  readonly stashEntry: IStashEntry | null
+  readonly stashEntries: ReadonlyArray<IStashEntry>
 
   readonly isShowingStashEntry: boolean
+
+  /** The currently selected/viewed stash entry (if viewing stash) */
+  readonly selectedStashEntry: IStashEntry | null
 
   /**
    * Whether we should show the onboarding tutorial nudge
@@ -241,6 +269,8 @@ interface IFilterChangesListProps {
 
   readonly showCommitLengthWarning: boolean
 
+  readonly showCommitAuthorInfo: boolean
+
   readonly accounts: ReadonlyArray<Account>
 
   /** The file list filter state containing all filter options */
@@ -248,6 +278,12 @@ interface IFilterChangesListProps {
 
   /** Whether or not to show the changes filter */
   readonly showChangesFilter: boolean
+
+  /** Whether the list of changed files is shown as a tree */
+  readonly fileTreeView: boolean
+
+  /** Whether the list/tree view mode switch is shown */
+  readonly showViewModeSwitches: boolean
 
   /**
    * Whether or not to skip blocking commit hooks when creating commits
@@ -280,7 +316,18 @@ interface IFilterChangesListState {
   readonly selectedItems: ReadonlyArray<IChangesListItem>
   readonly focusedRow: string | null
   readonly groups: ReadonlyArray<IFilterListGroup<IChangesListItem>>
+  readonly collapsedFolders: ReadonlySet<string>
+  /**
+   * Folders collapsed while filtering, which only apply to the filter they
+   * were collapsed with so that changing the filter never hides new matches.
+   */
+  readonly collapsedFoldersWhileFiltering: {
+    readonly filter: IFileListFilterState | null
+    readonly folders: ReadonlySet<string>
+  }
 }
+
+const noCollapsedFolders: ReadonlySet<string> = new Set()
 
 function getSelectedItemsFromProps(
   props: IFilterChangesListProps
@@ -328,7 +375,6 @@ export class FilterChangesList extends React.Component<
 > {
   private filterTextBox: TextBox | undefined = undefined
   private headerRef = createObservableRef<HTMLDivElement>()
-  private filterOptionsButtonRef: HTMLButtonElement | null = null
   private includeAllCheckBoxRef = React.createRef<Checkbox>()
   private filterListRef =
     React.createRef<AugmentedSectionFilterList<IChangesListItem>>()
@@ -379,6 +425,83 @@ export class FilterChangesList extends React.Component<
     }
   )
 
+  /** Folder rows of the current tree, keyed by folder path (group id) */
+  private folderRows = new Map<
+    string,
+    Extract<FileTreeRow<WorkingDirectoryFileChange>, { kind: 'folder' }>
+  >()
+
+  /** The files passing the active filters, when the tree view is filtered */
+  private getFilteredFiles = memoizeOne(
+    (
+      files: ReadonlyArray<WorkingDirectoryFileChange>,
+      fileListFilter: IFileListFilterState
+    ): ReadonlyArray<WorkingDirectoryFileChange> => {
+      const items = this.createListItems(files).items.filter(this.applyFilters)
+      const filterText = fileListFilter.filterText.toLowerCase()
+      const matches =
+        filterText.length > 0
+          ? match(filterText, items, getText).map(m => m.item)
+          : items
+      return matches.map(i => i.change)
+    }
+  )
+
+  private getTreeGroups = memoizeOne(
+    (
+      files: ReadonlyArray<WorkingDirectoryFileChange>,
+      collapsedFolders: ReadonlySet<string>
+    ): ReadonlyArray<IFilterListGroup<IChangesListItem>> => {
+      this.folderRows = new Map()
+
+      const rows = buildFileTreeRows(files, collapsedFolders)
+      const groups = new Array<{
+        identifier: string
+        showHeader: boolean
+        alwaysShowHeader: boolean
+        items: Array<IChangesListItem>
+      }>()
+      // Each folder is a group whose header is the folder row. Since subfolders
+      // come before files, a folder's own files go in a headerless group after
+      // its last subfolder. Folders with only subfolders are empty groups, so
+      // their headers must always be shown.
+      let currentDir: string | null = null
+
+      for (const row of rows) {
+        if (row.kind === 'folder') {
+          this.folderRows.set(row.path, row)
+          groups.push({
+            identifier: row.path,
+            showHeader: true,
+            alwaysShowHeader: true,
+            items: [],
+          })
+          currentDir = row.path
+        } else {
+          const { file, depth } = row
+          const dir = file.path.substring(0, file.path.lastIndexOf('/'))
+          if (dir !== currentDir) {
+            groups.push({
+              identifier: `\0${dir}`,
+              showHeader: false,
+              alwaysShowHeader: false,
+              items: [],
+            })
+            currentDir = dir
+          }
+          groups[groups.length - 1].items.push({
+            text: [file.path],
+            id: file.id,
+            change: file,
+            depth,
+          })
+        }
+      }
+
+      return groups
+    }
+  )
+
   public constructor(props: IFilterChangesListProps) {
     super(props)
 
@@ -392,6 +515,8 @@ export class FilterChangesList extends React.Component<
       selectedItems: getSelectedItemsFromProps(props),
       focusedRow: null,
       groups,
+      collapsedFolders: new Set(),
+      collapsedFoldersWhileFiltering: { filter: null, folders: new Set() },
     }
   }
 
@@ -412,6 +537,62 @@ export class FilterChangesList extends React.Component<
     }
   }
 
+  private get isFiltering() {
+    return (
+      this.props.showChangesFilter &&
+      hasActiveFilters(this.props.fileListFilter)
+    )
+  }
+
+  private get activeCollapsedFolders() {
+    if (!this.isFiltering) {
+      return this.state.collapsedFolders
+    }
+    const { filter, folders } = this.state.collapsedFoldersWhileFiltering
+    return filter === this.props.fileListFilter ? folders : noCollapsedFolders
+  }
+
+  private updateCollapsedFolders(update: (folders: Set<string>) => void) {
+    const folders = new Set(this.activeCollapsedFolders)
+    update(folders)
+    if (this.isFiltering) {
+      const filter = this.props.fileListFilter
+      this.setState({ collapsedFoldersWhileFiltering: { filter, folders } })
+    } else {
+      this.setState({ collapsedFolders: folders })
+    }
+  }
+
+  /**
+   * While filtering, the tree is built from the matching files only so that
+   * every folder shown contains matches and folder actions only apply to them.
+   */
+  private getGroups(): ReadonlyArray<IFilterListGroup<IChangesListItem>> {
+    if (!this.props.fileTreeView) {
+      return this.state.groups
+    }
+    const { files } = this.props.workingDirectory
+    return this.getTreeGroups(
+      this.isFiltering
+        ? this.getFilteredFiles(files, this.props.fileListFilter)
+        : files,
+      this.activeCollapsedFolders
+    )
+  }
+
+  /** IDs of the files hidden inside collapsed folders of the tree */
+  private getIdsInCollapsedFolders(): ReadonlySet<string> {
+    const ids = new Set<string>()
+    if (this.props.fileTreeView) {
+      for (const folder of this.folderRows.values()) {
+        if (folder.collapsed) {
+          folder.files.forEach(f => ids.add(f.id))
+        }
+      }
+    }
+    return ids
+  }
+
   private createListItems(
     files: ReadonlyArray<WorkingDirectoryFileChange>
   ): IFilterListGroup<IChangesListItem> {
@@ -423,6 +604,7 @@ export class FilterChangesList extends React.Component<
 
     return {
       identifier: 'changed-files',
+      showHeader: false,
       items,
     }
   }
@@ -504,19 +686,185 @@ export class FilterChangesList extends React.Component<
         checkboxTooltip={checkboxTooltip}
         focused={this.state.focusedRow === changeListItem.id}
         matches={matches}
+        depth={this.props.fileTreeView ? changeListItem.depth : undefined}
       />
     )
+  }
+
+  private renderFolder = (path: string): JSX.Element | null => {
+    const folder = this.folderRows.get(path)
+    if (folder === undefined) {
+      return null
+    }
+
+    const { isCommitting, rebaseConflictState } = this.props
+    const include = getCheckBoxValueFromIncludeAll(
+      WorkingDirectoryStatus.fromFiles(folder.files).includeAll
+    )
+
+    return (
+      <FileTreeFolder
+        path={folder.path}
+        name={folder.name}
+        depth={folder.depth}
+        collapsed={folder.collapsed}
+        fileCount={folder.files.length}
+        onToggleCollapsed={this.onToggleFolderCollapsed}
+        onContextMenu={this.onFolderContextMenu}
+        include={include}
+        disableInclude={isCommitting || rebaseConflictState !== null}
+        onIncludeChanged={this.onFolderIncludeChanged}
+      />
+    )
+  }
+
+  private onToggleFolderCollapsed = (path: string) => {
+    this.updateCollapsedFolders(folders => {
+      if (!folders.delete(path)) {
+        folders.add(path)
+      }
+    })
+  }
+
+  private setFoldersCollapsedRecursively(path: string, collapsed: boolean) {
+    this.updateCollapsedFolders(folders => {
+      for (const p of getNestedFolderPaths(
+        this.props.workingDirectory.files,
+        path
+      )) {
+        if (collapsed) {
+          folders.add(p)
+        } else {
+          folders.delete(p)
+        }
+      }
+    })
+  }
+
+  private onFolderContextMenu = (
+    path: string,
+    event: React.MouseEvent<HTMLDivElement>
+  ) => {
+    const folder = this.folderRows.get(path)
+    if (folder === undefined || this.props.isCommitting) {
+      return
+    }
+
+    event.preventDefault()
+
+    const { files } = folder
+    const { repository, dispatcher, workingDirectory } = this.props
+    const canChange = this.props.rebaseConflictState === null
+
+    showContextualMenu([
+      {
+        label: __DARWIN__ ? 'Expand Recursively' : 'Expand recursively',
+        action: () => this.setFoldersCollapsedRecursively(path, false),
+      },
+      {
+        label: __DARWIN__ ? 'Collapse Recursively' : 'Collapse recursively',
+        action: () => this.setFoldersCollapsedRecursively(path, true),
+      },
+      { type: 'separator' },
+      {
+        label: __DARWIN__
+          ? 'Include Files in Folder'
+          : 'Include files in folder',
+        action: () => this.props.onIncludeChanged(files, true),
+        enabled: canChange,
+      },
+      {
+        label: __DARWIN__
+          ? 'Exclude Files in Folder'
+          : 'Exclude files in folder',
+        action: () => this.props.onIncludeChanged(files, false),
+        enabled: canChange,
+      },
+      { type: 'separator' },
+      {
+        label: __DARWIN__
+          ? 'Discard All Changes in Folder…'
+          : 'Discard all changes in folder…',
+        action: () =>
+          this.props.onDiscardChangesFromFiles(
+            files,
+            files.length === workingDirectory.files.length,
+            false
+          ),
+        enabled: canChange,
+      },
+      {
+        label: __DARWIN__
+          ? 'Ignore Folder (Add to .gitignore)'
+          : 'Ignore folder (add to .gitignore)',
+        action: () => this.props.onIgnoreFile(`/${path}`),
+        enabled: canChange,
+      },
+      { type: 'separator' },
+      ...getFolderPathMenuItems(repository, dispatcher, path),
+    ])
+  }
+
+  private onFolderIncludeChanged = (path: string, include: boolean) => {
+    const folder = this.folderRows.get(path)
+    if (folder !== undefined) {
+      this.props.onIncludeChanged(folder.files, include)
+    }
+  }
+
+  private renderTreeViewToggle() {
+    if (!this.props.showViewModeSwitches) {
+      return null
+    }
+
+    return (
+      <FileTreeViewToggle
+        treeView={this.props.fileTreeView}
+        onChange={this.onTreeViewChanged}
+      />
+    )
+  }
+
+  private onTreeViewChanged = (treeView: boolean) => {
+    this.props.dispatcher.setFileTreeView(treeView)
+  }
+
+  private onStashAllChanges = () => {
+    this.props.dispatcher.createStashForCurrentBranch(this.props.repository)
   }
 
   private onDiscardAllChanges = () => {
     this.props.onDiscardChangesFromFiles(
       this.props.workingDirectory.files,
+      true,
+      false
+    )
+  }
+
+  private onPermanentlyDiscardAllChanges = () => {
+    this.props.onDiscardChangesFromFiles(
+      this.props.workingDirectory.files,
+      true,
       true
     )
   }
 
-  private onStashChanges = () => {
-    this.props.dispatcher.createStashForCurrentBranch(this.props.repository)
+  private onStashChanges = (files: ReadonlyArray<string>) => {
+    const workingDirectory = this.props.workingDirectory
+    const modifiedFiles = new Array<WorkingDirectoryFileChange>()
+
+    files.forEach(file => {
+      const modifiedFile = workingDirectory.files.find(f => f.path === file)
+
+      if (modifiedFile != null) {
+        modifiedFiles.push(modifiedFile)
+      }
+    })
+
+    const stashingAllChanges =
+      modifiedFiles.length === workingDirectory.files.length
+
+    this.props.onStashChangesFromFiles(modifiedFiles, stashingAllChanges)
   }
 
   private onDiscardChanges = (files: ReadonlyArray<string>) => {
@@ -547,7 +895,8 @@ export class FilterChangesList extends React.Component<
 
         this.props.onDiscardChangesFromFiles(
           modifiedFiles,
-          discardingAllChanges
+          discardingAllChanges,
+          false
         )
       }
     }
@@ -566,6 +915,19 @@ export class FilterChangesList extends React.Component<
     return this.props.askForConfirmationOnDiscardChanges ? `${label}…` : label
   }
 
+  private getStashChangesMenuItemLabel = (files: ReadonlyArray<string>) => {
+    const label =
+      files.length === 1
+        ? __DARWIN__
+          ? `Stash Changes`
+          : `Stash changes`
+        : __DARWIN__
+        ? `Stash ${files.length} Selected Changes`
+        : `Stash ${files.length} selected changes`
+
+    return this.props.askForConfirmationOnDiscardChanges ? `${label}…` : label
+  }
+
   private onContextMenu = (event: React.MouseEvent<any>) => {
     event.preventDefault()
 
@@ -575,7 +937,7 @@ export class FilterChangesList extends React.Component<
     }
 
     const hasLocalChanges = this.props.workingDirectory.files.length > 0
-    const hasStash = this.props.stashEntry !== null
+    const hasStash = this.props.stashEntries.length > 0
     const hasConflicts =
       this.props.conflictState !== null ||
       hasConflictedFiles(this.props.workingDirectory)
@@ -594,8 +956,15 @@ export class FilterChangesList extends React.Component<
         enabled: hasLocalChanges,
       },
       {
+        label: __DARWIN__
+          ? 'Permanently Discard All Changes…'
+          : 'Permanently discard all changes…',
+        action: this.onPermanentlyDiscardAllChanges,
+        enabled: hasLocalChanges,
+      },
+      {
         label: hasStash ? confirmStashAllChangesLabel : stashAllChangesLabel,
-        action: this.onStashChanges,
+        action: this.onStashAllChanges,
         enabled: hasLocalChanges && this.props.branch !== null && !hasConflicts,
       },
     ]
@@ -612,6 +981,15 @@ export class FilterChangesList extends React.Component<
     }
   }
 
+  private getStashChangesMenuItem = (
+    paths: ReadonlyArray<string>
+  ): IMenuItem => {
+    return {
+      label: this.getStashChangesMenuItemLabel(paths),
+      action: () => this.onStashChanges(paths),
+    }
+  }
+
   private getCopyPathMenuItem = (
     file: WorkingDirectoryFileChange
   ): IMenuItem => {
@@ -619,7 +997,7 @@ export class FilterChangesList extends React.Component<
       label: CopyFilePathLabel,
       action: () => {
         const fullPath = Path.join(this.props.repository.path, file.path)
-        writeClipboardText(fullPath)
+        this.props.dispatcher.copyPathToClipboard(fullPath)
       },
     }
   }
@@ -629,7 +1007,8 @@ export class FilterChangesList extends React.Component<
   ): IMenuItem => {
     return {
       label: CopyRelativeFilePathLabel,
-      action: () => writeClipboardText(Path.normalize(file.path)),
+      action: () =>
+        this.props.dispatcher.copyPathToClipboard(Path.normalize(file.path)),
     }
   }
 
@@ -642,7 +1021,7 @@ export class FilterChangesList extends React.Component<
         const fullPaths = files.map(file =>
           Path.join(this.props.repository.path, file.path)
         )
-        writeClipboardText(fullPaths.join(EOL))
+        this.props.dispatcher.copyPathsToClipboard(fullPaths)
       },
     }
   }
@@ -654,7 +1033,7 @@ export class FilterChangesList extends React.Component<
       label: CopySelectedRelativePathsLabel,
       action: () => {
         const paths = files.map(file => Path.normalize(file.path))
-        writeClipboardText(paths.join(EOL))
+        this.props.dispatcher.copyPathsToClipboard(paths)
       },
     }
   }
@@ -727,6 +1106,7 @@ export class FilterChangesList extends React.Component<
 
     const items: IMenuItem[] = [
       this.getDiscardChangesMenuItem(paths),
+      this.getStashChangesMenuItem(paths),
       { type: 'separator' },
     ]
     if (paths.length === 1) {
@@ -991,6 +1371,9 @@ export class FilterChangesList extends React.Component<
         branch={this.props.branch}
         mostRecentLocalCommit={this.props.mostRecentLocalCommit}
         commitAuthor={this.props.commitAuthor}
+        commitAuthorNameOrigin={this.props.commitAuthorNameOrigin}
+        commitAuthorEmailOrigin={this.props.commitAuthorEmailOrigin}
+        showCommitAuthorInfo={this.props.showCommitAuthorInfo}
         isShowingModal={this.props.isShowingModal}
         isShowingFoldout={this.props.isShowingFoldout}
         anyFilesSelected={anyFilesSelected}
@@ -1040,7 +1423,11 @@ export class FilterChangesList extends React.Component<
           this.onConfirmCommitWithUnknownCoAuthors
         }
         onPersistCommitMessage={this.onPersistCommitMessage}
-        onGenerateCommitMessage={this.onGenerateCommitMessage}
+        onGenerateCommitMessage={
+          this.props.commitMessageGenerationDisabled
+            ? undefined
+            : this.onGenerateCommitMessage
+        }
         onCancelGenerateCommitMessage={this.onCancelGenerateCommitMessage}
         onCommitMessageFocusSet={this.onCommitMessageFocusSet}
         onRefreshAuthor={this.onRefreshAuthor}
@@ -1219,22 +1606,52 @@ export class FilterChangesList extends React.Component<
     }
   }
 
-  private onStashEntryClicked = () => {
-    const { isShowingStashEntry, dispatcher, repository } = this.props
+  private onStashEntryClicked = (entry: IStashEntry) => {
+    const { isShowingStashEntry, selectedStashEntry, dispatcher, repository } =
+      this.props
 
-    if (isShowingStashEntry) {
+    // If we're viewing this specific stash entry, toggle back to working directory
+    if (
+      isShowingStashEntry &&
+      selectedStashEntry?.stashSha === entry.stashSha
+    ) {
       dispatcher.selectWorkingDirectoryFiles(repository)
-
       // If the button is clicked, that implies the stash was not restored or discarded
       dispatcher.incrementMetric('noActionTakenOnStashCount')
     } else {
-      dispatcher.selectStashedFile(repository)
+      // Otherwise, select this stash entry
+      dispatcher.selectStashedFile(repository, entry)
       dispatcher.incrementMetric('stashViewCount')
     }
   }
 
+  private onStashEntryClickedFn = (entry: IStashEntry) => {
+    return () => this.onStashEntryClicked(entry)
+  }
+
+  private onStashEntryContextMenu = (entry: IStashEntry) => {
+    const { dispatcher, repository } = this.props
+    const items = generateStashListContextMenu({
+      stashEntry: entry,
+      repository,
+      dispatcher,
+      askForConfirmationOnDiscardStash:
+        this.props.askForConfirmationOnDiscardStash,
+    })
+    showContextualMenu(items)
+  }
+
+  private onStashEntryContextMenuFn = (entry: IStashEntry) => {
+    return (event: React.MouseEvent) => {
+      event.preventDefault()
+      this.onStashEntryContextMenu(entry)
+    }
+  }
+
   private renderStashedChanges() {
-    if (this.props.stashEntry === null) {
+    const { stashEntries } = this.props
+
+    if (stashEntries.length === 0) {
       return null
     }
 
@@ -1243,20 +1660,61 @@ export class FilterChangesList extends React.Component<
       this.props.isShowingStashEntry ? 'selected' : null
     )
 
+    if (stashEntries.length === 1) {
+      const entry = stashEntries[0]
+      return (
+        <button
+          className={className}
+          onClick={this.onStashEntryClickedFn(entry)}
+          onContextMenu={this.onStashEntryContextMenuFn(entry)}
+          tabIndex={0}
+          aria-expanded={this.props.isShowingStashEntry}
+          aria-controls={
+            this.props.isShowingStashEntry ? StashDiffViewerId : undefined
+          }
+        >
+          <Octicon className="stack-icon" symbol={StashIcon} />
+          <div className="text">1 stash ({entryToString(entry)})</div>
+          <Octicon symbol={octicons.chevronRight} />
+        </button>
+      )
+    }
+
     return (
-      <button
-        className={className}
-        onClick={this.onStashEntryClicked}
-        tabIndex={0}
-        aria-expanded={this.props.isShowingStashEntry}
-        aria-controls={
-          this.props.isShowingStashEntry ? StashDiffViewerId : undefined
-        }
-      >
-        <Octicon className="stack-icon" symbol={StashIcon} />
-        <div className="text">Stashed Changes</div>
-        <Octicon symbol={octicons.chevronRight} />
-      </button>
+      <div className="stashed-changes-section">
+        <div className="stashed-changes-header">
+          <Octicon className="stack-icon" symbol={StashIcon} />
+          <div className="text">{stashEntries.length} stashes</div>
+        </div>
+        <div className="stashed-changes-list">
+          {stashEntries.map(entry => {
+            const isSelected =
+              this.props.isShowingStashEntry &&
+              this.props.selectedStashEntry !== null &&
+              this.props.selectedStashEntry.stashSha === entry.stashSha
+
+            const className = classNames(
+              'stashed-changes-button',
+              isSelected ? 'selected' : null
+            )
+
+            return (
+              <button
+                key={entry.stashSha}
+                className={className}
+                onClick={this.onStashEntryClickedFn(entry)}
+                onContextMenu={this.onStashEntryContextMenuFn(entry)}
+                tabIndex={0}
+                aria-expanded={isSelected}
+                aria-controls={isSelected ? StashDiffViewerId : undefined}
+              >
+                <div className="text">{entryToString(entry)}</div>
+                <Octicon symbol={octicons.chevronRight} />
+              </button>
+            )
+          })}
+        </div>
+      </div>
     )
   }
 
@@ -1281,12 +1739,7 @@ export class FilterChangesList extends React.Component<
   }
 
   public focus() {
-    if (this.props.showChangesFilter) {
-      this.filterOptionsButtonRef?.focus()
-      return
-    }
-
-    this.includeAllCheckBoxRef.current?.focus()
+    this.filterListRef.current?.focus()
   }
 
   private onChangedFileClick = (
@@ -1313,7 +1766,38 @@ export class FilterChangesList extends React.Component<
   ) => {
     const filteredSet = new Map<string, IChangesListItem>()
     filteredItems.forEach(f => filteredSet.set(f.id, f))
+    // Files in collapsed tree folders are hidden, not filtered out
+    const hiddenIds = this.getIdsInCollapsedFolders()
+    for (const change of this.props.workingDirectory.files) {
+      if (hiddenIds.has(change.id)) {
+        filteredSet.set(change.id, {
+          text: [change.path],
+          id: change.id,
+          change,
+        })
+      }
+    }
     this.setState({ filteredItems: filteredSet })
+  }
+
+  private onListSelectionChanged = (
+    items: ReadonlyArray<IChangesListItem>,
+    source: SelectionSource
+  ) => {
+    // Collapsing a folder removes its selected files from the list, which the
+    // list reports as them being deselected. Keep them selected instead.
+    if (source.kind === 'filter') {
+      const hiddenIds = this.getIdsInCollapsedFolders()
+      const shownIds = new Set(items.map(i => i.id))
+      const { selectedItems } = this.state
+      if (
+        selectedItems.some(i => hiddenIds.has(i.id)) &&
+        selectedItems.every(i => shownIds.has(i.id) || hiddenIds.has(i.id))
+      ) {
+        return
+      }
+    }
+    this.onFileSelectionChanged(items)
   }
 
   private onFileSelectionChanged = (items: ReadonlyArray<IChangesListItem>) => {
@@ -1409,6 +1893,7 @@ export class FilterChangesList extends React.Component<
           className="changes-list-check-all"
           label={checkAllLabel}
         />
+        {!this.props.showChangesFilter && this.renderTreeViewToggle()}
       </div>
     )
   }
@@ -1433,8 +1918,9 @@ export class FilterChangesList extends React.Component<
             workingDirectory={this.props.workingDirectory}
           />
         </span>
-        <TextBox
-          ref={this.onTextBoxRef}
+        <FancyTextBox
+          onRef={this.onTextBoxRef}
+          symbol={octicons.search}
           displayClearButton={true}
           placeholder={'Filter'}
           className="filter-list-filter-field"
@@ -1442,6 +1928,7 @@ export class FilterChangesList extends React.Component<
           onKeyDown={this.onFilterKeyDown}
           value={this.props.fileListFilter.filterText}
         />
+        {this.renderTreeViewToggle()}
       </div>
     )
   }
@@ -1464,7 +1951,12 @@ export class FilterChangesList extends React.Component<
 
     return (
       <>
-        <div className="changes-list-container file-list filtered-changes-list">
+        <div
+          className={classNames(
+            'changes-list-container file-list filtered-changes-list',
+            { 'tree-view': this.props.fileTreeView }
+          )}
+        >
           <AugmentedSectionFilterList<IChangesListItem>
             ref={this.filterListRef}
             id="changes-list"
@@ -1479,6 +1971,7 @@ export class FilterChangesList extends React.Component<
             selectedItems={this.state.selectedItems}
             selectionMode="multi"
             renderItem={this.renderChangedFile}
+            renderGroupHeader={this.renderFolder}
             onItemClick={this.onChangedFileClick}
             onItemDoubleClick={this.onChangedFileDoubleClick}
             onItemKeyboardFocus={this.onChangedFileFocus}
@@ -1486,8 +1979,8 @@ export class FilterChangesList extends React.Component<
             onScroll={this.onScroll}
             setScrollTop={this.props.changesListScrollTop}
             onItemKeyDown={this.onItemKeyDown}
-            onSelectionChanged={this.onFileSelectionChanged}
-            groups={this.state.groups}
+            onSelectionChanged={this.onListSelectionChanged}
+            groups={this.getGroups()}
             filterMethod={
               this.props.fileListFilter.isIncludedInCommit ||
               this.props.fileListFilter.isNewFile ||
@@ -1501,6 +1994,8 @@ export class FilterChangesList extends React.Component<
               workingDirectory: workingDirectory,
               isCommitting: isCommitting,
               focusedRow: this.state.focusedRow,
+              treeView: this.props.fileTreeView,
+              collapsedFolders: this.activeCollapsedFolders,
               showChangesFilter: this.props.showChangesFilter,
               filterNewFiles: this.props.fileListFilter.isNewFile,
               filterModifiedFiles: this.props.fileListFilter.isModifiedFile,

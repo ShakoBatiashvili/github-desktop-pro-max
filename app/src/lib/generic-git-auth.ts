@@ -25,7 +25,7 @@ export function setGenericPassword(
   username: string,
   password: string
 ): Promise<void> {
-  const key = getKeyForEndpoint(endpoint)
+  const key = getKeyForEndpoint(endpoint, username)
   return TokenStore.setItem(key, username, password)
 }
 
@@ -40,10 +40,10 @@ export function setGenericCredential(
 
 /** Get the password for the given username and host. */
 export const getGenericPassword = (endpoint: string, username: string) =>
-  TokenStore.getItem(getKeyForEndpoint(endpoint), username)
+  TokenStore.getItem(getKeyForEndpoint(endpoint, username), username)
 
 /** Delete a generic credential */
 export function deleteGenericCredential(endpoint: string, username: string) {
   localStorage.removeItem(getKeyForUsername(endpoint))
-  return TokenStore.deleteItem(getKeyForEndpoint(endpoint), username)
+  return TokenStore.deleteItem(getKeyForEndpoint(endpoint, username), username)
 }

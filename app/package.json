@@ -1,22 +1,31 @@
 {
-  "name": "desktop",
-  "productName": "GitHub Desktop",
-  "bundleID": "com.github.GitHubClient",
-  "companyName": "GitHub, Inc.",
+  "$NOTE": "NOTE: Do not edit the 'version' field, as that will cause merge conflicts with upstream. The version is set using env.APP_VERSION.",
+  "name": "desktop-plus",
+  "desktopName": "desktop-plus.desktop",
+  "productName": "Desktop Plus",
+  "bundleID": "org.desktop-plus.DesktopPlus",
+  "companyName": "Desktop Plus",
   "version": "3.7.1",
   "main": "./main.js",
   "repository": {
     "type": "git",
-    "url": "https://github.com/desktop/desktop.git"
+    "url": "https://github.com/desktop-plus/desktop-plus.git"
   },
   "description": "Simple collaboration from your desktop",
   "author": {
-    "name": "GitHub, Inc.",
-    "email": "opensource+desktop@github.com",
-    "url": "https://desktop.github.com/"
+    "name": "Desktop Plus",
+    "email": "admin@desktop-plus.org",
+    "url": "https://desktop-plus.org/"
   },
   "license": "MIT",
   "allowScripts": {
+    "file:../vendor/desktop-notifications": true,
+    "file:../vendor/desktop-trampoline": true,
+    "file:../vendor/windows-argv-parser": true,
+    "dugite": true,
+    "fs-admin": true,
+    "keytar": true,
+    "registry-js": true,
     "koffi": false
   },
   "dependencies": {
@@ -29,6 +38,7 @@
     "chalk": "^2.3.0",
     "classnames": "^2.2.5",
     "codemirror": "^5.65.17",
+    "ignore": "^7.0.5",
     "codemirror-mode-elixir": "^1.1.2",
     "codemirror-mode-luau": "^1.0.2",
     "codemirror-mode-zig": "^1.0.7",
@@ -49,7 +59,7 @@
     "lodash": "^4.18.1",
     "marked": "^4.0.10",
     "mem": "^4.3.0",
-    "memoize-one": "^4.0.3",
+    "memoize-one": "^4.1.0",
     "minimist": "^1.2.8",
     "p-limit": "^2.2.0",
     "p-memoize": "^7.1.1",

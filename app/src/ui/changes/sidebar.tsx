@@ -13,6 +13,7 @@ import { Repository } from '../../models/repository'
 import { Dispatcher } from '../dispatcher'
 import { IssuesStore, GitHubUserStore } from '../../lib/stores'
 import { CommitIdentity } from '../../models/commit-identity'
+import { IConfigValueOrigin } from '../../lib/git/config'
 import { Commit, ICommitContext } from '../../models/commit'
 import { UndoCommit } from './undo-commit'
 import {
@@ -56,6 +57,8 @@ interface IChangesSidebarProps {
   readonly aheadBehind: IAheadBehind | null
   readonly dispatcher: Dispatcher
   readonly commitAuthor: CommitIdentity | null
+  readonly commitAuthorNameOrigin?: IConfigValueOrigin | null
+  readonly commitAuthorEmailOrigin?: IConfigValueOrigin | null
   readonly branch: string | null
   readonly emoji: Map<string, Emoji>
   readonly mostRecentLocalCommit: Commit | null
@@ -68,6 +71,7 @@ interface IChangesSidebarProps {
   readonly onShowCommitProgress: (() => void) | undefined
   readonly isGeneratingCommitMessage: boolean
   readonly shouldShowGenerateCommitMessageCallOut: boolean
+  readonly commitMessageGenerationDisabled: boolean
   readonly commitToAmend: Commit | null
   readonly isPushPullFetchInProgress: boolean
   // Used in receiveProps, no-unused-prop-types doesn't know that
@@ -79,6 +83,7 @@ interface IChangesSidebarProps {
   readonly accounts: ReadonlyArray<Account>
   readonly isShowingModal: boolean
   readonly isShowingFoldout: boolean
+  readonly askForConfirmationOnDiscardStash: boolean
   /** The name of the currently selected external editor */
   readonly externalEditorLabel?: string
 
@@ -101,8 +106,16 @@ interface IChangesSidebarProps {
 
   readonly showCommitLengthWarning: boolean
 
+  readonly showCommitAuthorInfo: boolean
+
   /** Whether or not to show the changes filter */
   readonly showChangesFilter: boolean
+
+  /** Whether the list of changed files is shown as a tree */
+  readonly fileTreeView: boolean
+
+  /** Whether the list/tree view mode switch is shown */
+  readonly showViewModeSwitches: boolean
 
   /**
    * Whether or not to skip blocking commit hooks when creating commits
@@ -288,15 +301,23 @@ export class ChangesSidebar extends React.Component<IChangesSidebarProps, {}> {
     }
   }
 
+  private onStashChangesFromFiles = (
+    files: ReadonlyArray<WorkingDirectoryFileChange>
+  ) => {
+    this.props.dispatcher.stashChanges(this.props.repository, files)
+  }
+
   private onDiscardChangesFromFiles = (
     files: ReadonlyArray<WorkingDirectoryFileChange>,
-    isDiscardingAllChanges: boolean
+    isDiscardingAllChanges: boolean,
+    permanentlyDelete: boolean
   ) => {
     this.props.dispatcher.showPopup({
       type: PopupType.ConfirmDiscardChanges,
       repository: this.props.repository,
       showDiscardChangesSetting: false,
       discardingAllChanges: isDiscardingAllChanges,
+      permanentlyDelete,
       files,
     })
   }
@@ -498,9 +519,13 @@ export class ChangesSidebar extends React.Component<IChangesSidebarProps, {}> {
             this.props.askForConfirmationOnCommitFilteredChanges
           }
           onDiscardChangesFromFiles={this.onDiscardChangesFromFiles}
+          onStashChangesFromFiles={this.onStashChangesFromFiles}
           onOpenItem={this.onOpenItem}
           onRowClick={this.onChangedItemClick}
           commitAuthor={this.props.commitAuthor}
+          commitAuthorNameOrigin={this.props.commitAuthorNameOrigin}
+          commitAuthorEmailOrigin={this.props.commitAuthorEmailOrigin}
+          showCommitAuthorInfo={this.props.showCommitAuthorInfo}
           branch={this.props.branch}
           commitMessage={commitMessage}
           commitMode={commitMode}
@@ -524,6 +549,9 @@ export class ChangesSidebar extends React.Component<IChangesSidebarProps, {}> {
           focusCommitMessage={this.props.focusCommitMessage}
           isShowingModal={this.props.isShowingModal}
           isShowingFoldout={this.props.isShowingFoldout}
+          askForConfirmationOnDiscardStash={
+            this.props.askForConfirmationOnDiscardStash
+          }
           autocompletionProviders={this.autocompletionProviders!}
           availableWidth={this.props.availableWidth}
           onIgnoreFile={this.onIgnoreFile}
@@ -535,6 +563,9 @@ export class ChangesSidebar extends React.Component<IChangesSidebarProps, {}> {
           shouldShowGenerateCommitMessageCallOut={
             this.props.shouldShowGenerateCommitMessageCallOut
           }
+          commitMessageGenerationDisabled={
+            this.props.commitMessageGenerationDisabled
+          }
           commitToAmend={this.props.commitToAmend}
           showCoAuthoredBy={showCoAuthoredBy}
           coAuthors={coAuthors}
@@ -542,8 +573,13 @@ export class ChangesSidebar extends React.Component<IChangesSidebarProps, {}> {
           onOpenItemInExternalEditor={this.onOpenItemInExternalEditor}
           onChangesListScrolled={this.props.onChangesListScrolled}
           changesListScrollTop={this.props.changesListScrollTop}
-          stashEntry={this.props.changes.stashEntry}
+          stashEntries={this.props.changes.stashEntries}
           isShowingStashEntry={isShowingStashEntry}
+          selectedStashEntry={
+            selection.kind === ChangesSelectionKind.Stash
+              ? selection.selectedStashEntry
+              : null
+          }
           currentBranchProtected={currentBranchProtected}
           shouldNudgeToCommit={this.props.shouldNudgeToCommit}
           commitSpellcheckEnabled={this.props.commitSpellcheckEnabled}
@@ -553,6 +589,8 @@ export class ChangesSidebar extends React.Component<IChangesSidebarProps, {}> {
           accounts={this.props.accounts}
           fileListFilter={this.props.changes.fileListFilter}
           showChangesFilter={this.props.showChangesFilter}
+          fileTreeView={this.props.fileTreeView}
+          showViewModeSwitches={this.props.showViewModeSwitches}
           skipCommitHooks={this.props.skipCommitHooks}
           signOffCommits={this.props.signOffCommits}
           allowEmptyCommit={this.props.allowEmptyCommit}

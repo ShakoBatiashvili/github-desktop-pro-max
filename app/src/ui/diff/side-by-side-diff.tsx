@@ -58,6 +58,7 @@ import {
   textDiffEquals,
   isRowChanged,
 } from './diff-helpers'
+import { getDiffHorizontalScrollDelta } from '../lib/diff-mode'
 import { showContextualMenu } from '../../lib/menu-item'
 import { getTokens } from './get-tokens'
 import { DiffSearchInput } from './diff-search-input'
@@ -72,8 +73,15 @@ import { findDOMNode } from 'react-dom'
 import escapeRegExp from 'lodash/escapeRegExp'
 import ReactDOM from 'react-dom'
 import { AriaLiveContainer } from '../accessibility/aria-live-container'
+import { DiffMinimap } from './diff-minimap'
+import { getNumber, setNumber } from '../../lib/local-storage'
 
 const DefaultRowHeight = 20
+
+const minimapWidthKey = 'diff-minimap-width-percent'
+const DefaultMinimapWidth = 7.5
+const MinMinimapWidth = 4
+const MaxMinimapWidth = 20
 
 export interface ISelection {
   /// Initial diff line number in the selection
@@ -144,6 +152,18 @@ interface ISideBySideDiffProps {
    * Whether we'll show the diff in a side-by-side layout.
    */
   readonly showSideBySideDiff: boolean
+
+  /** Whether we'll show the diff minimap. */
+  readonly showDiffMinimap: boolean
+
+  /** Whether text diff lines should wrap within the viewport. */
+  readonly wrapDiffLines: boolean
+
+  /** Whether contextual gaps should be expanded to show the whole file. */
+  readonly showWholeFile?: boolean
+
+  /** Called when the whole-file diff mode changes. */
+  readonly onShowWholeFileChanged?: (showWholeFile: boolean) => void
 
   /** Whether or not to show the diff check marks indicating inclusion in a commit */
   readonly showDiffCheckMarks: boolean
@@ -222,17 +242,50 @@ interface ISideBySideDiffState {
   } | null
 }
 
-const listRowsHeightCache = new CellMeasurerCache({
-  defaultHeight: DefaultRowHeight,
-  fixedWidth: true,
-})
-
 export class SideBySideDiff extends React.Component<
   ISideBySideDiffProps,
   ISideBySideDiffState
 > {
+  private static getDiffStyleKey(root: HTMLElement): string {
+    const fontSize = root.style.getPropertyValue('--diff-font-size')
+    const fontFamily = root.style.getPropertyValue('--diff-font-family')
+    return `${fontSize}|${fontFamily}`
+  }
+
   private virtualListRef = React.createRef<List>()
+  private horizontalScrollRef = React.createRef<HTMLDivElement>()
+
+  /**
+   * Measured row heights. Kept per instance because several diffs can be
+   * mounted at once.
+   */
+  private readonly listRowsHeightCache = new CellMeasurerCache({
+    defaultHeight: DefaultRowHeight,
+    fixedWidth: true,
+  })
+
+  /** Size of the diff list as of the last `checkOnResize` call. */
+  private lastListWidth = 0
+  private lastListHeight = 0
+
+  /**
+   * Width (in pixels) of the widest line across the diff rows that have been
+   * rendered so far due to virtualization.
+   */
+  private maxContentWidth = 0
+
+  /** Horizontal overflow (in pixels) currently applied to the scrollbar. */
+  private appliedContentOverflow = 0
+
+  /** Pending animation frame handle used to coalesce overflow measurements. */
+  private pendingWidthMeasurement: number | null = null
+
   private diffContainer: HTMLDivElement | null = null
+  private containerRef = React.createRef<HTMLDivElement>()
+  private minimapResizeStartX = 0
+  private minimapResizeStartWidth = 0
+  private styleObserver: MutationObserver | null = null
+  private lastDiffStyleKey = ''
 
   /** Diff to restore when "Collapse all expanded lines" option is used */
   private diffToRestore: ITextDiff | null = null
@@ -275,6 +328,8 @@ export class SideBySideDiff extends React.Component<
 
   public componentDidMount() {
     this.initDiffSyntaxMode()
+    this.setupStyleObserver()
+    this.applyMinimapWidth(getNumber(minimapWidthKey, DefaultMinimapWidth))
 
     window.addEventListener('keydown', this.onWindowKeyDown)
 
@@ -286,8 +341,11 @@ export class SideBySideDiff extends React.Component<
     document.addEventListener('copy', this.onCutOrCopy)
 
     document.addEventListener('selectionchange', this.onDocumentSelectionChange)
-
     this.addContextMenuListenerToDiff()
+
+    if (this.isWholeFileModeControlled()) {
+      this.syncWholeFileMode()
+    }
   }
 
   private addContextMenuListenerToDiff = () => {
@@ -413,7 +471,14 @@ export class SideBySideDiff extends React.Component<
   }
 
   public componentWillUnmount() {
+    if (this.pendingWidthMeasurement !== null) {
+      cancelAnimationFrame(this.pendingWidthMeasurement)
+      this.pendingWidthMeasurement = null
+    }
+    this.teardownStyleObserver()
     window.removeEventListener('keydown', this.onWindowKeyDown)
+    window.removeEventListener('mousemove', this.onMinimapResizeMove)
+    window.removeEventListener('mouseup', this.onMinimapResizeEnd)
     document.removeEventListener('mouseup', this.onEndSelection)
     document.removeEventListener('find-text', this.showSearch)
     document.removeEventListener(
@@ -428,6 +493,8 @@ export class SideBySideDiff extends React.Component<
     prevProps: ISideBySideDiffProps,
     prevState: ISideBySideDiffState
   ) {
+    let resetDiff = false
+
     if (
       !highlightParametersEqual(this.props, prevProps, this.state, prevState)
     ) {
@@ -439,6 +506,7 @@ export class SideBySideDiff extends React.Component<
       this.diffToRestore = null
       this.setState({ diff: this.props.diff, lastExpandedHunk: null })
       this.rowSelectableGroupStaticDataCache.clear()
+      resetDiff = true
     }
 
     // Scroll to top if we switched to a new file
@@ -447,6 +515,7 @@ export class SideBySideDiff extends React.Component<
       this.props.file.id !== prevProps.file.id
     ) {
       this.virtualListRef.current.scrollToPosition(0)
+      this.resetHorizontalScroll()
 
       // Reset selection
       this.textSelectionStartRow = undefined
@@ -460,14 +529,36 @@ export class SideBySideDiff extends React.Component<
       }
 
       this.rowSelectableGroupStaticDataCache.clear()
+      this.diffToRestore = null
+
+      if (!resetDiff) {
+        this.setState({ diff: this.props.diff, lastExpandedHunk: null })
+        resetDiff = true
+      }
     }
 
     if (prevProps.showSideBySideDiff !== this.props.showSideBySideDiff) {
       this.rowSelectableGroupStaticDataCache.clear()
+      this.resetHorizontalScroll()
+    }
+
+    if (prevProps.wrapDiffLines !== this.props.wrapDiffLines) {
+      if (this.props.wrapDiffLines) {
+        this.resetHorizontalScroll()
+      }
+      this.invalidateMeasurements()
     }
 
     if (this.state.lastExpandedHunk !== prevState.lastExpandedHunk) {
       this.focusAfterLastExpandedHunkChange()
+    }
+
+    if (resetDiff) {
+      return
+    }
+
+    if (this.isWholeFileModeControlled()) {
+      this.syncWholeFileMode(prevProps)
     }
   }
 
@@ -562,6 +653,57 @@ export class SideBySideDiff extends React.Component<
     )
   }
 
+  private isWholeFileModeControlled() {
+    return this.props.showWholeFile !== undefined
+  }
+
+  private syncWholeFileMode(prevProps?: ISideBySideDiffProps) {
+    if (!this.isWholeFileModeControlled()) {
+      return
+    }
+
+    if (this.props.showWholeFile) {
+      const contents = this.props.fileContents
+      // Controlled mode mirrors the persisted preference from the parent, but
+      // the expansion only becomes real once this diff has enough information
+      // to build the whole-file view.
+      if (contents === null || !this.canExpandDiff() || this.diffToRestore) {
+        return
+      }
+
+      const updatedDiff = expandWholeTextDiff(
+        this.state.diff,
+        contents.newContents
+      )
+
+      if (updatedDiff === undefined) {
+        return
+      }
+
+      // Keep the compact diff so "collapse" can restore the original hunked
+      // presentation without recomputing from props.
+      this.diffToRestore = this.state.diff
+      this.ariaLiveChangeSignal = !this.ariaLiveChangeSignal
+      this.setState({
+        diff: updatedDiff,
+        ariaLiveMessage: prevProps === undefined ? '' : 'Expanded',
+      })
+      return
+    }
+
+    if (this.diffToRestore === null) {
+      return
+    }
+
+    const diffToRestore = this.diffToRestore
+    this.diffToRestore = null
+    this.ariaLiveChangeSignal = !this.ariaLiveChangeSignal
+    this.setState({
+      diff: diffToRestore,
+      ariaLiveMessage: prevProps === undefined ? '' : 'Collapsed',
+    })
+  }
+
   private onDiffContainerRef = (ref: HTMLDivElement | null) => {
     if (ref === null) {
       this.diffContainer?.removeEventListener('select-all', this.onSelectAll)
@@ -569,6 +711,159 @@ export class SideBySideDiff extends React.Component<
       ref.addEventListener('select-all', this.onSelectAll)
     }
     this.diffContainer = ref
+  }
+
+  private invalidateMeasurements() {
+    this.rowSelectableGroupStaticDataCache.clear()
+    this.clearListRowsHeightCache()
+    this.virtualListRef.current?.recomputeRowHeights()
+  }
+
+  private onHorizontalScroll = (event: React.UIEvent<HTMLDivElement>) => {
+    this.setHorizontalScrollOffset(event.currentTarget.scrollLeft)
+  }
+
+  private setHorizontalScrollOffset(offset: number) {
+    this.containerRef.current?.style.setProperty(
+      '--diff-horizontal-scroll-offset',
+      `${offset}px`
+    )
+  }
+
+  private onWheel = (event: React.WheelEvent<HTMLDivElement>) => {
+    if (this.props.wrapDiffLines) {
+      return
+    }
+
+    const horizontalScroll = this.horizontalScrollRef.current
+    if (
+      horizontalScroll === null ||
+      horizontalScroll.scrollWidth <= horizontalScroll.clientWidth
+    ) {
+      return
+    }
+
+    const delta = getDiffHorizontalScrollDelta(
+      event.deltaX,
+      event.deltaY,
+      event.shiftKey
+    )
+    if (delta === 0) {
+      return
+    }
+
+    event.preventDefault()
+    horizontalScroll.scrollLeft += delta
+  }
+
+  private resetHorizontalScroll() {
+    if (this.horizontalScrollRef.current !== null) {
+      this.horizontalScrollRef.current.scrollLeft = 0
+    }
+
+    this.maxContentWidth = 0
+    this.appliedContentOverflow = 0
+    this.setHorizontalScrollOffset(0)
+    this.containerRef.current?.style.setProperty(
+      '--diff-unwrapped-width',
+      '100%'
+    )
+  }
+
+  /**
+   * Measures the widest line of the rendered diff rows and sizes the shared
+   * horizontal scrollbar so that it can pan the content by the part of it that
+   * doesn't fit in the viewport.
+   */
+  private scheduleUnwrappedWidthUpdate() {
+    if (this.props.wrapDiffLines || this.pendingWidthMeasurement !== null) {
+      return
+    }
+
+    this.pendingWidthMeasurement = requestAnimationFrame(() => {
+      this.pendingWidthMeasurement = null
+      this.updateUnwrappedWidth()
+    })
+  }
+
+  private updateUnwrappedWidth() {
+    if (this.props.wrapDiffLines || this.diffContainer === null) {
+      return
+    }
+
+    const wrappers =
+      this.diffContainer.querySelectorAll<HTMLElement>('.content-wrapper')
+    let viewportWidth = Infinity
+
+    for (const { clientWidth, scrollWidth } of wrappers) {
+      if (clientWidth === 0) {
+        continue
+      }
+      viewportWidth = Math.min(viewportWidth, clientWidth)
+
+      // A content wrapper clips its line, so an overflowing one reports the
+      // full width of that line. Lines that fit report the viewport width
+      // instead, which says nothing about the line, but they need no panning.
+      if (scrollWidth > clientWidth) {
+        this.maxContentWidth = Math.max(this.maxContentWidth, scrollWidth)
+      }
+    }
+
+    if (viewportWidth === Infinity) {
+      return
+    }
+
+    const overflow = Math.max(0, this.maxContentWidth - viewportWidth)
+    if (overflow === this.appliedContentOverflow) {
+      return
+    }
+
+    this.appliedContentOverflow = overflow
+    this.containerRef.current?.style.setProperty(
+      '--diff-unwrapped-width',
+      `calc(100% + ${overflow}px)`
+    )
+
+    const scrollbar = this.horizontalScrollRef.current
+    if (scrollbar !== null) {
+      this.setHorizontalScrollOffset(scrollbar.scrollLeft)
+    }
+  }
+
+  private setupStyleObserver() {
+    const root = document.getElementById('desktop-app-chrome')
+    if (root === null) {
+      return
+    }
+
+    this.lastDiffStyleKey = SideBySideDiff.getDiffStyleKey(root)
+
+    this.styleObserver = new MutationObserver(mutations => {
+      const target = mutations[0]?.target as HTMLElement | undefined
+      if (target === undefined) {
+        return
+      }
+
+      const newKey = SideBySideDiff.getDiffStyleKey(target)
+      if (newKey === this.lastDiffStyleKey) {
+        return
+      }
+
+      this.lastDiffStyleKey = newKey
+      this.maxContentWidth = 0
+      this.scheduleUnwrappedWidthUpdate()
+      this.invalidateMeasurements()
+    })
+
+    this.styleObserver.observe(root, {
+      attributes: true,
+      attributeFilter: ['style'],
+    })
+  }
+
+  private teardownStyleObserver() {
+    this.styleObserver?.disconnect()
+    this.styleObserver = null
   }
 
   private getCurrentDiffRows() {
@@ -587,6 +882,7 @@ export class SideBySideDiff extends React.Component<
   }) => {
     this.renderedStartIndex = info.startIndex
     this.renderedStopIndex = info.stopIndex
+    this.scheduleUnwrappedWidthUpdate()
   }
 
   public render() {
@@ -594,7 +890,9 @@ export class SideBySideDiff extends React.Component<
 
     const rows = this.getCurrentDiffRows()
     const containerClassName = classNames('side-by-side-diff-container', {
+      'with-minimap': this.props.showDiffMinimap,
       'unified-diff': !this.props.showSideBySideDiff,
+      'wrap-diff-lines': this.props.wrapDiffLines,
       [`selecting-${this.state.selectingTextInRow}`]:
         this.props.showSideBySideDiff &&
         this.state.selectingTextInRow !== undefined,
@@ -609,9 +907,11 @@ export class SideBySideDiff extends React.Component<
        */
       // eslint-disable-next-line jsx-a11y/no-static-element-interactions
       <div
+        ref={this.containerRef}
         className={containerClassName}
         onMouseDown={this.onMouseDown}
         onKeyDown={this.onKeyDown}
+        onWheel={this.onWheel}
       >
         <DiffContentsWarning diff={diff} />
         {isSearching && (
@@ -628,41 +928,103 @@ export class SideBySideDiff extends React.Component<
             message={ariaLiveMessage}
             trackedUserInput={this.ariaLiveChangeSignal}
           />
-          <AutoSizer onResize={this.clearListRowsHeightCache}>
-            {({ height, width }) => (
-              <List
-                deferredMeasurementCache={listRowsHeightCache}
-                width={width}
-                height={height}
-                rowCount={rows.length}
-                rowHeight={this.getRowHeight}
-                rowRenderer={this.renderRow}
-                onRowsRendered={this.onRowsRendered}
-                ref={this.virtualListRef}
-                overscanIndicesGetter={this.overscanIndicesGetter}
-                // The following properties are passed to the list
-                // to make sure that it gets re-rendered when any of
-                // them change.
-                isSearching={isSearching}
-                selectedSearchResult={this.state.selectedSearchResult}
-                searchQuery={this.state.searchQuery}
-                showSideBySideDiff={this.props.showSideBySideDiff}
-                beforeTokens={this.state.beforeTokens}
-                afterTokens={this.state.afterTokens}
-                temporarySelection={this.state.temporarySelection}
-                hoveredHunk={this.state.hoveredHunk}
-                showDiffCheckMarks={this.props.showDiffCheckMarks}
-                isSelectable={canSelect(this.props.file)}
-                fileSelection={this.getSelection()}
-                // rows are memoized and include things like the
-                // noNewlineIndicator
-                rows={rows}
-              />
+          <div className="side-by-side-diff-body">
+            <div className="side-by-side-diff-list">
+              <AutoSizer>
+                {({ height, width }) =>
+                  this.checkOnResize(height, width) && (
+                    <List
+                      deferredMeasurementCache={this.listRowsHeightCache}
+                      width={width}
+                      height={height}
+                      rowCount={rows.length}
+                      rowHeight={this.getRowHeight}
+                      rowRenderer={this.renderRow}
+                      onRowsRendered={this.onRowsRendered}
+                      ref={this.virtualListRef}
+                      overscanIndicesGetter={this.overscanIndicesGetter}
+                      // The following properties are passed to the list
+                      // to make sure that it gets re-rendered when any of
+                      // them change.
+                      isSearching={isSearching}
+                      selectedSearchResult={this.state.selectedSearchResult}
+                      searchQuery={this.state.searchQuery}
+                      showSideBySideDiff={this.props.showSideBySideDiff}
+                      wrapDiffLines={this.props.wrapDiffLines}
+                      beforeTokens={this.state.beforeTokens}
+                      afterTokens={this.state.afterTokens}
+                      temporarySelection={this.state.temporarySelection}
+                      hoveredHunk={this.state.hoveredHunk}
+                      showDiffCheckMarks={this.props.showDiffCheckMarks}
+                      isSelectable={canSelect(this.props.file)}
+                      fileSelection={this.getSelection()}
+                      // rows are memoized and include things like the
+                      // noNewlineIndicator
+                      rows={rows}
+                    />
+                  )
+                }
+              </AutoSizer>
+            </div>
+            {this.props.showDiffMinimap && (
+              <>
+                {/* The separator role with onMouseDown is the standard
+                 * pattern for a resizable boundary; the linter doesn't
+                 * recognize separator as interactive. */}
+                {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
+                <div
+                  className="diff-minimap-resize-handle"
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label="Resize minimap"
+                  onMouseDown={this.onMinimapResizeStart}
+                />
+                <DiffMinimap
+                  rows={rows}
+                  showSideBySideDiff={this.props.showSideBySideDiff}
+                  getScrollableNode={this.getScrollContainerNode}
+                  onScrollToPosition={this.onMinimapScrollToPosition}
+                  getRowHeight={this.getMinimapRowHeight}
+                />
+              </>
             )}
-          </AutoSizer>
+          </div>
+          {!this.props.wrapDiffLines && (
+            <div
+              className="diff-horizontal-scroll"
+              ref={this.horizontalScrollRef}
+              onScroll={this.onHorizontalScroll}
+            >
+              <div className="diff-horizontal-scroll-contents" />
+            </div>
+          )}
         </div>
       </div>
     )
+  }
+
+  private checkOnResize = (height: number, width: number) => {
+    const widthChanged = width !== this.lastListWidth
+    const heightChanged = height !== this.lastListHeight
+    if (widthChanged || heightChanged) {
+      this.lastListWidth = width
+      this.lastListHeight = height
+      this.clearListRowsHeightCache()
+
+      if (widthChanged) {
+        this.scheduleUnwrappedWidthUpdate()
+      }
+    }
+    return true
+  }
+
+  private getScrollContainerNode = () => {
+    const diffNode = findDOMNode(this.virtualListRef.current)
+    return diffNode instanceof HTMLElement ? diffNode : null
+  }
+
+  private onMinimapScrollToPosition = (scrollTop: number) => {
+    this.virtualListRef.current?.scrollToPosition(scrollTop)
   }
 
   private overscanIndicesGetter = (params: OverscanIndicesGetterParams) => {
@@ -895,7 +1257,7 @@ export class SideBySideDiff extends React.Component<
 
     return (
       <CellMeasurer
-        cache={listRowsHeightCache}
+        cache={this.listRowsHeightCache}
         columnIndex={0}
         key={key}
         parent={parent}
@@ -974,11 +1336,75 @@ export class SideBySideDiff extends React.Component<
   }
 
   private getRowHeight = (row: { index: number }) => {
-    return listRowsHeightCache.rowHeight(row) ?? DefaultRowHeight
+    return this.listRowsHeightCache.rowHeight(row) ?? DefaultRowHeight
+  }
+
+  private getMinimapRowHeight = (index: number): number => {
+    return this.listRowsHeightCache.getHeight(index, 0) ?? DefaultRowHeight
+  }
+
+  // Drives the minimap-width drag without React state so the diff list
+  // doesn't re-render on every mousemove. The minimap reads its own
+  // clientWidth, so a CSS-var update is enough — the ResizeObserver in
+  // DiffMinimap picks up the change and reschedules a redraw.
+  private applyMinimapWidth(percent: number) {
+    const clamped = Math.min(
+      MaxMinimapWidth,
+      Math.max(MinMinimapWidth, percent)
+    )
+    this.containerRef.current?.style.setProperty(
+      '--diff-minimap-width',
+      `${clamped}%`
+    )
+  }
+
+  private getCurrentMinimapWidth(): number {
+    const container = this.containerRef.current
+    if (container === null) {
+      return DefaultMinimapWidth
+    }
+    const cssValue = window
+      .getComputedStyle(container)
+      .getPropertyValue('--diff-minimap-width')
+    const parsed = parseFloat(cssValue)
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : DefaultMinimapWidth
+  }
+
+  private onMinimapResizeStart = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (event.button !== 0) {
+      return
+    }
+    event.preventDefault()
+    this.minimapResizeStartX = event.clientX
+    this.minimapResizeStartWidth = this.getCurrentMinimapWidth()
+    window.addEventListener('mousemove', this.onMinimapResizeMove)
+    window.addEventListener('mouseup', this.onMinimapResizeEnd)
+  }
+
+  private onMinimapResizeMove = (event: MouseEvent) => {
+    const container = this.containerRef.current
+    if (container === null) {
+      return
+    }
+    const containerWidth = container.clientWidth
+    if (containerWidth === 0) {
+      return
+    }
+    // Handle is at the minimap's left edge: dragging left widens.
+    // Convert pixel delta to percentage of the container width.
+    const dx = this.minimapResizeStartX - event.clientX
+    const dPct = (dx / containerWidth) * 100
+    this.applyMinimapWidth(this.minimapResizeStartWidth + dPct)
+  }
+
+  private onMinimapResizeEnd = () => {
+    window.removeEventListener('mousemove', this.onMinimapResizeMove)
+    window.removeEventListener('mouseup', this.onMinimapResizeEnd)
+    setNumber(minimapWidthKey, this.getCurrentMinimapWidth())
   }
 
   private clearListRowsHeightCache = () => {
-    listRowsHeightCache.clearAll()
+    this.listRowsHeightCache.clearAll()
   }
 
   private async initDiffSyntaxMode() {
@@ -1288,10 +1714,11 @@ export class SideBySideDiff extends React.Component<
     // contains the mouse, we scroll to it and update the temporary selection.
     for (let index = 0; index < totalRows; index++) {
       // Use row height cache in order to do the math faster
-      let height = listRowsHeightCache.getHeight(index, 0)
+      let height = this.listRowsHeightCache.getHeight(index, 0)
       if (height === undefined) {
         list.recomputeRowHeights(index)
-        height = listRowsHeightCache.getHeight(index, 0) ?? DefaultRowHeight
+        height =
+          this.listRowsHeightCache.getHeight(index, 0) ?? DefaultRowHeight
       }
 
       if (
@@ -1481,7 +1908,7 @@ export class SideBySideDiff extends React.Component<
     return this.diffToRestore === null
       ? {
           label: __DARWIN__ ? 'Expand Whole File' : 'Expand whole file',
-          action: this.onExpandWholeFile,
+          action: () => this.onWholeFileModeChanged(true),
           // If there is only one hunk that can't be expanded, disable this item
           enabled:
             diff.hunks.length !== 1 ||
@@ -1491,8 +1918,23 @@ export class SideBySideDiff extends React.Component<
           label: __DARWIN__
             ? 'Collapse Expanded Lines'
             : 'Collapse expanded lines',
-          action: this.onCollapseExpandedLines,
+          action: () => this.onWholeFileModeChanged(false),
         }
+  }
+
+  private onWholeFileModeChanged(showWholeFile: boolean) {
+    if (this.isWholeFileModeControlled()) {
+      // When controlled, the parent owns the preference and will feed the next
+      // applied state back through syncWholeFileMode.
+      this.props.onShowWholeFileChanged?.(showWholeFile)
+      return
+    }
+
+    if (showWholeFile) {
+      this.onExpandWholeFile()
+    } else {
+      this.onCollapseExpandedLines()
+    }
   }
 
   private onExpandWholeFile = () => {

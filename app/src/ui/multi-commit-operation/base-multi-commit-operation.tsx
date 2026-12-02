@@ -19,11 +19,15 @@ import { BannerType } from '../../models/banner'
 import { Account } from '../../models/account'
 import { IAPIRepoRuleset } from '../../lib/api'
 import { Emoji } from '../../lib/emoji'
+import { BranchSortOrder } from '../../models/branch-sort-order'
 import { IConflictResolutionModelDisplay } from '../../lib/copilot/conflict-resolution-model'
 
 export interface IMultiCommitOperationProps {
   readonly repository: Repository
   readonly dispatcher: Dispatcher
+
+  // eslint-disable-next-line react/no-unused-prop-types
+  readonly branchSortOrder: BranchSortOrder
 
   /** The current state of the multi commit operation */
   readonly state: IMultiCommitOperationState
@@ -62,12 +66,20 @@ export interface IMultiCommitOperationProps {
   readonly copilotConflictResolutionModel: IConflictResolutionModelDisplay
 
   /**
+   * Whether to hide the "Resolve with Copilot" button.
+   */
+  readonly conflictResolutionDisabled: boolean
+
+  /**
    * Callbacks for the conflict selection components to let the user jump out
    * to their preferred editor.
    */
   readonly openFileInExternalEditor: (path: string) => void
   readonly resolvedExternalEditor: string | null
   readonly openRepositoryInShell: (repository: Repository) => void
+
+  /** Whether text diff lines should wrap within the viewport. */
+  readonly wrapDiffLines: boolean
 }
 
 /** A base component for the shared logic of multi commit operations. */
@@ -288,7 +300,11 @@ export abstract class BaseMultiCommitOperation extends React.Component<IMultiCom
             openFileInExternalEditor={openFileInExternalEditor}
             openRepositoryInShell={openRepositoryInShell}
             someConflictsHaveBeenResolved={this.setConflictsHaveBeenResolved}
-            onResolveWithCopilot={this.onResolveWithCopilot}
+            onResolveWithCopilot={
+              this.props.conflictResolutionDisabled
+                ? undefined
+                : this.onResolveWithCopilot
+            }
           />
         )
       }
@@ -355,6 +371,7 @@ export abstract class BaseMultiCommitOperation extends React.Component<IMultiCom
             onAbort={this.onConfirmingAbort}
             onDismissed={this.onConflictsDialogDismissed}
             emoji={this.props.emoji}
+            wrapDiffLines={this.props.wrapDiffLines}
           />
         )
       default:

@@ -108,20 +108,8 @@ npm run build:dev
 ### Testing
 
 ```bash
-# Run all unit tests
-npm test
-
-# Run specific test file
-npm test -- <file>
-
-# Run tests in directory
-npm test -- <directory>
-
-# Run script tests
-npm run test:script
-
-# Run ESLint tests
-npm run test:eslint
+# Run all tests
+npm run test:docker
 ```
 
 **Test Conventions**:

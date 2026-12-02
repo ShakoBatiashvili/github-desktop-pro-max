@@ -3,6 +3,8 @@ import { BaseDatabase } from './base-database'
 import { WorkflowPreferences } from '../../models/workflow-preferences'
 import { assertNonNullable } from '../fatal-error'
 import { GitHubAccountType } from '../api'
+import { EditorOverride } from '../../models/editor-override'
+import type { RepoType } from '../../models/github-repository'
 
 export interface IDatabaseOwner {
   readonly id?: number
@@ -13,6 +15,11 @@ export interface IDatabaseOwner {
   readonly key: string
   readonly login: string
   readonly endpoint: string
+  /**
+   * The provider type of the endpoint.
+   * Persist so that repos on self-hosted third-party instances keep working after the account is gone.
+   */
+  readonly apiType?: RepoType
   readonly type?: GitHubAccountType
 }
 
@@ -78,6 +85,12 @@ export interface IDatabaseRepository {
   readonly gitHubRepositoryID: number | null
   readonly path: string
   readonly alias: string | null
+  /** The octicon name of the custom icon, or null for the default */
+  readonly icon?: string | null
+  /** The icon color (a palette color id or `#rrggbb`), or null for the default */
+  readonly iconColor?: string | null
+  readonly groupName: string | null
+  readonly defaultBranch: string | null
   readonly missing: boolean
 
   /** Undefined only for records awaiting the one-time account migration. */
@@ -94,6 +107,8 @@ export interface IDatabaseRepository {
 
   /** The last time the stash entries were checked for the repository */
   readonly lastStashCheckDate?: number | null
+
+  readonly customEditorOverride?: EditorOverride | null
 
   readonly workflowPreferences?: WorkflowPreferences
 

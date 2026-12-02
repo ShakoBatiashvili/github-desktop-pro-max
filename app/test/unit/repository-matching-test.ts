@@ -14,16 +14,30 @@ import {
 import { Account } from '../../src/models/account'
 import { GitHubRepository } from '../../src/models/github-repository'
 import { gitHubRepoFixture } from '../helpers/github-repo-builder'
+import {
+  registerEndpointApiType,
+  resetEndpointApiTypeRegistryForTesting,
+} from '../../src/lib/endpoint-api-type-registry'
 import { API } from '../../src/lib/api'
 import { createMockAPI, createMockAPIRepository } from '../helpers/mock-api'
 
 describe('choosing an account for a newly added or cloned remote', () => {
   const endpoint = 'https://api.github.com'
-  const alice = new Account('alice', endpoint, 'alice-token', [], '', 1, '')
-  const bob = new Account('bob', endpoint, 'bob-token', [], '', 2, '')
+  const alice = new Account(
+    'alice',
+    endpoint,
+    'dotcom',
+    'alice-token',
+    [],
+    '',
+    1,
+    ''
+  )
+  const bob = new Account('bob', endpoint, 'dotcom', 'bob-token', [], '', 2, '')
   const enterprise = new Account(
     'alice',
     'https://enterprise.example/api/v3',
+    'enterprise',
     'enterprise-token',
     [],
     '',
@@ -264,6 +278,7 @@ describe('repository-matching', () => {
         new Account(
           'alovelace',
           'https://api.github.com',
+          'dotcom',
           '',
           [],
           '',
@@ -286,6 +301,7 @@ describe('repository-matching', () => {
         new Account(
           'alovelace',
           'https://api.github.com',
+          'dotcom',
           '',
           [],
           '',
@@ -308,6 +324,7 @@ describe('repository-matching', () => {
         new Account(
           'alovelace',
           'https://api.github.com',
+          'dotcom',
           '',
           [],
           '',
@@ -330,6 +347,7 @@ describe('repository-matching', () => {
         new Account(
           'alovelace',
           'https://api.github.com',
+          'dotcom',
           '',
           [],
           '',
@@ -352,6 +370,7 @@ describe('repository-matching', () => {
         new Account(
           'alovelace',
           'https://github.babbageinc.com',
+          'enterprise',
           '',
           [],
           '',
@@ -368,11 +387,111 @@ describe('repository-matching', () => {
     })
   })
 
+  it('picks the account whose port matches the remote', () => {
+    const accounts = [
+      new Account(
+        'gl-user',
+        'https://git.example.com:8443/api/v4',
+        'gitlab',
+        '',
+        [],
+        '',
+        1,
+        '',
+        'free'
+      ),
+      new Account(
+        'fj-user',
+        'https://git.example.com:3000/api/v1',
+        'forgejo',
+        '',
+        [],
+        '',
+        2,
+        '',
+        'free'
+      ),
+      new Account(
+        'gt-user',
+        'https://git.example.com:3001/api/v1',
+        'gitea',
+        '',
+        [],
+        '',
+        3,
+        '',
+        'free'
+      ),
+    ]
+    registerEndpointApiType('https://git.example.com:8443/api/v4', 'gitlab')
+    registerEndpointApiType('https://git.example.com:3000/api/v1', 'forgejo')
+    registerEndpointApiType('https://git.example.com:3001/api/v1', 'gitea')
+
+    try {
+      assert.equal(
+        matchGitHubRepository(
+          accounts,
+          'https://git.example.com:3000/someuser/somerepo.git'
+        )?.account.login,
+        'fj-user'
+      )
+      assert.equal(
+        matchGitHubRepository(
+          accounts,
+          'https://git.example.com:8443/someuser/somerepo.git'
+        )?.account.login,
+        'gl-user'
+      )
+      assert.equal(
+        matchGitHubRepository(
+          accounts,
+          'https://git.example.com:3001/someuser/somerepo.git'
+        )?.account.login,
+        'gt-user'
+      )
+    } finally {
+      localStorage.removeItem('api-endpoint-types')
+      resetEndpointApiTypeRegistryForTesting()
+    }
+  })
+
+  it('matches an ssh remote to a ported instance, ignoring the ssh port', () => {
+    const accounts = [
+      new Account(
+        'fj-user',
+        'https://git.example.com:3000/api/v1',
+        'forgejo',
+        '',
+        [],
+        '',
+        1,
+        '',
+        'free'
+      ),
+    ]
+    registerEndpointApiType('https://git.example.com:3000/api/v1', 'forgejo')
+
+    try {
+      // The ssh port (2222) is unrelated to the instance's web port (3000)
+      const repo = matchGitHubRepository(
+        accounts,
+        'ssh://git@git.example.com:2222/someuser/somerepo.git'
+      )
+      assert(repo !== null)
+      assert.equal(repo.account.login, 'fj-user')
+      assert.equal(repo.owner, 'someuser')
+      assert.equal(repo.name, 'somerepo')
+    } finally {
+      localStorage.removeItem('api-endpoint-types')
+      resetEndpointApiTypeRegistryForTesting()
+    }
+  })
+
   describe('matching hosts with ports', () => {
     const ported = 'https://ghe.example.com:8443/api/v3'
     const unported = 'https://ghe.example.com/api/v3'
     const account = (endpoint: string) =>
-      new Account('mona', endpoint, '', [], '', 1, '')
+      new Account('mona', endpoint, 'enterprise', '', [], '', 1, '')
 
     it('matches an HTTPS remote only to the account on the same port', () => {
       const remote = 'https://ghe.example.com:8443/owner/repo.git'
@@ -501,6 +620,7 @@ describe('repository-matching', () => {
     const repositoryWithoutCloneURL: GitHubRepository = {
       dbID: 1,
       name: 'desktop',
+      type: 'github',
       fullName: 'shiftkey/desktop',
       cloneURL: null,
       owner: {

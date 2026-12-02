@@ -4,6 +4,8 @@ import type { TestContext } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import type { AppStore } from '../../../src/lib/stores/app-store'
 import type { SignInResult } from '../../../src/lib/stores/sign-in-store'
+import type { AccountSettingsSignInKind } from '../../../src/lib/stores/sign-in-store'
+import type { AccountAPIType } from '../../../src/models/account'
 import { Account } from '../../../src/models/account'
 import { PopupType } from '../../../src/models/popup'
 import type { Popup } from '../../../src/models/popup'
@@ -24,13 +26,23 @@ describe('AppStore repository accounts', () => {
   const alice = new Account(
     'alice',
     endpoint,
+    'dotcom',
     'alice-token',
     [],
     '',
     1,
     'Alice'
   )
-  const bob = new Account('bob', endpoint, 'bob-token', [], '', 2, 'Bob')
+  const bob = new Account(
+    'bob',
+    endpoint,
+    'dotcom',
+    'bob-token',
+    [],
+    '',
+    2,
+    'Bob'
+  )
   const popups: Popup[] = []
 
   before(async () => {
@@ -44,6 +56,7 @@ describe('AppStore repository accounts', () => {
       namedExports: {
         ...(await import('../../../src/ui/main-process-proxy')),
         getAppMenu: () => {},
+        updateMenuState: () => {},
         updateAccounts: () => {},
       },
     })
@@ -426,6 +439,7 @@ describe('AppStore repository accounts', () => {
       const carol = new Account(
         'carol',
         gheEndpoint,
+        'enterprise',
         'carol-token',
         [],
         '',
@@ -660,6 +674,7 @@ describe('AppStore repository accounts', () => {
   describe('managing repositories after signing in from Account settings', () => {
     function captureSignIn(t: TestContext) {
       const signIn: { callback?: (result: SignInResult) => void } = {}
+      const begun = new Array<string>()
       t.mock.method(
         appStore,
         '_beginDotComSignIn',
@@ -674,12 +689,35 @@ describe('AppStore repository accounts', () => {
           signIn.callback = callback
         }
       )
-      return signIn
+      for (const [method, provider] of [
+        ['_beginBitbucketSignIn', 'bitbucket'],
+        ['_beginGitLabSignIn', 'gitlab'],
+        ['_beginCodebergSignIn', 'codeberg'],
+        ['_beginGiteaSignIn', 'gitea'],
+      ] as const) {
+        t.mock.method(
+          appStore,
+          method,
+          (callback: (result: SignInResult) => void) => {
+            begun.push(provider)
+            signIn.callback = callback
+          }
+        )
+      }
+      t.mock.method(
+        appStore,
+        '_beginSelfHostedSignIn',
+        (apiType: string, callback: (result: SignInResult) => void) => {
+          begun.push(`self-hosted ${apiType}`)
+          signIn.callback = callback
+        }
+      )
+      return Object.assign(signIn, { begun })
     }
 
     async function signIn(
       t: TestContext,
-      kind: 'dotcom' | 'enterprise',
+      kind: AccountSettingsSignInKind,
       account: Account
     ) {
       const captured = captureSignIn(t)
@@ -691,6 +729,7 @@ describe('AppStore repository accounts', () => {
       for (let i = 0; i < 100; i++) {
         await setImmediate()
       }
+      return captured.begun
     }
 
     function managePopups() {
@@ -699,7 +738,16 @@ describe('AppStore repository accounts', () => {
 
     it('offers repositories on the host to a previously unknown account', async t => {
       await addRepository('/manage-new-account', null)
-      const dave = new Account('dave', endpoint, 'dave-token', [], '', 4, '')
+      const dave = new Account(
+        'dave',
+        endpoint,
+        'dotcom',
+        'dave-token',
+        [],
+        '',
+        4,
+        ''
+      )
       t.after(() => stores.accountsStore.removeAccount(dave))
 
       await signIn(t, 'dotcom', dave)
@@ -716,6 +764,7 @@ describe('AppStore repository accounts', () => {
       const refreshed = new Account(
         'alice',
         endpoint,
+        'dotcom',
         'alice-token',
         [],
         '',
@@ -730,6 +779,7 @@ describe('AppStore repository accounts', () => {
       const erin = new Account(
         'erin',
         'https://empty.example.com/api/v3',
+        'enterprise',
         'erin-token',
         [],
         '',
@@ -766,7 +816,16 @@ describe('AppStore repository accounts', () => {
 
     it('refuses to assign repositories to a signed-out account', async () => {
       const repository = await addRepository('/bulk-signed-out', null)
-      const ghost = new Account('ghost', endpoint, 'token', [], '', 9, '')
+      const ghost = new Account(
+        'ghost',
+        endpoint,
+        'dotcom',
+        'token',
+        [],
+        '',
+        9,
+        ''
+      )
       await assert.rejects(
         appStore._updateAccountRepositories(
           ghost,
@@ -775,6 +834,86 @@ describe('AppStore repository accounts', () => {
         ),
         /@ghost is no longer signed in/
       )
+    })
+
+    const otherProviders: ReadonlyArray<
+      readonly [AccountSettingsSignInKind, AccountAPIType, string, string]
+    > = [
+      ['bitbucket', 'bitbucket', 'https://api.bitbucket.org/2.0', 'bitbucket'],
+      ['gitlab', 'gitlab', 'https://gitlab.com/api/v4', 'gitlab'],
+      ['codeberg', 'forgejo', 'https://codeberg.org/api/v1', 'codeberg'],
+      ['gitea', 'gitea', 'https://gitea.com/api/v1', 'gitea'],
+      [
+        { selfHosted: 'gitlab' },
+        'gitlab',
+        'https://gitlab.example.com/api/v4',
+        'self-hosted gitlab',
+      ],
+      [
+        { selfHosted: 'forgejo' },
+        'forgejo',
+        'https://forge.example.com/api/v1',
+        'self-hosted forgejo',
+      ],
+      [
+        { selfHosted: 'gitea' },
+        'gitea',
+        'https://tea.example.com/api/v1',
+        'self-hosted gitea',
+      ],
+    ]
+    for (const [kind, apiType, providerEndpoint, begun] of otherProviders) {
+      it(`offers repositories to a new ${begun} account`, async t => {
+        const gh = await stores.repositoriesStore.upsertGitHubRepository(
+          providerEndpoint,
+          { ...createMockAPIRepository(), parent: undefined }
+        )
+        await stores.repositoriesStore.setGitHubRepository(
+          await stores.repositoriesStore.addRepository(
+            `/manage-new-${new URL(providerEndpoint).host}`,
+            undefined
+          ),
+          gh
+        )
+        const frank = new Account(
+          'frank',
+          providerEndpoint,
+          apiType,
+          'frank-token',
+          [],
+          '',
+          6,
+          ''
+        )
+        t.after(() => stores.accountsStore.removeAccount(frank))
+
+        assert.deepEqual(await signIn(t, kind, frank), [begun])
+
+        const popup = await nextPopup(PopupType.ManageAccountRepositories)
+        assert.equal(
+          popup.type === PopupType.ManageAccountRepositories &&
+            popup.account.endpoint,
+          providerEndpoint
+        )
+      })
+    }
+
+    it('does not offer repositories for a self-hosted host without any', async t => {
+      const grace = new Account(
+        'grace',
+        'https://git.example.com/api/v4',
+        'gitlab',
+        'grace-token',
+        [],
+        '',
+        7,
+        ''
+      )
+      t.after(() => stores.accountsStore.removeAccount(grace))
+      assert.deepEqual(await signIn(t, { selfHosted: 'gitlab' }, grace), [
+        'self-hosted gitlab',
+      ])
+      assert.deepEqual(managePopups(), [])
     })
   })
 })

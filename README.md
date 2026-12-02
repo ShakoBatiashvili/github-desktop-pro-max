@@ -1,121 +1,321 @@
-# [GitHub Desktop](https://desktop.github.com)
+# GH Desktop Plus
 
-[GitHub Desktop](https://desktop.github.com/) is an open-source [Electron](https://www.electronjs.org/)-based
-GitHub app. It is written in [TypeScript](https://www.typescriptlang.org) and
-uses [React](https://reactjs.org/).
+This is an **up-to-date** fork of [GitHub Desktop](https://desktop.github.com) with additional features and improvements.
 
-<picture>
-  <source
-    srcset="https://user-images.githubusercontent.com/634063/202742848-63fa1488-6254-49b5-af7c-96a6b50ea8af.png"
-    media="(prefers-color-scheme: dark)"
-  />
-  <img
-    width="1072"
-    src="https://user-images.githubusercontent.com/634063/202742985-bb3b3b94-8aca-404a-8d8a-fd6a6f030672.png"
-    alt="A screenshot of the GitHub Desktop application showing changes being viewed and committed with two attributed co-authors"
-  />
-</picture>
+> [!IMPORTANT]
+> This is a community-maintained project. It **is not** an official GitHub product. 
 
-## Where can I get it?
+## Highlights 👀
+| <h4>Search commits by title, message, tag, or hash</h4> | <h4>Rich integration with all major Git platforms [^1]</h4> |
+| :---: | :---: |
+| <img src="docs/assets/desktop-plus-demo-search.webp" alt="Commit search" width="450"> | <img src="docs/assets/desktop-plus-demo-multiaccount.webp" alt="Multiple accounts" width="450"> |
+| <h4>Create multiple stashes per branch</h4> | <h4>Visualize the Commit Graph</h4> |
+| <img src="docs/assets/desktop-plus-demo-stashes.webp" alt="Multiple stashes" width="450"> | <img src="docs/assets/desktop-plus-demo-commit-graph.webp" alt="Commit Graph" width="450"> |
+| <h4>Buttons optimized for visual recognition</h4> | <h4>Quickly find unpushed branches</h4> |
+| <img src="docs/assets/desktop-plus-demo-stash-header.webp" alt="Stash header" width="450"> | <img src="docs/assets/desktop-plus-demo-push-indicator.webp" alt="Branch push indicator" width="450"> |
 
-Download the official installer for your operating system:
+[^1]: Rich integration with GitHub, GitHub Enterprise, Bitbucket Cloud, GitLab Cloud, self-hosted GitLab, Codeberg Cloud, self-hosted Forgejo, Gitea Cloud, and self-hosted Gitea. Multi-account support is available for all of them (e.g., sign in to multiple GitHub accounts at the same time).
 
- - [macOS](https://central.github.com/deployments/desktop/desktop/latest/darwin)
- - [macOS (Apple silicon)](https://central.github.com/deployments/desktop/desktop/latest/darwin-arm64)
- - [Windows](https://central.github.com/deployments/desktop/desktop/latest/win32)
- - [Windows machine-wide install](https://central.github.com/deployments/desktop/desktop/latest/win32?format=msi)
+## Additional Features in Desktop Plus ✨
 
-Linux is not officially supported; however, you can find installers created for Linux from a fork of GitHub Desktop in the [Community Releases](https://github.com/desktop/desktop#community-releases) section.
+**See the [full list of features here](https://desktop-plus.org/#feature-list).**
 
-### Beta Channel
+<details>
+<summary>See demo video</summary>
 
-Want to test out new features and get fixes before everyone else? Install the
-beta channel to get access to early builds of Desktop:
+<video src="https://github.com/user-attachments/assets/a1be6c03-8773-4608-be13-152b5e12c5a9"></video>
 
- - [macOS](https://central.github.com/deployments/desktop/desktop/latest/darwin?env=beta)
- - [macOS (Apple silicon)](https://central.github.com/deployments/desktop/desktop/latest/darwin-arm64?env=beta)
- - [Windows](https://central.github.com/deployments/desktop/desktop/latest/win32?env=beta)
- - [Windows (ARM64)](https://central.github.com/deployments/desktop/desktop/latest/win32-arm64?env=beta)
+</details>
 
-The release notes for the latest beta versions are available [here](https://desktop.github.com/release-notes/?env=beta).
+## Download and Installation 📦
 
-### Past Releases
-You can find past releases at https://desktop.githubusercontent.com. After installation of a past version, the auto update functionality will attempt to download the latest version. 
+### Windows
 
-### Community Releases
+<details>
+<summary>Click to expand</summary>
 
-There are several community-supported package managers that can be used to
-install GitHub Desktop:
-- Windows users can install using [winget](https://docs.microsoft.com/windows/package-manager/winget/) or [Chocolatey](https://chocolatey.org/):
+#### Option 1: Using Winget (Recommended)
 
-  ```shell
-  winget install github-desktop
-  ```
+```powershell
+winget install DesktopPlus.DesktopPlus
+```
 
-  ```shell
-  choco install github-desktop
-  ```
-- macOS users can install using the [Homebrew](https://brew.sh/) package manager:
+#### Option 2: Manual download
 
-  ```shell
-  brew install --cask github
-  ```
+Download and execute the installer from the [releases page](https://github.com/desktop-plus/desktop-plus/releases/latest).
 
-Installers for various Linux distributions can be found on the
-[`shiftkey/desktop`](https://github.com/shiftkey/desktop) fork.
+| | **64-bit x86** | **64-bit ARM** |
+| --- | --- | --- |
+| **.EXE Installer** | `-win-x64.exe` | `-win-arm64.exe` |
+| **.MSI Installer ⚠️** | `-win-x64.msi` | `-win-arm64.msi` |
 
-## Is GitHub Desktop right for me? What are the primary areas of focus?
+Regardless of how you install it, the app updates itself automatically in the background. You can turn this off in "Options" > "Advanced" > "App" by unchecking "Automatically download and install updates".  
 
-[This document](https://github.com/desktop/desktop/blob/development/docs/process/what-is-desktop.md) describes the focus of GitHub Desktop and who the product is most useful for.
+⚠️ The MSI installer is meant for enterprise deployments and is not recommended for regular users. If you want to use it, keep in mind that you will need to reboot your computer to finish the installation. The MSI installer only registers a hook that will install the app on login.
 
-## I have a problem with GitHub Desktop
+---
 
-Note: The [GitHub Desktop Code of Conduct](https://github.com/desktop/desktop/blob/development/CODE_OF_CONDUCT.md) applies in all interactions relating to the GitHub Desktop project.
+</details>
 
-First, please search the [open issues](https://github.com/desktop/desktop/issues?q=is%3Aopen)
-and [closed issues](https://github.com/desktop/desktop/issues?q=is%3Aclosed)
-to see if your issue hasn't already been reported (it may also be fixed).
+### macOS
 
-There is also a list of [known issues](https://github.com/desktop/desktop/blob/development/docs/known-issues.md)
-that are being tracked against Desktop, and some of these issues have workarounds.
+<details>
+<summary>Click to expand</summary>
 
-If you can't find an issue that matches what you're seeing, open a [new issue](https://github.com/desktop/desktop/issues/new/choose),
-choose the right template and provide us with enough information to investigate
-further.
+#### Option 1: Using Homebrew (Recommended)
 
-## The issue I reported isn't fixed yet. What can I do?
+```bash
+brew install desktop-plus/tap/desktop-plus
+```
 
-If nobody has responded to your issue in a few days, you're welcome to respond to it with a friendly ping in the issue. Please do not respond more than a second time if nobody has responded. The GitHub Desktop maintainers are constrained in time and resources, and diagnosing individual configurations can be difficult and time consuming. While we'll try to at least get you pointed in the right direction, we can't guarantee we'll be able to dig too deeply into any one person's issue.
+Make sure to run `brew update` + `brew upgrade` regularly to get the latest updates for Desktop Plus.
 
-## How can I contribute to GitHub Desktop?
+#### Option 2: Manual download (Not recommended)
 
-The [CONTRIBUTING.md](./.github/CONTRIBUTING.md) document will help you get setup and
-familiar with the source. The [documentation](docs/) folder also contains more
-resources relevant to the project.
+Download and extract the ZIP file from the [releases page](https://github.com/desktop-plus/desktop-plus/releases/latest). Click the app file to run it.  
+If you encounter the error "Apple could not verify this app is free of malware", go to "System Settings" > "Privacy & Security", scroll down to "Security" and click "Open Anyway" on "Desktop Plus".
 
-If you're looking for something to work on, check out the [help wanted](https://github.com/desktop/desktop/issues?q=is%3Aissue+is%3Aopen+label%3A%22help%20wanted%22) label.
+| **64-bit x86** | **64-bit ARM (Apple Silicon)** |
+| --- | --- |
+| `-macOS-x64.zip` | `-macOS-arm64.zip` |
 
-## Building Desktop
+Please note that the app doesn't auto-update like the official GitHub Desktop, so you will need to manually download it every time you want to update.  
+For this reason, I recommend using Homebrew instead of the manual download.
 
-To setup your development environment for building Desktop, check out: [`setup.md`](./docs/contributing/setup.md).
+---
 
-## More Resources
+</details>
 
-See [desktop.github.com](https://desktop.github.com) for more product-oriented
-information about GitHub Desktop.
+### Debian · Ubuntu · Mint · Pop!_OS · Zorin · elementary OS (APT)
 
-See our [getting started documentation](https://docs.github.com/en/desktop/overview/getting-started-with-github-desktop) for more information on how to set up, authenticate, and configure GitHub Desktop.
+<details>
 
-## License
+<summary>Click to expand</summary>
+<br>
 
-**[MIT](LICENSE)**
+Create the repository file:
 
-The MIT license grant is not for GitHub's trademarks, which include the logo
-designs. GitHub reserves all trademark and copyright rights in and to all
-GitHub trademarks. GitHub's logos include, for instance, the stylized
-Invertocat designs that include "logo" in the file title in the following
-folder: [logos](app/static/logos).
+```bash
+sudo curl https://gpg.desktop-plus.org/public.key | sudo gpg --dearmor -o /usr/share/keyrings/desktop-plus.gpg
+echo "deb [arch=amd64,arm64 signed-by=/usr/share/keyrings/desktop-plus.gpg] https://apt.desktop-plus.org/ stable main" | sudo tee /etc/apt/sources.list.d/desktop-plus.list
+```
 
-GitHub® and its stylized versions and the Invertocat mark are GitHub's
-Trademarks or registered Trademarks. When using GitHub's logos, be sure to
-follow the GitHub [logo guidelines](https://github.com/logos).
+Update the package list and install:
+```bash
+sudo apt update
+sudo apt install -y desktop-plus
+```
+
+---
+
+</details>
+
+
+### Fedora · RHEL · CentOS Stream · Rocky Linux · AlmaLinux (RPM)
+
+<details>
+<summary>Click to expand</summary>
+
+#### Option 1: Using the official repository (Recommended)
+
+Create the repository file:
+
+```bash
+sudo rpm --import https://gpg.desktop-plus.org/public.key
+echo -e "[desktop-plus]\nname=Desktop Plus\nbaseurl=https://rpm.desktop-plus.org/\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=https://gpg.desktop-plus.org/public.key" | sudo tee /etc/yum.repos.d/desktop-plus.repo
+```
+
+Update the package list and install:
+
+```bash
+sudo dnf check-update --refresh
+sudo dnf install -y desktop-plus
+```
+
+#### Option 2: Using [Terra](https://terrapkg.com/)
+
+Make sure you have [installed](https://docs.terrapkg.com/usage/installing/) or enabled the Terra repository. Then, run:
+```bash
+sudo dnf install -y desktop-plus-bin
+```
+
+> **Note:** The Terra package is unofficial. Use at your own risk.
+
+
+---
+
+</details>
+
+### OpenSUSE (RPM)
+
+<details>
+<summary>Click to expand</summary>
+<br>
+
+Create the repository file:
+
+```bash
+sudo rpm --import https://gpg.desktop-plus.org/public.key
+echo -e "[desktop-plus]\nname=Desktop Plus\nbaseurl=https://rpm.desktop-plus.org/\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=https://gpg.desktop-plus.org/public.key" | sudo tee /etc/zypp/repos.d/desktop-plus.repo
+```
+
+Update the package list and install:
+
+```bash
+sudo zypper refresh
+sudo zypper install -y desktop-plus
+```
+
+---
+
+</details>
+
+
+### Arch Linux · EndeavourOS · Garuda Linux · Manjaro (AUR)
+
+<details>
+<summary>Click to expand</summary>
+<br>
+
+Simply install `desktop-plus-bin` from the AUR using your preferred AUR helper.
+
+```sh
+yay -S desktop-plus-bin
+```
+
+You can also build from source by installing `desktop-plus` or `desktop-plus-git` from the AUR.
+
+> A keyring (such as `gnome-keyring` or KWallet) is required, and its daemon must be launched either at login or when the X server / Wayland compositor is started. Normally this is handled by a display manager, but in other cases following the instructions found on the [Arch Wiki](https://wiki.archlinux.org/index.php/GNOME/Keyring#Using_the_keyring_outside_GNOME) will fix the issue of not being able to save login credentials.
+
+---
+
+</details>
+
+
+### Flatpak (any distro)
+
+<details>
+<summary>Click to expand</summary>
+<br>
+
+Simply install Desktop Plus from [Flathub](https://flathub.org/en/apps/org.desktop_plus.desktop-plus):
+
+```bash
+flatpak install -y flathub org.desktop_plus.desktop-plus
+```
+
+> **NOTE:** Git hooks will run inside the Flatpak sandbox and cannot access programs installed on your system (such as version managers,
+> linters, or other tools your hooks rely on). If your hooks depend on such programs, install a native package instead.
+
+---
+
+</details>
+
+### AppImage (any distro, not recommended)
+
+<details>
+<summary>Click to expand</summary>
+<br>
+
+**IMPORTANT:** I strongly recommend using your distribution's native package (APT, RPM, and AUR packages above) or Flatpak instead of the AppImage, as it requires some manual setup for the sign-in feature to work.  
+If you need to use the AppImage, follow these steps:
+1. Manually [create a `desktop-plus.desktop` entry](https://wiki.archlinux.org/title/Desktop_entries).
+2. Link the MIME type:
+   ```sh
+   xdg-mime default desktop-plus.desktop x-scheme-handler/x-github-desktop-auth
+   ```
+
+- *Desktop notifications* require `libnotify` to be installed on your system. Some desktops already pull it in, but others (like KDE Plasma) don't include it by default.  
+  If you are on Debian, Ubuntu, or similar distributions, the package is called `libnotify4`. In other distros it's called `libnotify`.
+
+#### Option 1: Using ["AM"/"AppMan"](https://github.com/ivan-hc/AM)
+
+```bash
+# If using "AM":
+am install github-desktop-plus
+# If using "AppMan":
+appman install github-desktop-plus
+```
+
+> **Note:** The AM/AppMan package is unofficial. Use at your own risk.
+
+#### Option 2: Manual download (Not recommended)
+
+Download the AppImage from the [releases page](https://github.com/desktop-plus/desktop-plus/releases/latest):
+
+| **64-bit x86** | **64-bit ARM** |
+| --- | --- |
+| `-linux-x86_64.AppImage` | `-linux-arm64.AppImage` |
+
+Then, make it executable:
+
+```bash
+chmod +x DesktopPlus-*-linux-*.AppImage
+```
+
+Finally, double-click the .AppImage file to run it.
+
+---
+
+</details>
+
+## Common issues 🛠️
+
+Before opening a new issue, please check the [Known Issues](docs/known-issues.md) document for common issues and their workarounds.
+
+## Command Line Interface 💻
+
+Desktop Plus includes a CLI (`desktop-plus-cli`) for opening and cloning repositories from the terminal. See the [CLI documentation](docs/cli.md) for usage details and instructions on creating a shorter alias.
+
+## Running the app locally 🏗️
+
+### From the terminal
+
+```bash
+npm install        # Install dependencies
+npm run build:dev  # Initial build
+npm start          # Start the app for development and watch for changes
+```
+
+- It's normal for the app to take a while to start up, especially the first time.
+
+- While starting up, this error is normal: `UnhandledPromiseRejectionWarning: Error: Invalid header: Does not start with Cr24`
+
+- You don't need to restart the app to apply changes. Just reload the window (`Ctrl + Alt + R` / `Cmd + Alt + R`).
+- Changes to the code inside `main-process` do require a full rebuild. Stop the app and run `npm run build:dev` again.
+
+- [Read this document](docs/contributing/setup.md) for more information on how to set up your development environment.
+
+### From VSCode
+
+The first time you open the project, install the dependencies by running:
+```bash
+npm install
+```
+
+Then, you can simply build and run the app by pressing `F5`.  
+Breakpoints should be set in the developer tools, not the VSCode editor.
+
+### Running tests
+
+I recommend running the tests in a Docker container for reproducibility and to avoid conflicts with your git configuration.  
+After installing the dependencies with `npm`, make sure you have Docker installed and run:
+
+```bash
+npm run test:docker
+```
+
+## Why this fork?
+
+First, because [shiftkey's fork](https://github.com/shiftkey/desktop) is currently unmaintained (the last commit was in February 2025), so all Linux users are no longer getting the latest features and fixes from the official GitHub Desktop repository.
+
+Secondly, I think the official GitHub Desktop app is very slow in terms of updates and lacks some advanced features that I'd like. This fork has low code quality requirements compared to the official repo, so I (and hopefully you as well) can add features and improvements quickly.  
+This fork also focuses on integrating nicely with Bitbucket, since I use it for work and haven't found a good Linux GUI client for it.
+
+Keep in mind that this version is not endorsed by GitHub, and it's aimed at power users with technical knowledge. If you're looking for a polished and stable product, I recommend using the official GitHub Desktop app instead.
+
+## Acknowledgments 🙏
+
+Free code signing on Windows provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org). See the [Code signing policy](docs/technical/code-signing-policy.md) for more information.
+
+Application icon adapted from [`git-branch-plus`](https://lucide.dev/icons/git-branch-plus) by [Lucide](https://lucide.dev), [ISC license](https://github.com/lucide-icons/lucide/blob/main/LICENSE).

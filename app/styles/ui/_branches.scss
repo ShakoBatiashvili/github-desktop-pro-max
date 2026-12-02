@@ -180,6 +180,24 @@
       flex-shrink: 0;
     }
 
+    &.local-only {
+      color: var(--unpushed-branch-color);
+      .name {
+        font-weight: var(--font-weight-semibold);
+      }
+    }
+
+    &.disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+
+      .icon,
+      .name,
+      .description {
+        pointer-events: none;
+      }
+    }
+
     .name {
       flex-grow: 2;
       @include ellipsis;

@@ -19,6 +19,7 @@ import {
 
 const repository = new GitHubRepository(
   'desktop',
+  'github',
   new Owner('desktop', 'https://api.github.com', 1),
   1
 )
@@ -135,7 +136,12 @@ describe('CIStatus', () => {
       repository,
       false,
       null,
+      null,
+      null,
+      null,
+      null,
       {},
+      null,
       false,
       undefined,
       undefined,

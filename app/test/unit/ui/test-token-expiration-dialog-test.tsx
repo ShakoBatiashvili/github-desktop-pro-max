@@ -11,6 +11,7 @@ const now = 1_800_000_000_000
 const account = new Account(
   'octocat',
   'https://api.github.com',
+  'dotcom',
   'private-access-token',
   [],
   '',
@@ -253,6 +254,7 @@ describe('TestTokenExpirationDialog', () => {
     const enterprise = new Account(
       'mona',
       'https://enterprise.example.com/api/v3',
+      'enterprise',
       'other-token',
       [],
       '',

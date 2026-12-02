@@ -51,6 +51,17 @@ function asErrorWithCode(error: Error): IErrorWithCode | null {
 }
 
 /**
+ * Whether the error comes from pushing to a remote other than the one tracked
+ * by the current branch.
+ */
+function isPushToTargetRemote(error: ErrorWithMetadata): boolean {
+  const { retryAction } = error.metadata
+  return (
+    retryAction?.type === RetryActionType.Push && 'pushTarget' in retryAction
+  )
+}
+
+/**
  * Cast the error to an error with metadata if possible. Otherwise return null.
  */
 function asErrorWithMetadata(error: Error): ErrorWithMetadata | null {
@@ -188,6 +199,11 @@ export async function pushNeedsPullHandler(
     return error
   }
 
+  // Pulling would integrate the tracked remote branch, not the pushed one
+  if (isPushToTargetRemote(e)) {
+    return error
+  }
+
   const gitError = asGitError(e.underlyingError)
   if (!gitError) {
     return error
@@ -276,6 +292,48 @@ export async function mergeConflictHandler(
     currentBranch,
     theirBranch
   )
+
+  return null
+}
+
+/**
+ * Handler for when a pull fails because the current branch's remote branch no
+ * longer exists (e.g. it was deleted or renamed on the remote). Directs the
+ * user to a dialog offering to switch to the default branch and retry, instead
+ * of the generic Git error dialog. This is especially helpful for the "Pull
+ * all" action where recovering from each affected repository manually is
+ * tedious.
+ */
+export async function pullBranchDeletedHandler(
+  error: Error,
+  dispatcher: Dispatcher
+): Promise<Error | null> {
+  const e = asErrorWithMetadata(error)
+  if (!e) {
+    return error
+  }
+
+  const gitError = asGitError(e.underlyingError)
+  if (gitError?.result.gitError !== DugiteError.NoExistingRemoteBranch) {
+    return error
+  }
+
+  const { repository, gitContext } = e.metadata
+  if (!(repository instanceof Repository)) {
+    return error
+  }
+
+  // Only handle this for pull operations. The same Git error can surface from
+  // other operations (e.g. push) where switching branches is not the fix.
+  if (gitContext == null || gitContext.kind !== 'pull') {
+    return error
+  }
+
+  dispatcher.showPopup({
+    type: PopupType.PullBranchDeleted,
+    repository,
+    branchName: gitContext.currentBranch,
+  })
 
   return null
 }
@@ -395,6 +453,11 @@ export async function refusedWorkflowUpdate(
     return error
   }
 
+  // The dialog retries with a regular push to the tracked remote
+  if (isPushToTargetRemote(e)) {
+    return error
+  }
+
   const gitError = asGitError(e.underlyingError)
   if (!gitError) {
     return error
@@ -509,6 +572,11 @@ export async function insufficientGitHubRepoPermissions(
   }
 
   if (retryAction === undefined || retryAction.type !== RetryActionType.Push) {
+    return error
+  }
+
+  // The fork would be created for the repository's default remote instead
+  if (isPushToTargetRemote(e)) {
     return error
   }
 

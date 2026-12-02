@@ -85,9 +85,7 @@ async function deserialize<T>(response: Response): Promise<T> {
  */
 export function getAbsoluteUrl(endpoint: string, path: string): string {
   let relativePath = path[0] === '/' ? path.substring(1) : path
-  if (relativePath.startsWith('api/v3/')) {
-    relativePath = relativePath.substring(7)
-  }
+  relativePath = relativePath.replace(/^api\/v\d+\//, '')
 
   // Our API endpoints are a bit sloppy in that they don't typically
   // include the trailing slash (i.e. we use https://api.github.com for
@@ -189,10 +187,17 @@ export async function parsedResponse<T>(response: Response): Promise<T> {
  */
 export function urlWithQueryString(
   url: string,
-  params: { [key: string]: string }
+  params: { [key: string]: string | string[] }
 ): string {
   const qs = Object.keys(params)
-    .map(key => `${key}=${encodeURIComponent(params[key])}`)
+    .flatMap(key => {
+      const value = params[key]
+      if (Array.isArray(value)) {
+        return value.map(v => `${key}=${encodeURIComponent(v)}`)
+      } else {
+        return `${key}=${encodeURIComponent(value)}`
+      }
+    })
     .join('&')
 
   if (!qs.length) {

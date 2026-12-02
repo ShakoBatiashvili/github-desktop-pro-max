@@ -7,6 +7,7 @@ import { mockNotification } from '../helpers/mock-notification'
 import { StatsStore } from '../../src/lib/stats'
 import { TestActivityMonitor } from '../helpers/test-activity-monitor'
 import { fakePost } from '../fake-stats-post'
+import { ENABLE_TELEMETRY } from '../../src/lib/telemetry-flag'
 import { TokenRefreshEvent } from '../../src/lib/credential-sessions'
 import { TokenRefreshFailureKind } from '../../src/lib/oauth-token'
 import { IDailyMeasures } from '../../src/lib/stats/stats-database'
@@ -448,6 +449,10 @@ describe('StatsStore', () => {
         ? 'null after lookup failure'
         : 'false for denied permission'
     } to the new endpoint`, async t => {
+      if (!ENABLE_TELEMETRY) {
+        return t.skip('Telemetry is disabled in this fork')
+      }
+
       statsDb = await createStatsDb()
       localStorage.setItem('has-sent-stats-opt-in-ping', '1')
       mockNotification(t, {
@@ -501,6 +506,10 @@ describe('StatsStore', () => {
     })
   }
   it('posts structured stats to the new endpoint by default', async t => {
+    if (!ENABLE_TELEMETRY) {
+      return t.skip('Telemetry is disabled in this fork')
+    }
+
     statsDb = await createStatsDb()
     const activityMonitor = new TestActivityMonitor()
     let requestUrl: string | undefined
@@ -570,6 +579,10 @@ describe('StatsStore', () => {
   })
 
   it('posts structured opt-in pings to the new endpoint', async t => {
+    if (!ENABLE_TELEMETRY) {
+      return t.skip('Telemetry is disabled in this fork')
+    }
+
     statsDb = await createStatsDb()
     const activityMonitor = new TestActivityMonitor()
     let requestBody: string | undefined

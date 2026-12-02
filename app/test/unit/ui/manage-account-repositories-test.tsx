@@ -25,8 +25,8 @@ import {
 
 const dotCom = 'https://api.github.com'
 const enterprise = 'https://enterprise.example.com/api/v3'
-const alice = new Account('alice', dotCom, 'token', [], '', 1, '')
-const bob = new Account('bob', dotCom, 'token', [], '', 2, '')
+const alice = new Account('alice', dotCom, 'dotcom', 'token', [], '', 1, '')
+const bob = new Account('bob', dotCom, 'dotcom', 'token', [], '', 2, '')
 
 function createRepository(
   id: number,
@@ -37,10 +37,15 @@ function createRepository(
   return new Repository(
     `/repos/${name}`,
     id,
-    new GitHubRepository(name, new Owner('owner', endpoint, 1), id),
+    new GitHubRepository(name, 'github', new Owner('owner', endpoint, 1), id),
     false,
     null,
+    null,
+    null,
+    null,
+    null,
     {},
+    null,
     false,
     undefined,
     undefined,

@@ -63,6 +63,7 @@ it('acquires refreshable credentials before creating a Copilot runtime session',
   const account = new Account(
     'octocat',
     'https://api.github.com',
+    'dotcom',
     'test-access',
     [],
     '',
@@ -90,7 +91,7 @@ it('acquires refreshable credentials before creating a Copilot runtime session',
         gitHubTokenProvider: tokenProvider,
         onPermissionRequest: async () => ({ kind: 'reject' }),
       }),
-      /Unable to renew your GitHub session/
+      /Unable to renew your session/
     )
     assert.strictEqual(tokenProvider.mock.callCount(), 1)
     assert.strictEqual(
@@ -125,6 +126,7 @@ it('passes a fractional Desktop token lifetime through native runtime validation
   const account = new Account(
     'octocat',
     'https://api.github.com',
+    'dotcom',
     'test-access',
     [],
     '',

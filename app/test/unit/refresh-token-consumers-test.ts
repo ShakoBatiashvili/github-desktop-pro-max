@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { Account } from '../../src/models/account'
+import { deriveApiType } from '../../src/lib/api'
 import { AccountsStore } from '../../src/lib/stores/accounts-store'
 import { AccountRequiresSignInError } from '../../src/lib/credential-sessions'
 import { createCopilotTokenProvider } from '../../src/lib/stores/copilot-store'
@@ -26,6 +27,7 @@ import { InMemoryStore, AsyncInMemoryStore } from '../helpers/stores'
 const account = new Account(
   'octocat',
   'https://api.github.com',
+  'dotcom',
   'old-access',
   [],
   '',
@@ -60,6 +62,38 @@ async function setup(
   return { store, renewals: () => renewals }
 }
 
+const other = new Account(
+  'hubot',
+  account.endpoint,
+  'dotcom',
+  'other-access',
+  [],
+  '',
+  2,
+  'Hubot'
+)
+
+/** Sign in `account` with an expiring credential and `other` on the same host. */
+async function setupLogins(
+  otherCredential: IOAuthToken = { accessToken: other.token }
+) {
+  const store = new AccountsStore(
+    new InMemoryStore(),
+    new AsyncInMemoryStore(),
+    async (_endpoint, refreshToken) =>
+      refreshToken === 'old-refresh'
+        ? renewed()
+        : { ...renewed(), accessToken: 'other-new-access' }
+  )
+  await store.addAccount(account, {
+    accessToken: account.token,
+    refreshToken: 'old-refresh',
+    expiresAt: Date.now(),
+  })
+  await store.addAccount(other, otherCredential)
+  return store
+}
+
 const repositoryPath = '/repository'
 
 class TestRepositoriesStore extends RepositoriesStore {
@@ -70,12 +104,18 @@ class TestRepositoriesStore extends RepositoriesStore {
         1,
         new GitHubRepository(
           'repository',
+          'github',
           new Owner('octocat', account.endpoint, 1),
           1
         ),
         false,
         null,
+        null,
+        null,
+        null,
+        null,
         {},
+        null,
         false,
         undefined,
         undefined,
@@ -219,6 +259,7 @@ describe('Refreshing Copilot session credentials', () => {
       const hostedAccount = new Account(
         account.login,
         endpoint,
+        deriveApiType(endpoint),
         account.token,
         [],
         '',
@@ -552,5 +593,40 @@ describe('Refreshing Copilot session credentials', () => {
       async () => provider({ host: 'github.com', reason: 'initial' }),
       /sign in again/
     )
+  })
+
+  it('binds each login on the host to its own Copilot session', async () => {
+    const store = await setupLogins({
+      accessToken: other.token,
+      refreshToken: 'other-refresh',
+      expiresAt: Date.now() + 2 * 60 * 60 * 1000,
+    })
+    const accountProvider = createCopilotTokenProvider(store, account)
+    const otherProvider = createCopilotTokenProvider(store, other)
+    assert.ok(accountProvider && otherProvider)
+
+    const accountResult = await accountProvider({
+      host: 'github.com',
+      reason: 'initial',
+    })
+    const otherResult = await otherProvider({
+      host: 'github.com',
+      reason: 'initial',
+    })
+    assert.ok(accountResult.kind === 'token' && otherResult.kind === 'token')
+    assert.equal(accountResult.accessToken, 'new-access')
+    assert.equal(otherResult.accessToken, other.token)
+
+    await store.removeAccount(account)
+    await assert.rejects(
+      async () => accountProvider({ host: 'github.com', reason: 'refresh' }),
+      /sign in again/
+    )
+    const afterSignOut = await otherProvider({
+      host: 'github.com',
+      reason: 'refresh',
+    })
+    assert.ok(afterSignOut.kind === 'token')
+    assert.equal(afterSignOut.accessToken, other.token)
   })
 })

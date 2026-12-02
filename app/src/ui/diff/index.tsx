@@ -73,6 +73,18 @@ interface IDiffProps {
   /** Whether we should display side by side diffs. */
   readonly showSideBySideDiff: boolean
 
+  /** Whether we should display the diff minimap. */
+  readonly showDiffMinimap: boolean
+
+  /** Whether text diff lines should wrap within the viewport. */
+  readonly wrapDiffLines: boolean
+
+  /** Whether contextual gaps should be expanded to show the whole file. */
+  readonly showWholeFile?: boolean
+
+  /** Called when the whole-file diff mode changes. */
+  readonly onShowWholeFileChanged?: (showWholeFile: boolean) => void
+
   /** Whether we should show a confirmation dialog when the user discards changes */
   readonly askForConfirmationOnDiscardChanges?: boolean
 
@@ -146,6 +158,10 @@ export class Diff extends React.Component<IDiffProps, IDiffState> {
   }
 
   private renderImage(imageDiff: IImageDiff) {
+    const renderCodeDiff = imageDiff.textDiff
+      ? this.renderTextFn({ kind: DiffType.Text, ...imageDiff.textDiff })
+      : undefined
+
     if (imageDiff.current && imageDiff.previous) {
       return (
         <ModifiedImageDiff
@@ -153,6 +169,7 @@ export class Diff extends React.Component<IDiffProps, IDiffState> {
           diffType={this.props.imageDiffType}
           current={imageDiff.current}
           previous={imageDiff.previous}
+          renderCodeDiff={renderCodeDiff}
         />
       )
     }
@@ -162,14 +179,24 @@ export class Diff extends React.Component<IDiffProps, IDiffState> {
       (this.props.file.status.kind === AppFileStatusKind.New ||
         this.props.file.status.kind === AppFileStatusKind.Untracked)
     ) {
-      return <NewImageDiff current={imageDiff.current} />
+      return (
+        <NewImageDiff
+          current={imageDiff.current}
+          renderCodeDiff={renderCodeDiff}
+        />
+      )
     }
 
     if (
       imageDiff.previous &&
       this.props.file.status.kind === AppFileStatusKind.Deleted
     ) {
-      return <DeletedImageDiff previous={imageDiff.previous} />
+      return (
+        <DeletedImageDiff
+          previous={imageDiff.previous}
+          renderCodeDiff={renderCodeDiff}
+        />
+      )
     }
 
     return null
@@ -219,6 +246,17 @@ export class Diff extends React.Component<IDiffProps, IDiffState> {
   private renderText(diff: ITextDiff) {
     if (diff.hunks.length === 0) {
       if (
+        this.props.showWholeFile &&
+        this.props.fileContents !== null &&
+        this.props.fileContents.canBeExpanded &&
+        this.props.fileContents.newContents.length > 0
+      ) {
+        // Whole-file mode can still render a useful context view even when the
+        // active filter removes every visible hunk.
+        return this.renderTextDiff(diff)
+      }
+
+      if (
         this.props.file.status.kind === AppFileStatusKind.New ||
         this.props.file.status.kind === AppFileStatusKind.Untracked
       ) {
@@ -263,6 +301,10 @@ export class Diff extends React.Component<IDiffProps, IDiffState> {
     return this.renderTextDiff(diff)
   }
 
+  private renderTextFn(diff: ITextDiff) {
+    return () => this.renderTextDiff(diff)
+  }
+
   private renderSubmoduleDiff(diff: ISubmoduleDiff) {
     return (
       <SubmoduleDiff
@@ -291,6 +333,10 @@ export class Diff extends React.Component<IDiffProps, IDiffState> {
         fileContents={this.props.fileContents}
         hideWhitespaceInDiff={this.props.hideWhitespaceInDiff}
         showSideBySideDiff={this.props.showSideBySideDiff}
+        showDiffMinimap={this.props.showDiffMinimap}
+        wrapDiffLines={this.props.wrapDiffLines}
+        showWholeFile={this.props.showWholeFile}
+        onShowWholeFileChanged={this.props.onShowWholeFileChanged}
         onIncludeChanged={this.props.onIncludeChanged}
         onDiscardChanges={this.props.onDiscardChanges}
         askForConfirmationOnDiscardChanges={

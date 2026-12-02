@@ -7,6 +7,7 @@ import {
 import { enableCopilotAssistedCommit } from '../../lib/feature-flag'
 import {
   DefaultCopilotModel,
+  DisabledCopilotModel,
   type CopilotFeature,
   type CopilotModelSelections,
   type CopilotQuotaSnapshots,
@@ -100,7 +101,16 @@ export class CopilotUserSettings extends React.Component<ICopilotUserSettingsPro
     }
 
     if (!hasCopilotModelPickerItems(copilotModels, byokProviders)) {
-      return <p>No Copilot models available.</p>
+      return (
+        <>
+          <p>No Copilot models available.</p>
+          {this.props.showBYOKSettings && (
+            <LinkButton onClick={this.props.onConfigureCustomProviders}>
+              Configure custom providers…
+            </LinkButton>
+          )}
+        </>
+      )
     }
 
     return (
@@ -231,6 +241,10 @@ export class CopilotUserSettings extends React.Component<ICopilotUserSettingsPro
     byokProviders: ReadonlyArray<IBYOKProvider>,
     raw: string | null
   ): string {
+    if (raw === DisabledCopilotModel) {
+      return DisabledCopilotModel
+    }
+
     if (raw !== null) {
       const key = parseModelKey(raw)
       if (key.kind === 'byok') {

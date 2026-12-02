@@ -29,8 +29,11 @@ import { TooltipTarget } from '../lib/tooltip'
 import { BranchType, Branch } from '../../models/branch'
 import { PopupType } from '../../models/popup'
 import { generateBranchContextMenuItems } from '../branches/branch-list-item-context-menu'
+import { isLocalOnlyBranch } from '../branches/group-branches'
 import { showContextualMenu } from '../../lib/menu-item'
 import { Emoji } from '../../lib/emoji'
+import { BranchSortOrder } from '../../models/branch-sort-order'
+import { WorktreeEntry } from '../../models/worktree'
 
 interface IBranchDropdownProps {
   readonly dispatcher: Dispatcher
@@ -46,6 +49,8 @@ interface IBranchDropdownProps {
 
   /** Whether or not the branch dropdown is currently open */
   readonly isOpen: boolean
+
+  readonly branchSortOrder: BranchSortOrder
 
   /**
    * An event handler for when the drop down is opened, or closed, by a pointer
@@ -119,9 +124,13 @@ export class BranchDropdown extends React.Component<IBranchDropdownProps> {
         pullRequests={this.props.pullRequests}
         currentPullRequest={this.props.currentPullRequest}
         isLoadingPullRequests={this.props.isLoadingPullRequests}
+        branchSortOrder={this.props.branchSortOrder}
         emoji={this.props.emoji}
         onDeleteBranch={this.onDeleteBranch}
+        onDeleteUnusedLocalBranches={this.onDeleteUnusedLocalBranches}
+        onPullSingleBranch={this.onPullSingleBranch}
         onRenameBranch={this.onRenameBranch}
+        onSetAsDefaultBranch={this.onSetAsDefaultBranch}
         onCheckoutInNewWorktree={this.onCheckoutInNewWorktree}
         onCheckoutPRInNewWorktree={this.onCheckoutPRInNewWorktree}
         underlineLinks={this.props.underlineLinks}
@@ -305,6 +314,7 @@ export class BranchDropdown extends React.Component<IBranchDropdownProps> {
 
     const items = generateBranchContextMenuItems({
       branch,
+      gitHubRepository: this.props.repository.gitHubRepository,
       onRenameBranch: this.onRenameBranch,
       onViewBranchOnGitHub:
         isRepositoryWithGitHubRepository(this.props.repository) &&
@@ -314,10 +324,28 @@ export class BranchDropdown extends React.Component<IBranchDropdownProps> {
       onViewPullRequestOnGitHub: this.props.currentPullRequest
         ? this.onViewPullRequestOnGithub
         : undefined,
+      onSetAsDefaultBranch:
+        branch.nameWithoutRemote === this.props.repository.defaultBranch
+          ? undefined
+          : this.onSetAsDefaultBranch,
+      onDuplicateBranch: this.onDuplicateBranch,
       onDeleteBranch: this.onDeleteBranch,
     })
 
+    items.push({ type: 'separator' })
+    items.push({
+      label: __DARWIN__ ? 'Manage Remotes…' : 'Manage remotes…',
+      action: this.onManageRemotes,
+    })
+
     showContextualMenu(items)
+  }
+
+  private onManageRemotes = () => {
+    this.props.dispatcher.showPopup({
+      type: PopupType.ManageRemotes,
+      repository: this.props.repository,
+    })
   }
 
   private getBranchWithName(branchName: string): Branch | undefined {
@@ -348,19 +376,21 @@ export class BranchDropdown extends React.Component<IBranchDropdownProps> {
       return
     }
 
-    if (!gitHubRepository || gitHubRepository.htmlURL === null) {
+    if (!gitHubRepository?.htmlURL || !tip.branch.upstreamWithoutRemote) {
       return
     }
 
-    if (!tip.branch.upstreamWithoutRemote) {
-      return
-    }
-
-    const url = `${gitHubRepository.htmlURL}/tree/${encodeURIComponent(
+    const encodedBranchName = encodeURIComponent(
       tip.branch.upstreamWithoutRemote
-    )}`
-
-    this.props.dispatcher.openInBrowser(url)
+    )
+    const VIEW_BRANCH_URL = {
+      github: `${gitHubRepository.htmlURL}/tree/${encodedBranchName}`,
+      bitbucket: `${gitHubRepository.htmlURL}/src/${encodedBranchName}`,
+      gitlab: `${gitHubRepository.htmlURL}/-/tree/${encodedBranchName}`,
+      forgejo: `${gitHubRepository.htmlURL}/src/branch/${encodedBranchName}`,
+      gitea: `${gitHubRepository.htmlURL}/src/branch/${encodedBranchName}`,
+    }
+    this.props.dispatcher.openInBrowser(VIEW_BRANCH_URL[gitHubRepository.type])
   }
 
   private onViewPullRequestOnGithub = () => {
@@ -371,6 +401,22 @@ export class BranchDropdown extends React.Component<IBranchDropdownProps> {
     }
 
     this.props.dispatcher.showPullRequestByPR(pr)
+  }
+
+  private onDuplicateBranch = (branch: Branch) => {
+    this.props.dispatcher.closeFoldout(FoldoutType.Branch)
+    this.props.dispatcher.showPopup({
+      type: PopupType.CreateBranch,
+      repository: this.props.repository,
+      baseBranch: branch,
+    })
+  }
+
+  private onSetAsDefaultBranch = (branchName: string) => {
+    this.props.dispatcher.updateRepositoryDefaultBranch(
+      this.props.repository,
+      branchName
+    )
   }
 
   private onDeleteBranch = async (branchName: string) => {
@@ -402,6 +448,44 @@ export class BranchDropdown extends React.Component<IBranchDropdownProps> {
     })
   }
 
+  private onDeleteUnusedLocalBranches = () => {
+    const { dispatcher, repository, repositoryState } = this.props
+    const { allBranches } = repositoryState.branchesState
+    const worktrees = repositoryState.worktrees
+
+    const branches = allBranches.filter(
+      branch =>
+        isLocalOnlyBranch(branch) &&
+        this.findWorktreeForBranch(branch.name, worktrees) === null
+    )
+
+    if (branches.length === 0) {
+      return
+    }
+
+    dispatcher.showPopup({
+      type: PopupType.DeleteUnusedLocalBranches,
+      repository,
+      branches,
+    })
+  }
+
+  private findWorktreeForBranch(
+    branchName: string,
+    worktrees: ReadonlyArray<WorktreeEntry>
+  ): WorktreeEntry | null {
+    for (const worktree of worktrees) {
+      if (worktree.branch === null) {
+        continue
+      }
+      const wtBranchName = worktree.branch.replace(/^refs\/heads\//, '')
+      if (wtBranchName === branchName) {
+        return worktree
+      }
+    }
+    return null
+  }
+
   private onCheckoutInNewWorktree = (branch: Branch) => {
     this.props.dispatcher.closeFoldout(FoldoutType.Branch)
     this.props.dispatcher.showPopup({
@@ -420,6 +504,28 @@ export class BranchDropdown extends React.Component<IBranchDropdownProps> {
       initialBranchName: pullRequest.head.ref,
       initialWorktreeName: `${this.props.repository.name}-${pullRequest.pullRequestNumber}`,
     })
+  }
+
+  private onPullSingleBranch = async (branchName: string) => {
+    try {
+      const tip = this.props.repositoryState.branchesState.tip
+      const currentBranch = tip.kind === TipState.Valid ? tip.branch : null
+      const selectedBranch = this.getBranchWithName(branchName)
+      if (!selectedBranch) {
+        return
+      }
+
+      if (selectedBranch.ref === currentBranch?.ref) {
+        await this.props.dispatcher.pull(this.props.repository)
+      } else {
+        await this.props.dispatcher.fastForwardBranch(
+          this.props.repository,
+          selectedBranch
+        )
+      }
+    } catch (error) {
+      this.props.dispatcher.postError(error)
+    }
   }
 
   private onBadgeClick = () => {

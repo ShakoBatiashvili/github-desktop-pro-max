@@ -1,6 +1,7 @@
 import { RowIndexPath } from '../ui/lib/list/list-row-index-path'
 import { Commit } from './commit'
 import { GitHubRepository } from './github-repository'
+import { Branch } from './branch'
 
 /**
  * This is a type is used in conjunction with the drag and drop manager to
@@ -9,15 +10,23 @@ import { GitHubRepository } from './github-repository'
  * Thus, using a `|` here would allow us to specify multiple types of data that
  * can be dragged.
  */
-export type DragData = CommitDragData
+export type DragData = CommitDragData | RepositoryGroupDragData
 
 export type CommitDragData = {
   type: DragType.Commit
   commits: ReadonlyArray<Commit>
+  sourceBranch?: Branch
+}
+
+/** A repository group being moved to a different position in the list */
+export type RepositoryGroupDragData = {
+  type: DragType.RepositoryGroup
+  groupKey: string
 }
 
 export enum DragType {
   Commit,
+  RepositoryGroup,
 }
 
 export type DragElement = {

@@ -23,6 +23,7 @@ import { Button } from '../lib/button'
 import { BranchList } from './branch-list'
 import { PullRequestList } from './pull-request-list'
 import { IBranchListItem } from './group-branches'
+import { BranchSortOrder } from '../../models/branch-sort-order'
 import {
   getDefaultAriaLabelForBranch,
   renderDefaultBranch,
@@ -45,11 +46,16 @@ interface IBranchesContainerProps {
   readonly recentBranches: ReadonlyArray<Branch>
   readonly pullRequests: ReadonlyArray<PullRequest>
   readonly onRenameBranch: (branchName: string) => void
+  readonly onSetAsDefaultBranch: (branchName: string) => void
   readonly onDeleteBranch: (branchName: string) => void
+  readonly onDeleteUnusedLocalBranches: () => void
   readonly onCheckoutInNewWorktree?: (branch: Branch) => void
 
   /** Optional callback to checkout a PR in a new worktree */
   readonly onCheckoutPRInNewWorktree?: (pullRequest: PullRequest) => void
+  readonly onPullSingleBranch: (branchName: string) => void
+
+  readonly branchSortOrder: BranchSortOrder
 
   /** The pull request associated with the current branch. */
   readonly currentPullRequest: PullRequest | null
@@ -174,12 +180,13 @@ export class BranchesContainer extends React.Component<
     return (
       <Row className="merge-button-row">
         <Button
-          className="merge-button"
+          className="merge-button button-with-icon"
           onClick={this.onMergeClick}
           tooltip={`Choose a branch to merge into ${currentBranch.name}`}
         >
           <Octicon className="icon" symbol={octicons.gitMerge} />
-          Choose a branch to merge into <strong>{currentBranch.name}</strong>
+          <span>Choose a branch to merge into</span>
+          <strong>{currentBranch.name}</strong>
         </Button>
       </Row>
     )
@@ -272,6 +279,7 @@ export class BranchesContainer extends React.Component<
             currentBranch={this.props.currentBranch}
             allBranches={this.props.allBranches}
             recentBranches={this.props.recentBranches}
+            branchSortOrder={this.props.branchSortOrder}
             onItemClick={this.onBranchItemClick}
             filterText={this.state.branchFilterText}
             onFilterTextChanged={this.onBranchFilterTextChanged}
@@ -286,7 +294,11 @@ export class BranchesContainer extends React.Component<
             )}
             renderPreList={this.renderPreList}
             onRenameBranch={this.props.onRenameBranch}
+            onSetAsDefaultBranch={this.props.onSetAsDefaultBranch}
+            onDuplicateBranch={this.onDuplicateBranch}
             onDeleteBranch={this.props.onDeleteBranch}
+            onDeleteUnusedLocalBranches={this.props.onDeleteUnusedLocalBranches}
+            onPullSingleBranch={this.props.onPullSingleBranch}
             onCheckoutInNewWorktree={this.props.onCheckoutInNewWorktree}
           />
         )
@@ -446,6 +458,17 @@ export class BranchesContainer extends React.Component<
     this.onCreateBranchWithName('')
   }
 
+  private onDuplicateBranch = (branch: Branch) => {
+    const { repository, dispatcher } = this.props
+
+    dispatcher.closeFoldout(FoldoutType.Branch)
+    dispatcher.showPopup({
+      type: PopupType.CreateBranch,
+      repository,
+      baseBranch: branch,
+    })
+  }
+
   private onPullRequestSelectionChanged = (
     selectedPullRequest: PullRequest | null
   ) => {
@@ -481,8 +504,12 @@ export class BranchesContainer extends React.Component<
   }
 
   private onDropOntoCurrentBranch = () => {
-    if (dragAndDropManager.isDragOfType(DragType.Commit)) {
-      this.props.dispatcher.incrementMetric('dragStartedAndCanceledCount')
+    const { currentBranch } = this.props
+    if (dragAndDropManager.isDragOfType(DragType.Commit) && currentBranch) {
+      this.props.dispatcher.startCherryPickWithBranch(
+        this.props.repository,
+        currentBranch
+      )
     }
   }
 

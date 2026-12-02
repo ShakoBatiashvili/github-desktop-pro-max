@@ -36,6 +36,7 @@ describe('findAccountForRemoteURL', () => {
     new Account(
       'joan',
       getDotComAPIEndpoint(),
+      'dotcom',
       'deadbeef',
       [],
       '',
@@ -46,6 +47,7 @@ describe('findAccountForRemoteURL', () => {
     new Account(
       'joel',
       getEnterpriseAPIURL('https://github.mycompany.com'),
+      'enterprise',
       'deadbeef',
       [],
       '',

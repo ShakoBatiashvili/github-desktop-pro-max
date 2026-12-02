@@ -212,9 +212,12 @@ describe('assisted commit reader settlement and publication', () => {
     gitStore.performFailableOperation = async () => {
       throw new Error('Synthetic required reader failure')
     }
-    await assert.rejects(gitStore.loadCommitBatch('HEAD', 0), /reader failure/)
+    await assert.rejects(
+      gitStore.loadCommitBatch('HEAD', 0, false),
+      /reader failure/
+    )
     gitStore.performFailableOperation = operation
-    const commits = await gitStore.loadCommitBatch('HEAD', 0)
+    const commits = await gitStore.loadCommitBatch('HEAD', 0, false)
     assert.ok(commits !== null && commits.length === 1)
   })
 

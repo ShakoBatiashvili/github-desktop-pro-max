@@ -6,6 +6,7 @@ import { RepositorySectionTab } from '../../../src/lib/app-state'
 import { ErrorWithMetadata } from '../../../src/lib/error-with-metadata'
 import { CopilotAssistedCommitError } from '../../../src/lib/copilot-assisted-commit'
 import { AheadBehindStore } from '../../../src/lib/stores/ahead-behind-store'
+import { DEFAULT_BRANCH_SORT_ORDER } from '../../../src/models/branch-sort-order'
 import { AssistedCommitRunState } from '../../../src/models/assisted-commit-run'
 import { ImageDiffType } from '../../../src/models/diff'
 import { PopupType } from '../../../src/models/popup'
@@ -64,6 +65,7 @@ describe('assisted commit error details', () => {
           emoji={new Map()}
           sidebarWidth={width}
           commitSummaryWidth={width}
+          commitGraphBranchListWidth={width}
           stashedFilesWidth={width}
           issuesStore={h.stores.issuesStore}
           gitHubUserStore={h.stores.gitHubUserStore}
@@ -97,6 +99,16 @@ describe('assisted commit error details', () => {
           skipCommitHooks={false}
           signOffCommits={false}
           allowEmptyCommit={false}
+          showDiffMinimap={false}
+          wrapDiffLines={false}
+          fileTreeView={false}
+          historyFileTreeView={false}
+          showViewModeSwitches={false}
+          showConventionalCommitBadges={false}
+          showCommitAuthorInfo={false}
+          commitMessageGenerationDisabled={false}
+          branchSortOrder={DEFAULT_BRANCH_SORT_ORDER}
+          showCompareTab={true}
           onUpdateCommitOptions={() => {}}
         />
       )

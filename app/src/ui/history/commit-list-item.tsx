@@ -6,9 +6,12 @@
 /* eslint-disable jsx-a11y/no-static-element-interactions */
 import * as React from 'react'
 import { Commit } from '../../models/commit'
+import { Branch } from '../../models/branch'
 import { GitHubRepository } from '../../models/github-repository'
 import { IAvatarUser, getAvatarUsersForCommit } from '../../models/avatar'
 import { RichText } from '../lib/rich-text'
+import { ConventionalCommitBadge } from '../lib/conventional-commit-badge'
+import { parseConventionalCommit } from '../../lib/conventional-commits'
 import { RelativeTime } from '../relative-time'
 import { CommitAttribution } from '../lib/commit-attribution'
 import { AvatarStack } from '../lib/avatar-stack'
@@ -49,7 +52,13 @@ interface ICommitProps {
   readonly disableSquashing?: boolean
   readonly unpushedIndicatorTitle?: string
   readonly accounts: ReadonlyArray<Account>
+  readonly dragSourceBranch?: Branch
   readonly preferAbsoluteDates: boolean
+  /**
+   * Whether to render a recognised Conventional Commits prefix as a colored
+   * badge instead of plain text.
+   */
+  readonly showConventionalCommitBadges: boolean
 }
 
 interface ICommitListItemState {
@@ -129,6 +138,9 @@ export class CommitListItem extends React.PureComponent<
       ? 'Empty commit message'
       : commit.summary
 
+    const commitClassNames = classNames('commit', {
+      'merge-commit': commit.isMergeCommit,
+    })
     const summaryClassNames = classNames('summary', {
       'empty-summary': hasEmptySummary,
     })
@@ -147,18 +159,13 @@ export class CommitListItem extends React.PureComponent<
         ]}
       >
         <div
-          className="commit"
+          className={commitClassNames}
           onMouseEnter={this.onMouseEnter}
           onMouseLeave={this.onMouseLeave}
           onMouseUp={this.onMouseUp}
         >
           <div className="info">
-            <RichText
-              className={summaryClassNames}
-              emoji={this.props.emoji}
-              text={commitSummary}
-              renderUrlsAsLinks={false}
-            />
+            {this.renderSummary(commitSummary, summaryClassNames)}
             <div className="description">
               <AvatarStack
                 users={this.state.avatarUsers}
@@ -174,6 +181,37 @@ export class CommitListItem extends React.PureComponent<
           {this.renderCommitIndicators()}
         </div>
       </Draggable>
+    )
+  }
+
+  private renderSummary(commitSummary: string, summaryClassNames: string) {
+    const parsed = this.props.showConventionalCommitBadges
+      ? parseConventionalCommit(commitSummary)
+      : null
+
+    const richText = (
+      <RichText
+        className={summaryClassNames}
+        emoji={this.props.emoji}
+        text={parsed === null ? commitSummary : parsed.rightSideText}
+        renderUrlsAsLinks={false}
+      />
+    )
+
+    if (parsed === null) {
+      return richText
+    }
+
+    return (
+      <div className="summary-with-badge">
+        {parsed.leftSideText !== '' && (
+          <span className="conventional-commit-prefix">
+            {parsed.leftSideText}
+          </span>
+        )}
+        <ConventionalCommitBadge parsed={parsed} />
+        {richText}
+      </div>
     )
   }
 
@@ -219,6 +257,7 @@ export class CommitListItem extends React.PureComponent<
     dragAndDropManager.setDragData({
       type: DragType.Commit,
       commits: this.props.selectedCommits,
+      sourceBranch: this.props.dragSourceBranch,
     })
   }
 
@@ -239,11 +278,7 @@ function renderRelativeTime(date: Date, preferAbsoluteDates: boolean) {
   return (
     <>
       {` • `}
-      {preferAbsoluteDates ? (
-        formatDate(date)
-      ) : (
-        <RelativeTime date={date} tooltip={!enableAccessibleListToolTips()} />
-      )}
+      {preferAbsoluteDates ? formatDate(date) : <RelativeTime date={date} />}
     </>
   )
 }

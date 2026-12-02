@@ -9,6 +9,7 @@ import { PopupType } from '../../models/popup'
 import {
   Repository,
   getForkContributionTarget,
+  getUpdateBranchStrategy,
   getRepositoryAccountIdentity,
   isRepositoryWithForkedGitHubRepository,
 } from '../../models/repository'
@@ -19,7 +20,12 @@ import { OkCancelButtonGroup } from '../dialog/ok-cancel-button-group'
 import { ForkSettings } from './fork-settings'
 import { ForkContributionTarget } from '../../models/workflow-preferences'
 import { GitConfigLocation, GitConfig } from './git-config'
-import { getConfigValue, getGlobalConfigValue } from '../../lib/git/config'
+import {
+  getConfigValue,
+  getGlobalConfigValue,
+  getConfigValueWithOrigin,
+  IConfigValueOrigin,
+} from '../../lib/git/config'
 import {
   gitAuthorNameIsValid,
   InvalidGitAuthorNameMessage,
@@ -27,8 +33,17 @@ import {
 import { Account, isSameAccount } from '../../models/account'
 import { Octicon } from '../octicons'
 import * as octicons from '../octicons/octicons.generated'
+import { Integrations } from './integrations'
+import {
+  ICustomIntegration,
+  TargetPathArgument,
+} from '../../lib/custom-integration'
+import { getAvailableEditors } from '../../lib/editors/lookup'
+import { UpdateBranchStrategy } from '../../lib/update-branch-strategy'
+import { EditorOverride } from '../../models/editor-override'
 import { Select } from '../lib/select'
 import { ICommitIdentitySettings } from '../../lib/managed-commit-identity'
+import { Appearance } from './appearance'
 
 interface IRepositorySettingsProps {
   readonly commitIdentitySettings?: ICommitIdentitySettings
@@ -45,17 +60,21 @@ export enum RepositorySettingsTab {
   Remote = 0,
   IgnoredFiles,
   GitConfig,
+  Integrations,
+  Appearance,
   ForkSettings,
 }
 
 interface IRepositorySettingsState {
   readonly selectedTab: RepositorySettingsTab
   readonly remote: IRemote | null
+  readonly defaultBranch: string | undefined
   readonly ignoreText: string | null
   readonly ignoreTextHasChanged: boolean
   readonly disabled: boolean
   readonly saveDisabled: boolean
   readonly gitConfigLocation: GitConfigLocation
+  readonly updateBranchStrategy: UpdateBranchStrategy
   readonly committerName: string
   readonly committerEmail: string
   readonly globalCommitterName: string
@@ -66,7 +85,18 @@ interface IRepositorySettingsState {
   readonly errors?: ReadonlyArray<JSX.Element | string>
   readonly forkContributionTarget: ForkContributionTarget
   readonly isLoadingGitConfig: boolean
+  readonly nameOrigin: IConfigValueOrigin | null
+  readonly emailOrigin: IConfigValueOrigin | null
+  readonly availableEditors: ReadonlyArray<string>
+  readonly useDefaultEditor: boolean
+  readonly selectedExternalEditor: string | null
+  readonly useCustomEditor: boolean
+  readonly customEditor: ICustomIntegration
+  readonly useSystemDefaultProgram: boolean
   readonly selectedLogin?: string | null
+  readonly alias: string
+  readonly iconColor: string | null
+  readonly icon: string | null
 }
 
 export class RepositorySettings extends React.Component<
@@ -80,12 +110,14 @@ export class RepositorySettings extends React.Component<
       selectedTab:
         this.props.initialSelectedTab || RepositorySettingsTab.Remote,
       remote: props.remote,
+      defaultBranch: props.repository.defaultBranch ?? undefined,
       ignoreText: null,
       ignoreTextHasChanged: false,
       disabled: false,
       forkContributionTarget: getForkContributionTarget(props.repository),
       saveDisabled: false,
       gitConfigLocation: GitConfigLocation.Global,
+      updateBranchStrategy: getUpdateBranchStrategy(props.repository),
       committerName: '',
       committerEmail: '',
       globalCommitterName: '',
@@ -94,6 +126,23 @@ export class RepositorySettings extends React.Component<
       initialCommitterName: null,
       initialCommitterEmail: null,
       isLoadingGitConfig: true,
+      nameOrigin: null,
+      emailOrigin: null,
+      availableEditors: [],
+      useDefaultEditor: !props.repository.customEditorOverride,
+      selectedExternalEditor:
+        props.repository.customEditorOverride?.selectedExternalEditor ?? null,
+      useCustomEditor:
+        props.repository.customEditorOverride?.useCustomEditor || false,
+      customEditor: props.repository.customEditorOverride?.customEditor ?? {
+        path: '',
+        arguments: TargetPathArgument,
+      },
+      useSystemDefaultProgram:
+        props.repository.customEditorOverride?.useSystemDefaultProgram ?? false,
+      alias: props.repository.alias ?? '',
+      iconColor: props.repository.iconColor,
+      icon: props.repository.icon,
     }
   }
 
@@ -119,6 +168,8 @@ export class RepositorySettings extends React.Component<
       'user.email',
       true
     )
+    const editors = await getAvailableEditors()
+    const availableEditors = editors.map(e => e.editor) ?? null
 
     const globalCommitterName = (await getGlobalConfigValue('user.name')) || ''
     const globalCommitterEmail =
@@ -137,16 +188,30 @@ export class RepositorySettings extends React.Component<
       committerEmail = localCommitterEmail ?? ''
     }
 
+    let nameOrigin: IConfigValueOrigin | null = null
+    let emailOrigin: IConfigValueOrigin | null = null
+    try {
+      ;[nameOrigin, emailOrigin] = await Promise.all([
+        getConfigValueWithOrigin(this.props.repository, 'user.name'),
+        getConfigValueWithOrigin(this.props.repository, 'user.email'),
+      ])
+    } catch (e) {
+      log.warn('Failed to get config value origins', e)
+    }
+
     this.setState({
       gitConfigLocation,
       committerName,
       committerEmail,
+      availableEditors,
       globalCommitterName,
       globalCommitterEmail,
       initialGitConfigLocation: gitConfigLocation,
       initialCommitterName: localCommitterName,
       initialCommitterEmail: localCommitterEmail,
       isLoadingGitConfig: false,
+      nameOrigin,
+      emailOrigin,
     })
   }
 
@@ -196,6 +261,14 @@ export class RepositorySettings extends React.Component<
               <Octicon className="icon" symbol={octicons.gitCommit} />
               {__DARWIN__ ? 'Git Config' : 'Git config'}
             </span>
+            <span>
+              <Octicon className="icon" symbol={octicons.person} />
+              Integrations
+            </span>
+            <span>
+              <Octicon className="icon" symbol={octicons.paintbrush} />
+              Appearance
+            </span>
             {showForkSettings && (
               <span>
                 <Octicon className="icon" symbol={octicons.repoForked} />
@@ -226,7 +299,10 @@ export class RepositorySettings extends React.Component<
             {remote ? (
               <Remote
                 remote={remote}
+                repository={this.props.repository}
+                defaultBranch={this.state.defaultBranch}
                 onRemoteUrlChanged={this.onRemoteUrlChanged}
+                onDefaultBranchChanged={this.onDefaultBranchChanged}
               />
             ) : (
               <NoRemote onPublish={this.onPublish} />
@@ -275,7 +351,9 @@ export class RepositorySettings extends React.Component<
             managedCommitIdentity={identity}
             account={this.selectedAccount}
             gitConfigLocation={this.state.gitConfigLocation}
+            updateBranchStrategy={this.state.updateBranchStrategy}
             onGitConfigLocationChanged={this.onGitConfigLocationChanged}
+            onUpdateBranchStrategyChanged={this.onUpdateBranchStrategyChanged}
             name={this.state.committerName}
             email={this.state.committerEmail}
             globalName={this.state.globalCommitterName}
@@ -283,6 +361,43 @@ export class RepositorySettings extends React.Component<
             onNameChanged={this.onCommitterNameChanged}
             onEmailChanged={this.onCommitterEmailChanged}
             isLoadingGitConfig={this.state.isLoadingGitConfig}
+            nameOrigin={this.state.nameOrigin}
+            emailOrigin={this.state.emailOrigin}
+            repositoryPath={this.props.repository.path}
+          />
+        )
+      }
+
+      case RepositorySettingsTab.Integrations: {
+        return (
+          <Integrations
+            useDefaultEditor={this.state.useDefaultEditor}
+            availableEditors={this.state.availableEditors}
+            selectedExternalEditor={this.state.selectedExternalEditor}
+            useCustomEditor={this.state.useCustomEditor}
+            customEditor={this.state.customEditor}
+            onUseDefaultEditorChanged={this.onUseDefaultEditorChanged}
+            onSelectedEditorChanged={this.onSelectedEditorChanged}
+            onUseCustomEditorChanged={this.onUseCustomEditorChanged}
+            onCustomEditorChanged={this.onCustomEditorChanged}
+            useSystemDefaultProgram={this.state.useSystemDefaultProgram}
+            onUseSystemDefaultProgramChanged={
+              this.onUseSystemDefaultProgramChanged
+            }
+          />
+        )
+      }
+
+      case RepositorySettingsTab.Appearance: {
+        return (
+          <Appearance
+            repository={this.props.repository}
+            alias={this.state.alias}
+            iconColor={this.state.iconColor}
+            icon={this.state.icon}
+            onAliasChanged={this.onAliasChanged}
+            onIconColorChanged={this.onIconColorChanged}
+            onIconChanged={this.onIconChanged}
           />
         )
       }
@@ -346,7 +461,7 @@ export class RepositorySettings extends React.Component<
           ))}
         </Select>
         <p className="repository-account-description">
-          The account used for GitHub API requests and HTTPS authentication.
+          The account used for API requests and HTTPS authentication.
           {this.props.commitIdentitySettings?.mode === 'desktop'
             ? ' This also selects the commit identity used by GitHub Desktop.'
             : ' This does not change your Git author name or email.'}
@@ -415,6 +530,24 @@ export class RepositorySettings extends React.Component<
       }
     }
 
+    if (
+      this.state.defaultBranch &&
+      this.state.defaultBranch !== this.props.repository.defaultBranch
+    ) {
+      try {
+        await this.props.dispatcher.updateRepositoryDefaultBranch(
+          repository,
+          this.state.defaultBranch
+        )
+      } catch (e) {
+        log.error(
+          `RepositorySettings: unable to change default branch at ${this.props.repository.path}`,
+          e
+        )
+        errors.push(`Failed changing the default branch: ${e}`)
+      }
+    }
+
     if (this.state.ignoreTextHasChanged && this.state.ignoreText !== null) {
       try {
         await this.props.dispatcher.saveGitIgnore(
@@ -433,13 +566,16 @@ export class RepositorySettings extends React.Component<
     // only update this if it will be different from what we have stored
     if (
       this.state.forkContributionTarget !==
-      this.props.repository.workflowPreferences.forkContributionTarget
+        this.props.repository.workflowPreferences.forkContributionTarget ||
+      this.state.updateBranchStrategy !==
+        getUpdateBranchStrategy(this.props.repository)
     ) {
       await this.props.dispatcher.updateRepositoryWorkflowPreferences(
         this.props.repository,
         {
           ...this.props.repository.workflowPreferences,
           forkContributionTarget: this.state.forkContributionTarget,
+          updateBranchStrategy: this.state.updateBranchStrategy,
         }
       )
     }
@@ -499,6 +635,58 @@ export class RepositorySettings extends React.Component<
       this.props.dispatcher.refreshAuthor(this.props.repository)
     }
 
+    const newEditorOverride: EditorOverride | null = this.state.useDefaultEditor
+      ? null
+      : {
+          selectedExternalEditor: this.state.selectedExternalEditor,
+          useCustomEditor: this.state.useCustomEditor,
+          customEditor: this.state.customEditor,
+          useSystemDefaultProgram: this.state.useSystemDefaultProgram,
+        }
+    if (
+      hasEditorOverrideChanged(
+        this.props.repository.customEditorOverride,
+        newEditorOverride
+      )
+    ) {
+      await this.props.dispatcher.updateRepositoryEditorOverride(
+        repository,
+        newEditorOverride
+      )
+    }
+
+    if (this.state.alias !== (repository.alias ?? '')) {
+      try {
+        await this.props.dispatcher.changeRepositoryAlias(
+          repository,
+          this.state.alias.trim() || null
+        )
+      } catch (e) {
+        log.error(
+          `RepositorySettings: unable to change alias at ${this.props.repository.path}`,
+          e
+        )
+        errors.push(`Failed changing the repository alias: ${e}`)
+      }
+    }
+
+    const { icon, iconColor } = this.state
+    if (iconColor !== repository.iconColor || icon !== repository.icon) {
+      try {
+        await this.props.dispatcher.updateRepositoryIconAppearance(
+          repository,
+          icon,
+          iconColor
+        )
+      } catch (e) {
+        log.error(
+          `RepositorySettings: unable to change icon appearance at ${this.props.repository.path}`,
+          e
+        )
+        errors.push(`Failed changing the repository icon: ${e}`)
+      }
+    }
+
     if (!errors.length) {
       this.props.onDismissed()
     } else {
@@ -533,8 +721,16 @@ export class RepositorySettings extends React.Component<
     })
   }
 
+  private onDefaultBranchChanged = (branch: string) => {
+    this.setState({ defaultBranch: branch })
+  }
+
   private onGitConfigLocationChanged = (value: GitConfigLocation) => {
     this.setState({ gitConfigLocation: value })
+  }
+
+  private onUpdateBranchStrategyChanged = (value: UpdateBranchStrategy) => {
+    this.setState({ updateBranchStrategy: value })
   }
 
   private onCommitterNameChanged = (committerName: string) => {
@@ -553,4 +749,56 @@ export class RepositorySettings extends React.Component<
   private onCommitterEmailChanged = (committerEmail: string) => {
     this.setState({ committerEmail })
   }
+
+  private onUseDefaultEditorChanged = (useDefaultEditor: boolean) => {
+    this.setState({ useDefaultEditor: useDefaultEditor })
+  }
+
+  private onSelectedEditorChanged = (selectedExternalEditor: string) => {
+    this.setState({ selectedExternalEditor })
+  }
+
+  private onUseCustomEditorChanged = (useCustomEditor: boolean) => {
+    this.setState({ useCustomEditor })
+  }
+
+  private onCustomEditorChanged = (customEditor: ICustomIntegration) => {
+    this.setState({ customEditor })
+  }
+
+  private onUseSystemDefaultProgramChanged = (
+    useSystemDefaultProgram: boolean
+  ) => {
+    this.setState({ useSystemDefaultProgram })
+  }
+
+  private onAliasChanged = (alias: string) => {
+    this.setState({ alias })
+  }
+
+  private onIconColorChanged = (iconColor: string | null) => {
+    this.setState({ iconColor })
+  }
+
+  private onIconChanged = (icon: string | null) => {
+    this.setState({ icon })
+  }
+}
+
+function hasEditorOverrideChanged(
+  previous: EditorOverride | null,
+  next: EditorOverride | null
+): boolean {
+  if (previous === null || next === null) {
+    return previous !== next
+  }
+
+  return (
+    previous.selectedExternalEditor !== next.selectedExternalEditor ||
+    previous.useCustomEditor !== next.useCustomEditor ||
+    previous.customEditor?.path !== next.customEditor?.path ||
+    previous.customEditor?.arguments !== next.customEditor?.arguments ||
+    (previous.useSystemDefaultProgram ?? false) !==
+      (next.useSystemDefaultProgram ?? false)
+  )
 }

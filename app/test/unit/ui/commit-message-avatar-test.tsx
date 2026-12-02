@@ -24,7 +24,7 @@ function props(): React.ComponentProps<typeof CommitMessageAvatar> {
     email: 'custom@example.com',
     warningType: 'none',
     branch: 'main',
-    isEnterpriseAccount: false,
+    repositoryAccount: null,
     accountEmails: ['1+alice@users.noreply.github.com'],
     preferredAccountEmail: '1+alice@users.noreply.github.com',
     onUpdateEmail: () => {},

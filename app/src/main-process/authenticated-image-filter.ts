@@ -69,6 +69,12 @@ export function installAuthenticatedImageFilter(
   })
 
   return (accounts: ReadonlyArray<EndpointToken>) => {
+    // The paths this filter matches only exist on GitHub hosts,
+    // never attach a third-party token
+    accounts = accounts.filter(
+      ({ apiType }) => apiType === 'dotcom' || apiType === 'enterprise'
+    )
+
     imageOrigins = new Map(
       accounts.map(({ endpoint, token }) => {
         const origin = new URL(endpoint).origin

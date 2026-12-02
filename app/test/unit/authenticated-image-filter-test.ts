@@ -62,10 +62,15 @@ describe('authenticated image filter', () => {
       const resolver = mock.fn(async () => 'fresh-access-token')
       const updateAccounts = installAuthenticatedImageFilter(ordered, resolver)
       updateAccounts([
-        { endpoint: 'https://api.github.com', token: 'old-access-token' },
+        {
+          endpoint: 'https://api.github.com',
+          token: 'old-access-token',
+          apiType: 'dotcom',
+        },
         {
           endpoint: 'https://enterprise.example/api/v3',
           token: 'old-access-token',
+          apiType: 'enterprise',
         },
       ])
 
@@ -96,12 +101,46 @@ describe('authenticated image filter', () => {
       installAuthenticatedImageFilter(
         ordered,
         resolver
-      )([{ endpoint: 'https://api.github.com', token: 'old-access-token' }])
+      )([
+        {
+          endpoint: 'https://api.github.com',
+          token: 'old-access-token',
+          apiType: 'dotcom',
+        },
+      ])
       const response = await request(url)
       assert.strictEqual(resolver.mock.callCount(), 0)
       assert.deepStrictEqual(response.requestHeaders, { Accept: 'image/png' })
     })
   }
+
+  it('never resolves or attaches third-party account credentials', async () => {
+    const { ordered, request } = createWebRequest()
+    const resolver = mock.fn(async () => 'fresh-access-token')
+    installAuthenticatedImageFilter(
+      ordered,
+      resolver
+    )([
+      {
+        endpoint: 'https://git.example/api/v4',
+        token: 'gitlab-access-token',
+        apiType: 'gitlab',
+      },
+      {
+        endpoint: 'https://forge.example/api/v1',
+        token: 'forgejo-access-token',
+        apiType: 'forgejo',
+      },
+    ])
+    for (const url of [
+      'https://git.example/owner/repo/assets/user/image',
+      'https://forge.example/user-attachments/assets/image',
+    ]) {
+      const response = await request(url)
+      assert.deepStrictEqual(response.requestHeaders, { Accept: 'image/png' })
+    }
+    assert.strictEqual(resolver.mock.callCount(), 0)
+  })
 
   it('does not resolve credentials when signed out', async () => {
     const { ordered, request } = createWebRequest()
@@ -118,7 +157,13 @@ describe('authenticated image filter', () => {
     const { ordered, request } = createWebRequest()
     installAuthenticatedImageFilter(ordered, async () => {
       throw new Error('refresh failed')
-    })([{ endpoint: 'https://api.github.com', token: 'old-access-token' }])
+    })([
+      {
+        endpoint: 'https://api.github.com',
+        token: 'old-access-token',
+        apiType: 'dotcom',
+      },
+    ])
     const laterFilter = mock.fn(async () => ({}))
     ordered.onBeforeSendHeaders.addEventListener(laterFilter)
     assert.deepStrictEqual(
@@ -140,13 +185,19 @@ describe('authenticated image filter', () => {
           })
       )
       updateAccounts([
-        { endpoint: 'https://api.github.com', token: 'old-access-token' },
+        {
+          endpoint: 'https://api.github.com',
+          token: 'old-access-token',
+          apiType: 'dotcom',
+        },
       ])
       const response = request(
         'https://github.com/user-attachments/assets/image'
       )
       updateAccounts(
-        token === null ? [] : [{ endpoint: 'https://api.github.com', token }]
+        token === null
+          ? []
+          : [{ endpoint: 'https://api.github.com', token, apiType: 'dotcom' }]
       )
       finish('fresh-access-token')
       assert.deepStrictEqual(await response, { cancel: true })
@@ -159,13 +210,21 @@ describe('authenticated image filter', () => {
       ordered,
       async () => {
         updateAccounts([
-          { endpoint: 'https://api.github.com', token: 'fresh-access-token' },
+          {
+            endpoint: 'https://api.github.com',
+            token: 'fresh-access-token',
+            apiType: 'dotcom',
+          },
         ])
         return 'fresh-access-token'
       }
     )
     updateAccounts([
-      { endpoint: 'https://api.github.com', token: 'old-access-token' },
+      {
+        endpoint: 'https://api.github.com',
+        token: 'old-access-token',
+        apiType: 'dotcom',
+      },
     ])
     const response = await request(
       'https://github.com/user-attachments/assets/image'
@@ -183,13 +242,21 @@ describe('authenticated image filter', () => {
       async () => {
         updateAccounts([])
         updateAccounts([
-          { endpoint: 'https://api.github.com', token: 'fresh-access-token' },
+          {
+            endpoint: 'https://api.github.com',
+            token: 'fresh-access-token',
+            apiType: 'dotcom',
+          },
         ])
         return 'fresh-access-token'
       }
     )
     updateAccounts([
-      { endpoint: 'https://api.github.com', token: 'old-access-token' },
+      {
+        endpoint: 'https://api.github.com',
+        token: 'old-access-token',
+        apiType: 'dotcom',
+      },
     ])
     assert.deepStrictEqual(
       await request('https://github.com/user-attachments/assets/image'),
@@ -203,14 +270,26 @@ describe('authenticated image filter', () => {
       ordered,
       async () => {
         updateAccounts([
-          { endpoint: 'https://api.github.com', token: 'old-access-token' },
-          { endpoint: 'https://enterprise.example', token: 'other-token' },
+          {
+            endpoint: 'https://api.github.com',
+            token: 'old-access-token',
+            apiType: 'dotcom',
+          },
+          {
+            endpoint: 'https://enterprise.example',
+            token: 'other-token',
+            apiType: 'enterprise',
+          },
         ])
         return 'fresh-access-token'
       }
     )
     updateAccounts([
-      { endpoint: 'https://api.github.com', token: 'old-access-token' },
+      {
+        endpoint: 'https://api.github.com',
+        token: 'old-access-token',
+        apiType: 'dotcom',
+      },
     ])
     const response = await request(
       'https://github.com/user-attachments/assets/image'

@@ -3,6 +3,7 @@ import * as React from 'react'
 import { Branch } from '../../models/branch'
 
 import { IBranchListItem } from './group-branches'
+import { isLocalOnlyBranch } from './group-branches'
 import { BranchListItem } from './branch-list-item'
 import { IMatches } from '../../lib/fuzzy-find'
 import { getRelativeTimeInfoFromDate } from '../relative-time'
@@ -23,6 +24,7 @@ export function renderDefaultBranch(
       name={branch.name}
       isCurrentBranch={branch.name === currentBranchName}
       authorDate={authorDate}
+      isLocalOnly={isLocalOnlyBranch(branch)}
       matches={matches}
       onDropOntoBranch={onDropOntoBranch}
       onDropOntoCurrentBranch={onDropOntoCurrentBranch}
@@ -37,6 +39,10 @@ export function getDefaultAriaLabelForBranch(
   const branch = item.branch
 
   if (!authorDate) {
+    return branch.name
+  }
+
+  if (Number.isNaN(authorDate.getTime())) {
     return branch.name
   }
 

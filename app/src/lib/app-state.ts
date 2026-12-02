@@ -14,6 +14,7 @@ import type {
 import { Account, IAccountIdentity } from '../models/account'
 import { ICommitIdentitySettings } from './managed-commit-identity'
 import { CommitIdentity } from '../models/commit-identity'
+import { IConfigValueOrigin } from './git/config'
 import { IDiff, ImageDiffType } from '../models/diff'
 import { Repository, ILocalRepositoryState } from '../models/repository'
 import { Branch, IAheadBehind } from '../models/branch'
@@ -49,12 +50,17 @@ import { WindowState } from './window-state'
 import { Shell } from './shells'
 
 import { ApplicableTheme, ApplicationTheme } from '../ui/lib/application-theme'
+import { TitleBarStyle } from '../ui/lib/title-bar-style'
 import { IAccountRepositories } from './stores/api-repositories-store'
 import { ManualConflictResolution } from '../models/manual-conflict-resolution'
 import { Banner } from '../models/banner'
 import { IStashEntry } from '../models/stash-entry'
 import { TutorialStep } from '../models/tutorial-step'
 import { UncommittedChangesStrategy } from '../models/uncommitted-changes-strategy'
+import { ShowBranchNameInRepoListSetting } from '../models/show-branch-name-in-repo-list'
+import { CopyPathNormalization } from '../models/copy-path-normalization'
+import { BranchSortOrder } from '../models/branch-sort-order'
+import { DiffFontFamily } from '../models/diff-font'
 import { DragElement } from '../models/drag-drop'
 import { ILastThankYou } from '../models/last-thank-you'
 import {
@@ -105,6 +111,12 @@ export interface IAppState {
    * List of IDs of the most recently opened repositories (most recent first)
    */
   readonly recentRepositories: ReadonlyArray<number>
+
+  /**
+   * The ids of the repositories hidden from the repository list until a given
+   * time, mapped to that time in milliseconds since the epoch
+   */
+  readonly snoozedRepositories: ReadonlyMap<number, number>
 
   /**
    * A cache of the latest repository state values, keyed by the repository id
@@ -203,6 +215,9 @@ export interface IAppState {
 
   /** The width of the commit summary column in the history view */
   readonly commitSummaryWidth: IConstrainedValue
+
+  /** The width of the branch list column in the commit graph view */
+  readonly commitGraphBranchListWidth: IConstrainedValue
 
   /** The width of the files list in the stash view */
   readonly stashedFilesWidth: IConstrainedValue
@@ -306,6 +321,24 @@ export interface IAppState {
   /** Whether we should show side by side diffs */
   readonly showSideBySideDiff: boolean
 
+  /** Whether we should show the diff minimap */
+  readonly showDiffMinimap: boolean
+
+  /** Whether text diff lines should wrap within the viewport */
+  readonly wrapDiffLines: boolean
+
+  /** Whether lists of changed files are shown as a tree of folders */
+  readonly fileTreeView: boolean
+
+  /**
+   * Whether the changed files of the selected commit(s) in the History tab
+   * are shown as a tree of folders
+   */
+  readonly historyFileTreeView: boolean
+
+  /** Whether the list/tree and list/graph view mode switches are shown */
+  readonly showViewModeSwitches: boolean
+
   /** The user's preferred shell. */
   readonly selectedShell: Shell
 
@@ -336,6 +369,36 @@ export interface IAppState {
   /** Whether to show the worktree dropdown even without linked worktrees. */
   readonly alwaysShowWorktreeList: boolean
 
+  /** Whether to show changed file counts in the repository list */
+  readonly showChangedFileCount: boolean
+
+  /** The number of recent repositories to show in the repository list */
+  readonly recentRepositoriesCount: number
+
+  /** The selected font size preference for text diffs */
+  readonly selectedDiffFontSize: number
+
+  /** The selected font family preference for text diffs */
+  readonly selectedDiffFontFamily: DiffFontFamily
+
+  /** The selected title bar style for the application */
+  readonly titleBarStyle: TitleBarStyle
+
+  /** Whether or not the worktrees dropdown should be shown in the toolbar */
+  readonly showWorktrees: boolean
+
+  /** Whether or not linked worktrees should be shown in the repository list */
+  readonly showWorktreesInRepoList: boolean
+
+  /** Whether or not the Compare tab should be shown in the repository view */
+  readonly showCompareTab: boolean
+
+  /**
+   * Whether commit summaries that follow the Conventional Commits format should
+   * render their type prefix as a colored badge in the commit list.
+   */
+  readonly showConventionalCommitBadges: boolean
+
   /**
    * A map keyed on a user account (GitHub.com or GitHub Enterprise)
    * containing an object with repositories that the authenticated
@@ -365,9 +428,17 @@ export interface IAppState {
   readonly repositoryIndicatorsEnabled: boolean
 
   /**
+   * Whether or not the app window should be hidden instead of closed when the
+   * user quits the app. This is always true on macOS
+   */
+  readonly hideWindowOnQuit: boolean
+
+  /**
    * Whether or not the app should use spell check on commit summary and description
    */
   readonly commitSpellcheckEnabled: boolean
+
+  readonly showCommitAuthorInfo: boolean
 
   /**
    * Record of what logged in users have been checked to see if thank you is in
@@ -381,6 +452,12 @@ export interface IAppState {
   /** Info needed to launch a custom editor chosen by the user. */
   readonly customEditor: ICustomIntegration | null
 
+  /**
+   * Whether or not the user wants to open paths with the program associated
+   * with them by the operating system instead of an external editor.
+   */
+  readonly useSystemDefaultProgram: boolean
+
   /** Whether or not the user wants to use a custom shell. */
   readonly useCustomShell: boolean
 
@@ -389,6 +466,8 @@ export interface IAppState {
 
   /** User-configured path to the GitHub Copilot app, or null for auto-detection. */
   readonly copilotAppPath: string | null
+
+  readonly branchPresetScript: ICustomIntegration | null
 
   /**
    * Whether or not the CI status popover is visible.
@@ -407,6 +486,15 @@ export interface IAppState {
 
   /** Whether or not the user will see check marks indicating a line is included in the check in the diff */
   readonly showDiffCheckMarks: boolean
+
+  /** Controls when to show the current branch name next to each repository in the repository list */
+  readonly showBranchNameInRepoList: ShowBranchNameInRepoListSetting
+
+  /** Controls slash normalization applied when copying paths to the clipboard */
+  readonly copyPathNormalization: CopyPathNormalization
+
+  /** Controls the sort order for branch lists in branch-selection views */
+  readonly branchSortOrder: BranchSortOrder
 
   /** Whether the user prefers absolute dates over relative time in lists */
   readonly preferAbsoluteDates: boolean
@@ -485,6 +573,7 @@ export type Foldout =
 export enum RepositorySectionTab {
   Changes,
   History,
+  Compare,
 }
 
 /**
@@ -579,6 +668,9 @@ export interface IRepositoryState {
    * (ie we don't currently use this value explicitly when committing)
    */
   readonly commitAuthor: CommitIdentity | null
+
+  readonly commitAuthorNameOrigin: IConfigValueOrigin | null
+  readonly commitAuthorEmailOrigin: IConfigValueOrigin | null
 
   readonly branchesState: IBranchesState
 
@@ -746,6 +838,18 @@ export interface IBranchesState {
   readonly forcePushBranches: ReadonlyMap<string, string>
 }
 
+export interface IWorktreesState {
+  /**
+   * All worktrees in the repository (main and linked).
+   */
+  readonly allWorktrees: ReadonlyArray<WorktreeEntry>
+
+  /**
+   * The current worktree (the one corresponding to the repository path).
+   */
+  readonly currentWorktree: WorktreeEntry | null
+}
+
 export interface ICommitSelection {
   /** The commits currently selected in the app */
   readonly shas: ReadonlyArray<string>
@@ -812,6 +916,9 @@ export type ChangesWorkingDirectorySelection = {
 export type ChangesStashSelection = {
   readonly kind: ChangesSelectionKind.Stash
 
+  /** The stash entry currently being viewed */
+  readonly selectedStashEntry: IStashEntry | null
+
   /** Currently selected file in the stash diff viewer UI (aka the file we want to show the diff for) */
   readonly selectedStashedFile: CommittedFileChange | null
 
@@ -864,10 +971,10 @@ export interface IChangesState {
   readonly conflictState: ConflictState | null
 
   /**
-   * The latest GitHub Desktop stash entry for the current branch, or `null`
-   * if no stash exists for the current branch.
+   * The GitHub Desktop stash entries for the current branch, or an empty array
+   * if no stashes exist for the current branch.
    */
-  readonly stashEntry: IStashEntry | null
+  readonly stashEntries: ReadonlyArray<IStashEntry>
 
   /**
    * The current selection state in the Changes view. Can be either
@@ -957,6 +1064,8 @@ export interface ICompareBranch {
   readonly aheadBehind: IAheadBehind
 }
 
+export type TFilterAuthorListItem = { name: string; email: string }
+
 export interface ICompareState {
   /** The current state of the compare form, based on user input */
   readonly formState: IDisplayHistory | ICompareBranch
@@ -970,11 +1079,45 @@ export interface ICompareState {
   /** The text entered into the compare branch filter text box */
   readonly filterText: string
 
+  /** The search query in the history tab (commit list) */
+  readonly commitSearchQuery: string
+
   /** The SHA associated with the most recent history state */
   readonly tip: string | null
 
   /** The SHAs of commits to render in the compare list */
-  readonly commitSHAs: ReadonlyArray<string>
+  readonly filteredHistoryCommitSHAs: ReadonlyArray<string>
+
+  /**
+   * The search query that `filteredHistoryCommitSHAs` was filtered with, which
+   * can lag behind `commitSearchQuery` while a new search is being applied.
+   */
+  readonly filteredHistoryCommitSearchQuery: string
+
+  readonly allHistoryCommitSHAs: ReadonlyArray<string>
+
+  /** The branch refs used to build the current commit graph. */
+  readonly commitGraphRefs: ReadonlyArray<string>
+
+  /**
+   * The branch refs hidden from the commit graph for this repository, or null
+   * before they load.
+   */
+  readonly commitGraphHiddenBranchRefs: ReadonlyArray<string> | null
+
+  /** The branch groups collapsed in the commit graph branch list. */
+  readonly commitGraphCollapsedBranchGroups: ReadonlyArray<string>
+
+  /** The SHAs of commits to render in the commit graph. */
+  readonly commitGraphCommitSHAs: ReadonlyArray<string>
+
+  /**
+   * The unique commit authors across the repository, for use as filter
+   * options in the history view, or null before they have been loaded.
+   */
+  readonly commitGraphFilterAuthorsList: ReadonlyArray<TFilterAuthorListItem> | null
+
+  readonly compareCommitSHAs: ReadonlyArray<string>
 
   /** The SHAs of commits to highlight in the compare list */
   readonly shasToHighlight: ReadonlyArray<string>
@@ -1009,6 +1152,9 @@ export interface ICompareState {
 export interface ICompareFormUpdate {
   /** The updated filter text to set */
   readonly filterText: string
+
+  /** The updated commit search query to set */
+  readonly commitSearchQuery: string
 
   /** Thew new state of the branches list */
   readonly showBranchList: boolean

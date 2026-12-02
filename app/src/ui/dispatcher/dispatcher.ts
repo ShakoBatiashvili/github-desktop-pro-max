@@ -81,6 +81,7 @@ import { FetchType } from '../../models/fetch'
 import { GitHubRepository } from '../../models/github-repository'
 import { ManualConflictResolution } from '../../models/manual-conflict-resolution'
 import { Popup, PopupType } from '../../models/popup'
+import { IRemote } from '../../models/remote'
 import {
   PullRequest,
   PullRequestSuggestedNextAction,
@@ -104,11 +105,13 @@ import { TipState, IValidBranch } from '../../models/tip'
 import { Banner, BannerType } from '../../models/banner'
 
 import { ApplicationTheme } from '../lib/application-theme'
+import { TitleBarStyle } from '../lib/title-bar-style'
 import { installCLI } from '../lib/install-cli'
 import {
   executeMenuItem,
   moveToApplicationsFolder,
   isWindowFocused,
+  writeClipboardText,
 } from '../main-process-proxy'
 import {
   CommitStatusStore,
@@ -116,6 +119,10 @@ import {
 } from '../../lib/stores/commit-status-store'
 import { MergeTreeResult } from '../../models/merge'
 import { UncommittedChangesStrategy } from '../../models/uncommitted-changes-strategy'
+import { BranchSortOrder } from '../../models/branch-sort-order'
+import { ShowBranchNameInRepoListSetting } from '../../models/show-branch-name-in-repo-list'
+import { DiffFontFamily } from '../../models/diff-font'
+import { CopyPathNormalization } from '../../models/copy-path-normalization'
 import { IStashEntry } from '../../models/stash-entry'
 import { WorkflowPreferences } from '../../models/workflow-preferences'
 import { resolveWithin } from '../../lib/path'
@@ -126,6 +133,7 @@ import { ILastThankYou } from '../../models/last-thank-you'
 import { dragAndDropManager } from '../../lib/drag-and-drop-manager'
 import {
   CreateBranchStep,
+  ICherryPickTargetBranchQueue,
   MultiCommitOperationDetail,
   MultiCommitOperationKind,
   MultiCommitOperationStep,
@@ -137,10 +145,18 @@ import { ValidNotificationPullRequestReviewState } from '../../lib/valid-notific
 import { UnreachableCommitsTab } from '../history/unreachable-commits-dialog'
 import { sendNonFatalException } from '../../lib/helpers/non-fatal-exception'
 import { SignInResult } from '../../lib/stores/sign-in-store'
+import {
+  AccountSettingsSignInKind,
+  SelfHostedApiType,
+} from '../../lib/stores/sign-in-store'
 import { ICustomIntegration } from '../../lib/custom-integration'
 import { isAbsolute } from 'path'
 import { CLIAction } from '../../lib/cli-action'
+import { IBranchNamePreset } from '../../models/branch-preset'
 import { BypassReasonType } from '../secret-scanning/bypass-push-protection-dialog'
+import { EditorOverride } from '../../models/editor-override'
+import { convertToCopyPath } from '../../lib/helpers/path'
+import { EOL } from 'os'
 import {
   IConflictResolutionProgress,
   IFileResolution,
@@ -322,7 +338,60 @@ export class Dispatcher {
 
   /** Load the next batch of history for the repository. */
   public loadNextCommitBatch(repository: Repository): Promise<void> {
-    return this.appStore._loadNextCommitBatch(repository)
+    return this.appStore._loadNextCommitBatch(repository, 0)
+  }
+
+  public commitGraph_load(
+    repository: Repository,
+    refs: ReadonlyArray<string>
+  ): Promise<void> {
+    return this.appStore._commitGraph_load(repository, refs)
+  }
+
+  public commitGraph_setHiddenBranchRefs(
+    repository: Repository,
+    hiddenBranchRefs: ReadonlyArray<string>
+  ) {
+    return this.appStore._commitGraph_setHiddenBranchRefs(
+      repository,
+      hiddenBranchRefs
+    )
+  }
+
+  public commitGraph_setCollapsedBranchGroups(
+    repository: Repository,
+    collapsedBranchGroups: ReadonlyArray<string>
+  ) {
+    return this.appStore._commitGraph_setCollapsedBranchGroups(
+      repository,
+      collapsedBranchGroups
+    )
+  }
+
+  /** Load further batches of history until enough new commits match the search filter. */
+  public commitGraph_loadNextCommitBatch(
+    repository: Repository
+  ): Promise<void> {
+    return this.appStore._commitGraph_loadNextCommitBatch(repository, 0)
+  }
+
+  /** Load enough history for the current search filter to fill the graph. */
+  public commitGraph_ensureEnoughFilteredCommits(
+    repository: Repository
+  ): Promise<void> {
+    return this.appStore._commitGraph_ensureEnoughFilteredCommits(repository)
+  }
+
+  public commitGraph_loadFilterAuthors(repository: Repository): Promise<void> {
+    return this.appStore._commitGraph_loadFilterAuthors(repository)
+  }
+
+  /** Update the commit search filter text. */
+  public setCommitSearchQuery(
+    repository: Repository,
+    text: string
+  ): Promise<void> {
+    return this.appStore._updateCommitSearchQuery(repository, text)
   }
 
   /** Load the changed files for the current history selection. */
@@ -379,9 +448,10 @@ export class Dispatcher {
 
   /** Select the repository. */
   public selectRepository(
-    repository: Repository | CloningRepository
+    repository: Repository | CloningRepository,
+    persistSelection: boolean = true
   ): Promise<Repository | null> {
-    return this.appStore._selectRepository(repository)
+    return this.appStore._selectRepository(repository, persistSelection)
   }
 
   /** Change the selected section in the repository. */
@@ -409,17 +479,19 @@ export class Dispatcher {
 
   /**
    * Changes the selection in the changes view to the stash entry view and
-   * optionally selects a particular file from the current stash entry.
+   * optionally selects a particular file from a stash entry.
    *
+   *  @param stashEntry The stash entry to view (if undefined, uses most recent stash)
    *  @param file  A file to select when showing the stash entry.
    *               If undefined this method will preserve the previously selected
    *               file or pick the first changed file if no selection exists.
    */
   public selectStashedFile(
     repository: Repository,
+    stashEntry?: IStashEntry,
     file?: CommittedFileChange | null
   ): Promise<void> {
-    return this.appStore._selectStashedFile(repository, file)
+    return this.appStore._selectStashedFile(repository, stashEntry, file)
   }
 
   /**
@@ -658,6 +730,13 @@ export class Dispatcher {
           baseBranch,
           commits,
         })
+        // Rebase normally starts from an already open branch-picker dialog.
+        // Direct callers (such as Update from…) need to open the warning
+        // themselves so the operation never remains blocked off-screen.
+        this.showPopup({
+          type: PopupType.MultiCommitOperation,
+          repository,
+        })
         return
       }
     }
@@ -807,9 +886,15 @@ export class Dispatcher {
   public checkoutBranch(
     repository: Repository,
     branch: Branch,
-    strategy?: UncommittedChangesStrategy
+    strategy?: UncommittedChangesStrategy,
+    onCheckedOut?: () => Promise<void>
   ): Promise<Repository> {
-    return this.appStore._checkoutBranch(repository, branch, strategy)
+    return this.appStore._checkoutBranch(
+      repository,
+      branch,
+      strategy,
+      onCheckedOut
+    )
   }
 
   /** Check out the given commit. */
@@ -836,6 +921,32 @@ export class Dispatcher {
   /** Pull the current branch. */
   public pull(repository: Repository): Promise<void> {
     return this.appStore._pull(repository)
+  }
+
+  public fastForwardBranch(
+    repository: Repository,
+    branch: Branch
+  ): Promise<void> {
+    return this.appStore._fastForwardBranch(repository, branch)
+  }
+
+  public async pullAllRepositories(): Promise<void> {
+    try {
+      await this.appStore._pullAllRepositories()
+    } catch (error) {
+      this.postError(error)
+    }
+  }
+
+  /** Pull each of the given repositories (e.g. all repositories in a group). */
+  public async pullRepositories(
+    repositories: ReadonlyArray<Repository>
+  ): Promise<void> {
+    try {
+      await this.appStore._pullRepositories(repositories)
+    } catch (error) {
+      this.postError(error)
+    }
   }
 
   /** Fetch a specific refspec for the repository. */
@@ -931,6 +1042,7 @@ export class Dispatcher {
       }
 
       const addedRepository = addedRepositories[0]
+
       await this.selectRepository(addedRepository)
 
       if (isRepositoryWithForkedGitHubRepository(addedRepository)) {
@@ -950,6 +1062,72 @@ export class Dispatcher {
     newAlias: string | null
   ): Promise<void> {
     return this.appStore._changeRepositoryAlias(repository, newAlias)
+  }
+
+  /** Hides the repository from the repository list until the given time. */
+  public snoozeRepository(
+    repository: Repository,
+    until: number
+  ): Promise<void> {
+    return this.appStore._snoozeRepository(repository, until)
+  }
+
+  /** Shows a snoozed repository in the repository list again. */
+  public unsnoozeRepository(repository: Repository): Promise<void> {
+    return this.appStore._unsnoozeRepository(repository)
+  }
+
+  /** Changes the repository group name to a new name. */
+  public changeRepositoryGroupName(
+    repository: Repository,
+    newGroupName: string | null
+  ): Promise<void> {
+    return this.appStore._changeRepositoryGroupName(repository, newGroupName)
+  }
+
+  /**
+   * Assigns several repositories to a group at once, or clears their group when
+   * the name is null.
+   */
+  public changeRepositoriesGroupName(
+    repositories: ReadonlyArray<Repository>,
+    newGroupName: string | null
+  ): Promise<void> {
+    return this.appStore._changeRepositoriesGroupName(
+      repositories,
+      newGroupName
+    )
+  }
+
+  /** Changes the repository's default branch */
+  public updateRepositoryDefaultBranch(
+    repository: Repository,
+    branch: string | null
+  ): Promise<void> {
+    return this.appStore._updateRepositoryDefaultBranch(repository, branch)
+  }
+
+  public updateRepositoryEditorOverride(
+    repository: Repository,
+    customEditorOverride: EditorOverride | null
+  ): Promise<void> {
+    return this.appStore._updateRepositoryEditorOverride(
+      repository,
+      customEditorOverride
+    )
+  }
+
+  /** Update the custom icon and icon color of the repository (null for the defaults). */
+  public updateRepositoryIconAppearance(
+    repository: Repository,
+    icon: string | null,
+    iconColor: string | null
+  ): Promise<void> {
+    return this.appStore._updateRepositoryIconAppearance(
+      repository,
+      icon,
+      iconColor
+    )
   }
 
   /** Rename the branch to a new name. */
@@ -974,6 +1152,17 @@ export class Dispatcher {
   }
 
   /**
+   * Delete several local branches in one operation. None of the branches may be
+   * currently checked out (in this or any other worktree).
+   */
+  public deleteLocalBranches(
+    repository: Repository,
+    branches: ReadonlyArray<Branch>
+  ): Promise<void> {
+    return this.appStore._deleteLocalBranches(repository, branches)
+  }
+
+  /**
    * Delete the remote branch.
    */
   public deleteRemoteBranch(
@@ -987,9 +1176,15 @@ export class Dispatcher {
   public discardChanges(
     repository: Repository,
     files: ReadonlyArray<WorkingDirectoryFileChange>,
-    moveToTrash: boolean = true
+    moveToTrash: boolean = true,
+    cleanUntracked: boolean = false
   ): Promise<void> {
-    return this.appStore._discardChanges(repository, files, moveToTrash)
+    return this.appStore._discardChanges(
+      repository,
+      files,
+      moveToTrash,
+      cleanUntracked
+    )
   }
 
   /** Discard the changes from the given diff selection. */
@@ -1005,6 +1200,14 @@ export class Dispatcher {
       diff,
       selection
     )
+  }
+
+  /** Stash the changes to the given files. */
+  public stashChanges(
+    repository: Repository,
+    files: ReadonlyArray<WorkingDirectoryFileChange>
+  ): Promise<void> {
+    return this.appStore._stashChanges(repository, files)
   }
 
   /** Start amending the most recent commit. */
@@ -1053,6 +1256,25 @@ export class Dispatcher {
   /** Revert the commit with the given SHA */
   public revertCommit(repository: Repository, commit: Commit): Promise<void> {
     return this.appStore._revertCommit(repository, commit)
+  }
+
+  /**
+   * Revert the given commits, one at a time and in the order given. The
+   * commits are expected to be ordered newest first.
+   */
+  public revertCommits(
+    repository: Repository,
+    commits: ReadonlyArray<Commit>
+  ): Promise<void> {
+    return this.appStore._revertCommits(repository, commits)
+  }
+
+  /** Get the changed files for a given commit. */
+  public async getCommitChangedFiles(
+    repository: Repository,
+    commit: Commit
+  ): Promise<ReadonlyArray<CommittedFileChange>> {
+    return this.appStore._getCommitChangedFiles(repository, commit)
   }
 
   /**
@@ -1253,6 +1475,14 @@ export class Dispatcher {
     return this.appStore._resetCommitSummaryWidth()
   }
 
+  public commitGraph_setBranchListWidth(width: number): Promise<void> {
+    return this.appStore._commitGraph_setBranchListWidth(width)
+  }
+
+  public commitGraph_resetBranchListWidth(): Promise<void> {
+    return this.appStore._commitGraph_resetBranchListWidth()
+  }
+
   /** Update the repository's issues from GitHub. */
   public refreshIssues(repository: Repository): Promise<void> {
     return this.appStore._refreshIssues(repository)
@@ -1395,7 +1625,7 @@ export class Dispatcher {
    * Begin a sign-in from Account settings, offering to assign repositories
    * when it adds a previously unknown account.
    */
-  public showAccountSettingsSignIn(kind: 'dotcom' | 'enterprise') {
+  public showAccountSettingsSignIn(kind: AccountSettingsSignInKind) {
     return this.appStore._showAccountSettingsSignIn(kind)
   }
 
@@ -1765,9 +1995,50 @@ export class Dispatcher {
     return this.appStore._setRemoteURL(repository, name, url)
   }
 
+  /** Lists the remotes for a repository. */
+  public getRemotes(repository: Repository): Promise<ReadonlyArray<IRemote>> {
+    return this.appStore._getRemotes(repository)
+  }
+
+  /**
+   * Pushes the current branch to the given remote instead of the one it
+   * tracks, optionally making the current branch track the pushed branch.
+   */
+  public pushToRemote(
+    repository: Repository,
+    remote: IRemote,
+    setUpstream: boolean
+  ): Promise<void> {
+    return this.appStore._pushToRemote(repository, remote, setUpstream)
+  }
+
+  /**
+   * Adds a new remote with the given name and URL and fetches it so that its
+   * branches appear in the branches list.
+   */
+  public addRemote(
+    repository: Repository,
+    name: string,
+    url: string
+  ): Promise<void> {
+    return this.appStore._addRemote(repository, name, url)
+  }
+
+  /** Removes the remote that matches the given name. */
+  public removeRemote(repository: Repository, name: string): Promise<void> {
+    return this.appStore._removeRemote(repository, name)
+  }
+
   /** Open the URL in a browser */
   public openInBrowser(url: string): Promise<boolean> {
     return this.appStore._openInBrowser(url)
+  }
+
+  public async getBranchNamePresets(
+    repository: Repository
+  ): Promise<ReadonlyArray<IBranchNamePreset>> {
+    const repoPath = repository.path
+    return this.appStore._getBranchNamePresets(repoPath)
   }
 
   /** Add the pattern to the repository's gitignore. */
@@ -1809,8 +2080,11 @@ export class Dispatcher {
   /**
    * Opens a path in the external editor selected by the user.
    */
-  public async openInExternalEditor(fullPath: string): Promise<void> {
-    return this.appStore._openInExternalEditor(fullPath)
+  public async openInExternalEditor(
+    repository: Repository | null,
+    fullPath: string
+  ): Promise<void> {
+    return this.appStore._openInExternalEditor(repository, fullPath)
   }
 
   /** Open the selected checkout in the GitHub Copilot app. */
@@ -1909,6 +2183,38 @@ export class Dispatcher {
     this.appStore._beginDotComSignIn(resultCallback)
   }
 
+  public beginBitbucketSignIn(resultCallback: (result: SignInResult) => void) {
+    this.appStore._beginBitbucketSignIn(resultCallback)
+  }
+
+  public beginGitLabSignIn(resultCallback: (result: SignInResult) => void) {
+    this.appStore._beginGitLabSignIn(resultCallback)
+  }
+
+  public beginCodebergSignIn(resultCallback: (result: SignInResult) => void) {
+    this.appStore._beginCodebergSignIn(resultCallback)
+  }
+
+  public beginGiteaSignIn(resultCallback: (result: SignInResult) => void) {
+    this.appStore._beginGiteaSignIn(resultCallback)
+  }
+
+  public beginSelfHostedSignIn(
+    apiType: SelfHostedApiType,
+    resultCallback?: (result: SignInResult) => void
+  ) {
+    this.appStore._beginSelfHostedSignIn(apiType, resultCallback)
+  }
+
+  /**
+   * Attempt to complete a self-hosted sign in with the given personal access
+   * token. This method must only be called when the sign in store is in the
+   * token entry step.
+   */
+  public setSignInToken(token: string): Promise<void> {
+    return this.appStore._setSignInToken(token)
+  }
+
   public beginBrowserBasedSignIn(
     endpoint: string,
     resultCallback?: (result: SignInResult) => void
@@ -1983,6 +2289,57 @@ export class Dispatcher {
 
     if (endpoint !== undefined) {
       this.appStore._setSignInEndpoint(endpoint)
+    }
+
+    this.appStore._showPopup({ type: PopupType.SignIn })
+  }
+
+  /**
+   * Launch a sign in dialog for authenticating a user with
+   * Bitbucket
+   */
+  public async showBitbucketSignInDialog(
+    resultCallback?: (result: SignInResult) => void
+  ): Promise<void> {
+    this.appStore._beginBitbucketSignIn(resultCallback)
+    this.appStore._showPopup({ type: PopupType.SignIn })
+  }
+
+  public async showGitLabSignInDialog(
+    resultCallback?: (result: SignInResult) => void
+  ): Promise<void> {
+    this.appStore._beginGitLabSignIn(resultCallback)
+    this.appStore._showPopup({ type: PopupType.SignIn })
+  }
+
+  public async showCodebergSignInDialog(
+    resultCallback?: (result: SignInResult) => void
+  ): Promise<void> {
+    this.appStore._beginCodebergSignIn(resultCallback)
+    this.appStore._showPopup({ type: PopupType.SignIn })
+  }
+
+  public async showGiteaSignInDialog(
+    resultCallback?: (result: SignInResult) => void
+  ): Promise<void> {
+    this.appStore._beginGiteaSignIn(resultCallback)
+    this.appStore._showPopup({ type: PopupType.SignIn })
+  }
+
+  /**
+   * Show the sign in dialog for a self-hosted instance of a third-party
+   * provider, optionally skipping the address entry step when the instance is
+   * already known.
+   */
+  public async showSelfHostedSignInDialog(
+    apiType: SelfHostedApiType,
+    webBaseUrl?: string,
+    resultCallback?: (result: SignInResult) => void
+  ): Promise<void> {
+    this.appStore._beginSelfHostedSignIn(apiType, resultCallback)
+
+    if (webBaseUrl !== undefined) {
+      this.appStore._setSignInEndpoint(webBaseUrl)
     }
 
     this.appStore._showPopup({ type: PopupType.SignIn })
@@ -2267,7 +2624,10 @@ export class Dispatcher {
       const existingRepository = matchExistingRepository(repositories, path)
 
       if (existingRepository) {
-        await this.selectRepository(existingRepository)
+        await this.selectRepository(
+          existingRepository,
+          action.persistSelection ?? true
+        )
         return
       }
 
@@ -2485,6 +2845,10 @@ export class Dispatcher {
   public async performRetry(retryAction: RetryAction): Promise<void> {
     switch (retryAction.type) {
       case RetryActionType.Push:
+        if ('pushTarget' in retryAction) {
+          const { remote, setUpstream } = retryAction.pushTarget
+          return this.pushToRemote(retryAction.repository, remote, setUpstream)
+        }
         return this.push(retryAction.repository)
 
       case RetryActionType.Pull:
@@ -2521,6 +2885,13 @@ export class Dispatcher {
           retryAction.commits,
           retryAction.sourceBranch
         )
+      case RetryActionType.CherryPickToBranches:
+        return this.cherryPickToBranches(
+          retryAction.repository,
+          retryAction.targetBranches,
+          retryAction.commits,
+          retryAction.sourceBranch
+        )
       case RetryActionType.CreateBranchForCherryPick:
         return this.startCherryPickWithBranchName(
           retryAction.repository,
@@ -2551,7 +2922,14 @@ export class Dispatcher {
           retryAction.files,
           false
         )
+      case RetryActionType.StashChanges:
+        return this.stashChanges(retryAction.repository, retryAction.files)
+      case RetryActionType.ResetAndPull:
+        return this.resetAndPull(retryAction.repository)
       case RetryActionType.PopStash:
+        if (retryAction.keepStash) {
+          return this.applyStash(retryAction.repository, retryAction.stashEntry)
+        }
         return this.popStash(retryAction.repository, retryAction.stashEntry)
       default:
         return assertNever(retryAction, `Unknown retry action: ${retryAction}`)
@@ -2603,6 +2981,31 @@ export class Dispatcher {
   /** Change the side by side diff setting */
   public onShowSideBySideDiffChanged(showSideBySideDiff: boolean) {
     return this.appStore._setShowSideBySideDiff(showSideBySideDiff)
+  }
+
+  /** Change the diff minimap setting */
+  public onShowDiffMinimapChanged(showDiffMinimap: boolean) {
+    return this.appStore._setShowDiffMinimap(showDiffMinimap)
+  }
+
+  /** Change the diff line wrapping setting */
+  public onWrapDiffLinesChanged(wrapDiffLines: boolean) {
+    return this.appStore._setWrapDiffLines(wrapDiffLines)
+  }
+
+  /** Change whether lists of changed files are shown as a tree */
+  public setFileTreeView(fileTreeView: boolean) {
+    return this.appStore._setFileTreeView(fileTreeView)
+  }
+
+  /** Change whether the History tab's changed files are shown as a tree */
+  public setHistoryFileTreeView(historyFileTreeView: boolean) {
+    return this.appStore._setHistoryFileTreeView(historyFileTreeView)
+  }
+
+  /** Show or hide the list/tree and list/graph view mode switches */
+  public toggleViewModeSwitchesVisibility() {
+    this.appStore._toggleViewModeSwitchesVisibility()
   }
 
   /** Install the global Git LFS filters. */
@@ -2824,6 +3227,35 @@ export class Dispatcher {
     await this.appStore._loadStatus(repository)
   }
 
+  public async resetAndPull(repository: Repository): Promise<void> {
+    const retryAction: RetryAction = {
+      type: RetryActionType.ResetAndPull,
+      repository,
+    }
+
+    if (this.appStore._checkForUncommittedChanges(repository, retryAction)) {
+      return
+    }
+
+    await this.appStore._fetch(repository, FetchType.UserInitiatedTask)
+    await this.appStore._resetHardToUpstream(repository)
+  }
+
+  /**
+   * Switch the repository to its default branch and pull it. Used to recover
+   * from a pull that failed because the current branch's remote branch no
+   * longer exists.
+   */
+  public async switchToDefaultBranchAndPull(
+    repository: Repository,
+    staleBranchToDelete: string | null = null
+  ): Promise<void> {
+    return this.appStore._switchToDefaultBranchAndPull(
+      repository,
+      staleBranchToDelete
+    )
+  }
+
   public setConfirmDiscardStashSetting(value: boolean) {
     return this.appStore._setConfirmDiscardStashSetting(value)
   }
@@ -2882,6 +3314,47 @@ export class Dispatcher {
    */
   public setSelectedTabSize(tabSize: number) {
     return this.appStore._setSelectedTabSize(tabSize)
+  }
+
+  /**
+   * Set whether to show changed file counts in the repository list
+   */
+  public setShowChangedFileCount(show: boolean) {
+    return this.appStore._setShowChangedFileCount(show)
+  }
+
+  /**
+   * Set the number of recent repositories to show in the repository list
+   */
+  public setRecentRepositoriesCount(count: number) {
+    return this.appStore._setRecentRepositoriesCount(count)
+  }
+
+  /**
+   * Set the application-wide diff font size
+   */
+  public setSelectedDiffFontSize(diffFontSize: number) {
+    return this.appStore._setSelectedDiffFontSize(diffFontSize)
+  }
+
+  /**
+   * Set the application-wide diff font family
+   */
+  public setSelectedDiffFontFamily(diffFontFamily: DiffFontFamily) {
+    return this.appStore._setSelectedDiffFontFamily(diffFontFamily)
+  }
+  /*
+   * Set the title bar style for the application
+   */
+  public async setTitleBarStyle(titleBarStyle: TitleBarStyle) {
+    const existingState = this.appStore.getState()
+    const { titleBarStyle: existingTitleBarStyle } = existingState
+
+    await this.appStore._setTitleBarStyle(titleBarStyle)
+
+    if (titleBarStyle !== existingTitleBarStyle) {
+      this.showPopup({ type: PopupType.ConfirmRestart })
+    }
   }
 
   /**
@@ -3062,17 +3535,9 @@ export class Dispatcher {
    * override any stash that already exists for the current branch.
    *
    * @param repository
-   * @param showConfirmationDialog  Whether to show a confirmation dialog if an
-   *                                existing stash exists (defaults to true).
    */
-  public createStashForCurrentBranch(
-    repository: Repository,
-    showConfirmationDialog: boolean = true
-  ) {
-    return this.appStore._createStashForCurrentBranch(
-      repository,
-      showConfirmationDialog
-    )
+  public createStashForCurrentBranch(repository: Repository) {
+    return this.appStore._createStashForCurrentBranch(repository)
   }
 
   /** Drops the given stash in the given repository */
@@ -3083,6 +3548,23 @@ export class Dispatcher {
   /** Pop the given stash in the given repository */
   public popStash(repository: Repository, stashEntry: IStashEntry) {
     return this.appStore._popStashEntry(repository, stashEntry)
+  }
+
+  /**
+   * Apply the given stash in the given repository, keeping the stash entry
+   * so that the changes can be restored again later.
+   */
+  public applyStash(repository: Repository, stashEntry: IStashEntry) {
+    return this.appStore._applyStashEntry(repository, stashEntry)
+  }
+
+  /** Sets or clears (`null`) the custom name of the given stash */
+  public renameStash(
+    repository: Repository,
+    stashEntry: IStashEntry,
+    newName: string | null
+  ) {
+    return this.appStore._renameStashEntry(repository, stashEntry, newName)
   }
 
   /**
@@ -3142,9 +3624,25 @@ export class Dispatcher {
     const url = getGitHubHtmlUrl(repository)
     if (url !== null) {
       this.statsStore.increment('issueCreationWebpageOpenedCount')
-      return this.appStore._openInBrowser(`${url}/issues/new/choose`)
+      const path = this.getIssueCreationPath(repository)
+      return this.appStore._openInBrowser(`${url}/${path}`)
     } else {
       return false
+    }
+  }
+
+  private getIssueCreationPath(repository: Repository): string {
+    const repoType = repository.gitHubRepository?.type ?? 'github'
+    switch (repoType) {
+      case 'github':
+        return 'issues/new/choose'
+      case 'bitbucket':
+      case 'gitlab':
+      case 'forgejo':
+      case 'gitea':
+        return 'issues/new'
+      default:
+        assertNever(repoType, `Unknown repository type: ${repoType}`)
     }
   }
 
@@ -3152,8 +3650,38 @@ export class Dispatcher {
     this.appStore._setRepositoryIndicatorsEnabled(repositoryIndicatorsEnabled)
   }
 
+  public setShowWorktrees(showWorktrees: boolean) {
+    this.appStore._setShowWorktrees(showWorktrees)
+  }
+
+  public setShowWorktreesInRepoList(showWorktreesInRepoList: boolean) {
+    this.appStore._setShowWorktreesInRepoList(showWorktreesInRepoList)
+  }
+
+  public setShowCompareTab(showCompareTab: boolean) {
+    this.appStore._setShowCompareTab(showCompareTab)
+  }
+
+  public setShowConventionalCommitBadges(
+    showConventionalCommitBadges: boolean
+  ) {
+    this.appStore._setShowConventionalCommitBadges(showConventionalCommitBadges)
+  }
+
+  public setHideWindowOnQuit(hideWindowOnQuit: boolean) {
+    this.appStore._setHideWindowOnQuit(hideWindowOnQuit)
+  }
+
+  public setAutoInstallUpdates(autoInstallUpdates: boolean) {
+    this.appStore._setAutoInstallUpdates(autoInstallUpdates)
+  }
+
   public setCommitSpellcheckEnabled(commitSpellcheckEnabled: boolean) {
     this.appStore._setCommitSpellcheckEnabled(commitSpellcheckEnabled)
+  }
+
+  public setShowCommitAuthorInfo(showCommitAuthorInfo: boolean) {
+    this.appStore._setShowCommitAuthorInfo(showCommitAuthorInfo)
   }
 
   public setUseWindowsOpenSSH(useWindowsOpenSSH: boolean) {
@@ -3281,6 +3809,163 @@ export class Dispatcher {
     )
   }
 
+  /**
+   * Cherry-picks the commits onto each target branch in turn, then checks out
+   * the current branch again.
+   */
+  public async cherryPickToBranches(
+    repository: Repository,
+    targetBranches: ReadonlyArray<Branch>,
+    commits: ReadonlyArray<CommitOneLine>,
+    sourceBranch: Branch | null
+  ): Promise<void> {
+    const [firstBranch, ...remaining] = targetBranches
+    if (firstBranch === undefined) {
+      return
+    }
+
+    // Checked here because the retry action of `cherryPick` would only
+    // cherry-pick to the first branch.
+    const retry: RetryAction = {
+      type: RetryActionType.CherryPickToBranches,
+      repository,
+      targetBranches,
+      commits,
+      sourceBranch,
+    }
+
+    if (this.appStore._checkForUncommittedChanges(repository, retry)) {
+      this.endMultiCommitOperation(repository)
+      return
+    }
+
+    const { tip } = this.repositoryStateManager.get(repository).branchesState
+    const returnToBranch = tip.kind === TipState.Valid ? tip.branch : null
+
+    this.initializeMultiCommitOperationStateCherryPick(
+      repository,
+      firstBranch,
+      commits,
+      sourceBranch
+    )
+    this.setMultiCommitOperationTargetBranch(repository, firstBranch)
+    this.setCherryPickBranchCreated(repository, false)
+    this.setCherryPickTargetBranchQueue(repository, {
+      remaining,
+      completed: [],
+      returnToBranch,
+    })
+
+    return this.cherryPick(repository, firstBranch, commits, sourceBranch)
+  }
+
+  private setCherryPickTargetBranchQueue(
+    repository: Repository,
+    targetBranchQueue: ICherryPickTargetBranchQueue
+  ) {
+    const { multiCommitOperationState: mcos } =
+      this.repositoryStateManager.get(repository)
+
+    if (
+      mcos === null ||
+      mcos.operationDetail.kind !== MultiCommitOperationKind.CherryPick
+    ) {
+      log.error('[cherryPick] - Not in cherry-pick operation state')
+      return
+    }
+
+    const { operationDetail } = mcos
+    this.repositoryStateManager.updateMultiCommitOperationState(
+      repository,
+      () => ({
+        operationDetail: { ...operationDetail, targetBranchQueue },
+      })
+    )
+  }
+
+  /** @returns false if the operation is not a multi-branch cherry pick. */
+  private async continueCherryPickTargetBranchQueue(
+    repository: Repository,
+    targetBranchName: string,
+    commits: ReadonlyArray<CommitOneLine>,
+    sourceBranch: Branch | null
+  ): Promise<boolean> {
+    const { multiCommitOperationState: mcos } =
+      this.repositoryStateManager.get(repository)
+
+    if (
+      mcos === null ||
+      mcos.operationDetail.kind !== MultiCommitOperationKind.CherryPick ||
+      mcos.operationDetail.targetBranchQueue === undefined
+    ) {
+      return false
+    }
+
+    const { remaining, completed, returnToBranch } =
+      mcos.operationDetail.targetBranchQueue
+    const completedBranchNames = [...completed, targetBranchName]
+    const [nextBranch, ...rest] = remaining
+
+    if (nextBranch !== undefined) {
+      const retry: RetryAction = {
+        type: RetryActionType.CherryPickToBranches,
+        repository,
+        targetBranches: remaining,
+        commits,
+        sourceBranch,
+      }
+
+      if (this.appStore._checkForUncommittedChanges(repository, retry)) {
+        this.endMultiCommitOperation(repository)
+        return true
+      }
+
+      this.setCherryPickTargetBranchQueue(repository, {
+        remaining: rest,
+        completed: completedBranchNames,
+        returnToBranch,
+      })
+      this.setMultiCommitOperationTargetBranch(repository, nextBranch)
+      this.repositoryStateManager.updateMultiCommitOperationState(
+        repository,
+        () => ({
+          userHasResolvedConflicts: false,
+          useCopilotConflictResolution: false,
+          copilotResolutions: null,
+          copilotResolutionSummary: null,
+          copilotSkippedFiles: null,
+          copilotResolutionProgress: null,
+          copilotResolutionAbortController: null,
+          copilotResolutionModel: null,
+        })
+      )
+      await this.cherryPick(repository, nextBranch, commits, sourceBranch)
+      return true
+    }
+
+    if (returnToBranch !== null && returnToBranch.name !== targetBranchName) {
+      await this.appStore._checkoutBranchReturnName(repository, returnToBranch)
+    }
+
+    this.closePopup(PopupType.MultiCommitOperation)
+
+    await this.changeCommitSelection(repository, [commits[0].sha], true)
+
+    this.setBanner({
+      type: BannerType.SuccessfulMultiBranchCherryPick,
+      targetBranchNames: completedBranchNames,
+      count: commits.length,
+    })
+
+    this.statsStore.recordOperationSuccessful(
+      MultiCommitOperationKind.CherryPick
+    )
+
+    this.endMultiCommitOperation(repository)
+    await this.refreshRepository(repository)
+    return true
+  }
+
   public async startCherryPickWithBranchName(
     repository: Repository,
     targetBranchName: string,
@@ -3364,7 +4049,13 @@ export class Dispatcher {
         'Tip is not in a valid state, which is required to start the cherry-pick flow.'
       )
     }
-    const sourceBranch = tip.branch
+    const sourceBranch = dragData.sourceBranch ?? tip.branch
+    if (sourceBranch.name === targetBranch.name) {
+      log.warn('[cherryPick] Cannot cherry-pick commits onto the same branch.')
+      this.endMultiCommitOperation(repository)
+      return
+    }
+
     const { commits } = dragData
 
     this.initializeMultiCommitOperation(
@@ -3540,6 +4231,16 @@ export class Dispatcher {
 
     switch (cherryPickResult) {
       case CherryPickResult.CompletedWithoutError:
+        if (
+          await this.continueCherryPickTargetBranchQueue(
+            repository,
+            targetBranchName,
+            commits,
+            sourceBranch
+          )
+        ) {
+          break
+        }
         await this.changeCommitSelection(repository, [commits[0].sha], true)
         await this.completeMultiCommitOperation(repository, commits.length)
         break
@@ -3669,6 +4370,14 @@ export class Dispatcher {
     this.appStore._setUseCustomEditor(useCustomEditor)
   }
 
+  /**
+   * Set whether or not the user wants to open paths with the program
+   * associated with them by the operating system
+   */
+  public setUseSystemDefaultProgram(useSystemDefaultProgram: boolean) {
+    this.appStore._setUseSystemDefaultProgram(useSystemDefaultProgram)
+  }
+
   /** Set the custom external editor info */
   public setCustomEditor(customEditor: ICustomIntegration) {
     this.appStore._setCustomEditor(customEditor)
@@ -3682,6 +4391,10 @@ export class Dispatcher {
   /** Set the custom shell info */
   public setCustomShell(customShell: ICustomIntegration) {
     this.appStore._setCustomShell(customShell)
+  }
+
+  public setBranchPresetScript(branchPresetScript: ICustomIntegration) {
+    this.appStore._setBranchPresetScript(branchPresetScript)
   }
 
   public async reorderCommits(
@@ -4430,6 +5143,34 @@ export class Dispatcher {
   /** Set whether the worktree list is shown even without linked worktrees. */
   public setAlwaysShowWorktreeList(alwaysShowWorktreeList: boolean) {
     return this.appStore._setAlwaysShowWorktreeList(alwaysShowWorktreeList)
+  }
+
+  public setShowBranchNameInRepoList(
+    showBranchNameInRepoList: ShowBranchNameInRepoListSetting
+  ) {
+    return this.appStore._updateShowBranchNameInRepoList(
+      showBranchNameInRepoList
+    )
+  }
+
+  public setCopyPathNormalization(value: CopyPathNormalization) {
+    return this.appStore._setCopyPathNormalization(value)
+  }
+
+  public copyPathToClipboard(path: string) {
+    this.copyPathsToClipboard([path])
+  }
+
+  public copyPathsToClipboard(paths: ReadonlyArray<string>) {
+    const copyPathNormalization = this.appStore.getState().copyPathNormalization
+    const text = paths
+      .map(p => convertToCopyPath(p, copyPathNormalization))
+      .join(EOL)
+    writeClipboardText(text)
+  }
+
+  public setBranchSortOrder(branchSortOrder: BranchSortOrder) {
+    return this.appStore._updateBranchSortOrder(branchSortOrder)
   }
 
   public setPreferAbsoluteDates(value: boolean) {

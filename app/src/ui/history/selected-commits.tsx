@@ -1,6 +1,6 @@
 import * as React from 'react'
-import { writeClipboardText } from '../main-process-proxy'
 import * as Path from 'path'
+import memoizeOne from 'memoize-one'
 
 import { Repository } from '../../models/repository'
 import { CommittedFileChange } from '../../models/status'
@@ -18,6 +18,8 @@ import {
   RevealInFileManagerLabel,
   OpenWithDefaultProgramLabel,
   CopyRelativeFilePathLabel,
+  CopySelectedPathsLabel,
+  CopySelectedRelativePathsLabel,
 } from '../lib/context-menu'
 import { ThrottledScheduler } from '../lib/throttled-scheduler'
 
@@ -26,6 +28,7 @@ import { Resizable } from '../resizable'
 import { showContextualMenu } from '../../lib/menu-item'
 
 import { FileList } from './file-list'
+import { getFolderPathMenuItems } from '../lib/file-tree-folder'
 import { SeamlessDiffSwitcher } from '../diff/seamless-diff-switcher'
 import { getDotComAPIEndpoint } from '../../lib/api'
 import { IMenuItem } from '../../lib/menu-item'
@@ -38,6 +41,14 @@ import { ExpandableCommitSummary } from './expandable-commit-summary'
 import { DiffHeader } from '../diff/diff-header'
 import { Account } from '../../models/account'
 import { Emoji } from '../../lib/emoji'
+import { assertNever } from '../../lib/fatal-error'
+import { getForgejoName } from '../../lib/forgejo-name'
+import { GitHubRepository } from '../../models/github-repository'
+import {
+  DiffPresentationStateComponent,
+  IDiffPresentationState,
+} from '../diff/diff-presentation-state'
+import { ChangedFilesHeader } from './changed-files-header'
 
 interface ISelectedCommitsProps {
   readonly repository: Repository
@@ -66,6 +77,18 @@ interface ISelectedCommitsProps {
   /** Whether we should display side by side diffs. */
   readonly showSideBySideDiff: boolean
 
+  /** Whether we should display the diff minimap. */
+  readonly showDiffMinimap: boolean
+
+  /** Whether text diff lines should wrap within the viewport. */
+  readonly wrapDiffLines: boolean
+
+  /** Whether the list of changed files is shown as a tree */
+  readonly fileTreeView: boolean
+
+  /** Whether the list/tree view mode switch is shown in the file list header */
+  readonly showViewModeSwitches: boolean
+
   /**
    * Called when the user requests to open a binary file in an the
    * system-assigned application for said file type.
@@ -93,31 +116,61 @@ interface ISelectedCommitsProps {
   readonly accounts: ReadonlyArray<Account>
 }
 
-interface ISelectedCommitsState {
+interface ISelectedCommitsState extends IDiffPresentationState {
   readonly isExpanded: boolean
+  readonly selectedFiles: ReadonlyArray<CommittedFileChange>
+  readonly fileFilterText: string
 }
 
 /** The History component. Contains the commit list, commit summary, and diff. */
-export class SelectedCommits extends React.Component<
+export class SelectedCommits extends DiffPresentationStateComponent<
   ISelectedCommitsProps,
   ISelectedCommitsState
 > {
   private readonly loadChangedFilesScheduler = new ThrottledScheduler(200)
+
+  private readonly getFilteredFiles = memoizeOne(
+    (files: ReadonlyArray<CommittedFileChange>, filterText: string) => {
+      const query = filterText.trim().toLowerCase()
+      return query === ''
+        ? files
+        : files.filter(f => f.path.toLowerCase().includes(query))
+    }
+  )
 
   public constructor(props: ISelectedCommitsProps) {
     super(props)
 
     this.state = {
       isExpanded: false,
+      selectedFiles: [],
+      fileFilterText: '',
+      ...this.createDiffPresentationState(),
     }
   }
 
-  private onFileSelected = (file: CommittedFileChange) => {
-    this.props.dispatcher.changeFileSelection(this.props.repository, file)
+  private onFileSelectionChanged = (
+    files: ReadonlyArray<CommittedFileChange>
+  ) => {
+    this.setState({ selectedFiles: files })
+    if (files.length === 1) {
+      this.props.dispatcher.changeFileSelection(this.props.repository, files[0])
+    }
+  }
+
+  private get filteredFiles() {
+    return this.getFilteredFiles(
+      this.props.changesetData.files,
+      this.state.fileFilterText
+    )
+  }
+
+  private onFileFilterTextChanged = (fileFilterText: string) => {
+    this.setState({ fileFilterText })
   }
 
   private onRowDoubleClick = (row: number) => {
-    const files = this.props.changesetData.files
+    const files = this.filteredFiles
     const file = files[row]
 
     this.props.onOpenInExternalEditor(file.path)
@@ -132,11 +185,34 @@ export class SelectedCommits extends React.Component<
       if (this.state.isExpanded) {
         this.setState({ isExpanded: false })
       }
+      if (this.state.selectedFiles.length > 0) {
+        this.setState({ selectedFiles: [] })
+      }
+      if (this.state.fileFilterText !== '') {
+        this.setState({ fileFilterText: '' })
+      }
+    }
+  }
+
+  public componentDidUpdate(prevProps: ISelectedCommitsProps) {
+    const previousFileId = prevProps.selectedFile?.id ?? null
+    const nextFileId = this.props.selectedFile?.id ?? null
+
+    if (
+      (previousFileId !== nextFileId ||
+        prevProps.currentDiff !== this.props.currentDiff) &&
+      this.state.canExpandWholeFile
+    ) {
+      this.resetWholeFileExpansionAvailability()
     }
   }
 
   public componentWillUnmount() {
     this.loadChangedFilesScheduler.clear()
+  }
+
+  protected getDispatcher() {
+    return this.props.dispatcher
   }
 
   private renderDiff() {
@@ -167,6 +243,13 @@ export class SelectedCommits extends React.Component<
           hideWhitespaceInDiff={this.props.hideWhitespaceInDiff}
           showDiffCheckMarks={false}
           showSideBySideDiff={this.props.showSideBySideDiff}
+          showDiffMinimap={this.props.showDiffMinimap}
+          wrapDiffLines={this.props.wrapDiffLines}
+          showWholeFile={this.state.showWholeFile}
+          onShowWholeFileChanged={this.onShowWholeFileChanged}
+          onWholeFileExpansionAvailabilityChanged={
+            this.onWholeFileExpansionAvailabilityChanged
+          }
           onOpenBinaryFile={this.props.onOpenBinaryFile}
           onChangeImageDiffType={this.props.onChangeImageDiffType}
           onHideWhitespaceInDiffChanged={this.onHideWhitespaceInDiffChanged}
@@ -183,6 +266,7 @@ export class SelectedCommits extends React.Component<
     }
 
     const { path, status } = selectedFile
+    const showWholeFileInHeader = this.getShowWholeFileToggleState()
 
     return (
       <DiffHeader
@@ -191,6 +275,13 @@ export class SelectedCommits extends React.Component<
         status={status}
         showSideBySideDiff={this.props.showSideBySideDiff}
         onShowSideBySideDiffChanged={this.onShowSideBySideDiffChanged}
+        showDiffMinimap={this.props.showDiffMinimap}
+        onShowDiffMinimapChanged={this.onShowDiffMinimapChanged}
+        wrapDiffLines={this.props.wrapDiffLines}
+        onWrapDiffLinesChanged={this.onWrapDiffLinesChanged}
+        canExpandWholeFile={this.state.canExpandWholeFile}
+        showWholeFile={showWholeFileInHeader}
+        onShowWholeFileChanged={this.onShowWholeFileChanged}
         hideWhitespaceInDiff={this.props.hideWhitespaceInDiff}
         onHideWhitespaceInDiffChanged={this.onHideWhitespaceInDiffChanged}
         onDiffOptionsOpened={this.props.onDiffOptionsOpened}
@@ -259,30 +350,47 @@ export class SelectedCommits extends React.Component<
     // -1 for right hand side border
     const availableWidth = clamp(this.props.commitSummaryWidth) - 1
 
+    const filteredFiles = this.filteredFiles
+
     return (
       <>
         {this.renderFileHeader()}
+        {filteredFiles.length === 0 && (
+          <div className="file-list-no-results">No matching files</div>
+        )}
         <FileList
-          files={files}
-          onSelectedFileChanged={this.onFileSelected}
-          selectedFile={this.props.selectedFile}
+          files={filteredFiles}
+          onSelectionChanged={this.onFileSelectionChanged}
+          selectedFiles={this.state.selectedFiles}
           availableWidth={availableWidth}
           onContextMenu={this.onContextMenu}
           onRowDoubleClick={this.onRowDoubleClick}
+          treeView={this.props.fileTreeView}
+          getFolderContextMenuItems={this.getFolderContextMenuItems}
         />
       </>
     )
   }
 
   private renderFileHeader() {
-    const fileCount = this.props.changesetData.files.length
-    const filesPlural = fileCount === 1 ? 'file' : 'files'
     return (
-      <div className="file-list-header">
-        {fileCount} changed {filesPlural}
-      </div>
+      <ChangedFilesHeader
+        fileCount={this.props.changesetData.files.length}
+        filterText={this.state.fileFilterText}
+        onFilterTextChanged={this.onFileFilterTextChanged}
+        treeView={this.props.fileTreeView}
+        onTreeViewChanged={this.onTreeViewChanged}
+        showViewModeSwitches={this.props.showViewModeSwitches}
+      />
     )
   }
+
+  private onTreeViewChanged = (treeView: boolean) => {
+    this.props.dispatcher.setHistoryFileTreeView(treeView)
+  }
+
+  private getFolderContextMenuItems = (path: string) =>
+    getFolderPathMenuItems(this.props.repository, this.props.dispatcher, path)
 
   /**
    * Open file with default application.
@@ -402,6 +510,46 @@ export class SelectedCommits extends React.Component<
       ? `Open in ${externalEditorLabel}`
       : DefaultEditorLabel
 
+    const visibleFiles = this.filteredFiles
+    const selectedFiles = this.state.selectedFiles.filter(sf =>
+      visibleFiles.some(f => f.path === sf.path)
+    )
+    const isMultiSelect =
+      selectedFiles.length > 1 && selectedFiles.some(f => f.path === file.path)
+    const filesToCopy = isMultiSelect ? selectedFiles : [file]
+
+    const copyPathItems: ReadonlyArray<IMenuItem> =
+      filesToCopy.length === 1
+        ? [
+            {
+              label: CopyFilePathLabel,
+              action: () => this.props.dispatcher.copyPathToClipboard(fullPath),
+            },
+            {
+              label: CopyRelativeFilePathLabel,
+              action: () =>
+                this.props.dispatcher.copyPathToClipboard(
+                  Path.normalize(file.path)
+                ),
+            },
+          ]
+        : [
+            {
+              label: CopySelectedPathsLabel,
+              action: () =>
+                this.props.dispatcher.copyPathsToClipboard(
+                  filesToCopy.map(f => Path.join(repository.path, f.path))
+                ),
+            },
+            {
+              label: CopySelectedRelativePathsLabel,
+              action: () =>
+                this.props.dispatcher.copyPathsToClipboard(
+                  filesToCopy.map(f => Path.normalize(f.path))
+                ),
+            },
+          ]
+
     const items: IMenuItem[] = [
       {
         label: RevealInFileManagerLabel,
@@ -419,29 +567,16 @@ export class SelectedCommits extends React.Component<
         enabled: isSafeExtension && fileExistsOnDisk,
       },
       { type: 'separator' },
-      {
-        label: CopyFilePathLabel,
-        action: () => writeClipboardText(fullPath),
-      },
-      {
-        label: CopyRelativeFilePathLabel,
-        action: () => writeClipboardText(Path.normalize(file.path)),
-      },
+      ...copyPathItems,
       { type: 'separator' },
     ]
 
-    let viewOnGitHubLabel = 'View on GitHub'
     const gitHubRepository = repository.gitHubRepository
 
-    if (
-      gitHubRepository &&
-      gitHubRepository.endpoint !== getDotComAPIEndpoint()
-    ) {
-      viewOnGitHubLabel = 'View on GitHub Enterprise'
-    }
-
     items.push({
-      label: viewOnGitHubLabel,
+      label: gitHubRepository
+        ? getViewOnGitHubLabel(gitHubRepository)
+        : 'Not uploaded to GitHub',
       action: () => this.onViewOnGitHub(selectedCommits[0].sha, file),
       enabled:
         selectedCommits.length === 1 &&
@@ -470,4 +605,26 @@ function NoCommitSelected() {
       No commit selected
     </div>
   )
+}
+
+function getViewOnGitHubLabel(gitHubRepository: GitHubRepository) {
+  switch (gitHubRepository.type) {
+    case 'github':
+      return gitHubRepository.endpoint === getDotComAPIEndpoint()
+        ? 'View on GitHub'
+        : 'View on GitHub Enterprise'
+    case 'bitbucket':
+      return 'View on Bitbucket'
+    case 'gitlab':
+      return 'View on GitLab'
+    case 'forgejo':
+      return `View on ${getForgejoName(gitHubRepository.endpoint)}`
+    case 'gitea':
+      return 'View on Gitea'
+    default:
+      assertNever(
+        gitHubRepository.type,
+        `Unknown type: ${gitHubRepository.type}`
+      )
+  }
 }

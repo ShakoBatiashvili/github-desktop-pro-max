@@ -62,6 +62,9 @@ interface IGitProps {
   readonly enableGitHookEnv: boolean
   readonly cacheGitHookEnv: boolean
   readonly selectedShell: string
+
+  readonly showCommitAuthorInfo: boolean
+  readonly onShowCommitAuthorInfoChanged: (show: boolean) => void
 }
 
 const windowsShells: ReadonlyArray<SupportedHooksEnvShell> = [
@@ -112,6 +115,20 @@ export class Git extends React.Component<IGitProps, IGitState> {
   private renderHooksSettings() {
     return (
       <>
+        {__FLATPAK__ && (
+          <div className="git-hooks-flatpak-warning">
+            <span className="warning-icon">⚠️</span>
+            You're running the Flatpak version. Git hooks run inside the Flatpak
+            sandbox and cannot access programs installed on your system (such as
+            version managers, linters, or other tools your hooks rely on). If
+            your hooks depend on such programs, install a native package
+            instead. See the{' '}
+            <LinkButton uri="https://github.com/desktop-plus/desktop-plus#download-and-installation-">
+              installation instructions
+            </LinkButton>
+            .
+          </div>
+        )}
         <Checkbox
           label="Load Git hook environment variables from shell"
           ariaDescribedBy="git-hooks-env-description"
@@ -121,11 +138,11 @@ export class Git extends React.Component<IGitProps, IGitState> {
           onChange={this.onEnableGitHookEnvChanged}
         />
         <p id="git-hooks-env-description" className="settings-description">
-          When enabled, GitHub Desktop will attempt to load environment
-          variables from your shell when executing Git hooks. This is useful if
-          your Git hooks depend on environment variables set in your shell
-          configuration files, a common practice for version managers such as
-          nvm, rbenv, asdf, etc.
+          When enabled, Desktop Plus will attempt to load environment variables
+          from your shell when executing Git hooks. This is useful if your Git
+          hooks depend on environment variables set in your shell configuration
+          files, a common practice for version managers such as nvm, rbenv,
+          asdf, etc.
         </p>
 
         {this.props.enableGitHookEnv && __WIN32__ && (
@@ -201,6 +218,12 @@ export class Git extends React.Component<IGitProps, IGitState> {
     return null
   }
 
+  private onShowCommitAuthorInfoChanged = (
+    event: React.FormEvent<HTMLInputElement>
+  ) => {
+    this.props.onShowCommitAuthorInfoChanged(event.currentTarget.checked)
+  }
+
   private renderGitConfigAuthorInfo() {
     return (
       <>
@@ -217,6 +240,24 @@ export class Git extends React.Component<IGitProps, IGitState> {
         {this.props.commitIdentityMode === 'desktop'
           ? this.renderManagedIdentities()
           : this.renderGitIdentity()}
+        <h2>Commit Identity Display</h2>
+        <Checkbox
+          label="Show effective identity and config scope above commit message"
+          value={
+            this.props.showCommitAuthorInfo
+              ? CheckboxValue.On
+              : CheckboxValue.Off
+          }
+          onChange={this.onShowCommitAuthorInfoChanged}
+        />
+        <p className="git-settings-description">
+          Git resolves author identity from multiple config files with different
+          priorities.{' '}
+          <LinkButton uri="https://git-scm.com/docs/git-config#SCOPES">
+            Learn more about config scopes
+          </LinkButton>
+          .
+        </p>
       </>
     )
   }

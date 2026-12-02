@@ -9,6 +9,12 @@ import { ErrorWithMetadata } from '../../../src/lib/error-with-metadata'
 import { acquireAssistedCommitGitLease } from '../../../src/lib/git/repository-operation'
 import { ISerializableMenuItem } from '../../../src/lib/menu-item'
 import { AheadBehindStore } from '../../../src/lib/stores/ahead-behind-store'
+import {
+  CommitHistoryViewMode,
+  commitGraph_getStoredViewMode,
+  commitGraph_setStoredViewMode,
+} from '../../../src/lib/stores/commit-graph-state'
+import { DEFAULT_BRANCH_SORT_ORDER } from '../../../src/models/branch-sort-order'
 import { AssistedCommitRunState } from '../../../src/models/assisted-commit-run'
 import { Commit } from '../../../src/models/commit'
 import { CommitIdentity } from '../../../src/models/commit-identity'
@@ -53,7 +59,8 @@ async function renderHistory(t: TestContext) {
     selectedSection: RepositorySectionTab.History,
     compareState: {
       ...state.compareState,
-      commitSHAs: commits.map(commit => commit.sha),
+      allHistoryCommitSHAs: commits.map(commit => commit.sha),
+      filteredHistoryCommitSHAs: commits.map(commit => commit.sha),
     },
     commitLookup: new Map(commits.map(commit => [commit.sha, commit])),
     localCommitSHAs: commits.map(commit => commit.sha),
@@ -74,6 +81,7 @@ async function renderHistory(t: TestContext) {
       emoji={new Map()}
       sidebarWidth={width}
       commitSummaryWidth={width}
+      commitGraphBranchListWidth={width}
       stashedFilesWidth={width}
       issuesStore={h.stores.issuesStore}
       gitHubUserStore={h.stores.gitHubUserStore}
@@ -107,12 +115,26 @@ async function renderHistory(t: TestContext) {
       skipCommitHooks={false}
       signOffCommits={false}
       allowEmptyCommit={false}
+      showDiffMinimap={false}
+      wrapDiffLines={false}
+      fileTreeView={false}
+      historyFileTreeView={false}
+      showViewModeSwitches={false}
+      showConventionalCommitBadges={false}
+      showCommitAuthorInfo={false}
+      commitMessageGenerationDisabled={false}
+      branchSortOrder={DEFAULT_BRANCH_SORT_ORDER}
+      showCompareTab={true}
       onUpdateCommitOptions={() => {}}
     />
   )
+  // Reordering is only available in the commit graph's list view
+  const previousViewMode = commitGraph_getStoredViewMode()
+  commitGraph_setStoredViewMode(CommitHistoryViewMode.List)
+  t.after(() => commitGraph_setStoredViewMode(previousViewMode))
   const view = render(element())
   const sidebar = () => {
-    const component = ref.current?.['compareSidebarRef'].current
+    const component = ref.current?.['commitGraphSidebarRef'].current
     assert.ok(component)
     return component
   }

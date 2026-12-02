@@ -3,13 +3,21 @@ import * as Path from 'path'
 
 import { Account, isSameAccount } from '../models/account'
 import { IRemote } from '../models/remote'
-import { API, getAPIEndpoint, getHTMLURL, IAPIFullRepository } from './api'
 import {
+  API,
+  deriveApiType,
+  getAPIEndpoint,
+  getHTMLURL,
+  IAPIFullRepository,
+} from './api'
+import {
+  asHost,
   IGitRemoteURL,
   parseRemote,
   parseRepositoryIdentifier,
 } from './remote-parsing'
 import { caseInsensitiveEquals } from './compare'
+import { getResolvedSSHRemoteUrl } from './ssh/resolve-ssh-host'
 import { GitHubRepository } from '../models/github-repository'
 import {
   Repository,
@@ -114,10 +122,19 @@ export async function chooseAccountForRemoteRepository(
   }
 
   const { name, owner, account } = accessible[0]
+  const type =
+    account.apiType === 'dotcom' || account.apiType === 'enterprise'
+      ? 'github'
+      : account.apiType
   const repository = new Repository(
     path,
     -1,
-    new GitHubRepository(name, new Owner(owner, account.endpoint, -1), -1),
+    new GitHubRepository(
+      name,
+      type,
+      new Owner(owner, account.endpoint, -1, undefined, type),
+      -1
+    ),
     false
   )
   assertIsRepositoryWithGitHubRepository(repository)
@@ -163,12 +180,9 @@ export interface IMatchedGitHubRepository {
  * port says nothing about the web server's port, so it's dropped.
  */
 function getRemoteWebHost(remote: IGitRemoteURL): string | null {
-  const hostname =
-    remote.protocol === 'https'
-      ? remote.hostname
-      : remote.hostname.replace(/:\d+$/, '')
+  const host = remote.protocol === 'https' ? asHost(remote) : remote.hostname
   try {
-    return new URL.URL(`https://${hostname}`).host.toLowerCase()
+    return new URL.URL(`https://${host}`).host.toLowerCase()
   } catch {
     return null
   }
@@ -243,7 +257,16 @@ export function toAnonymousMatch(
   owner: string,
   name: string
 ): IMatchedGitHubRepository {
-  const account = new Account('', endpoint, '', [], '', -1, '')
+  const account = new Account(
+    '',
+    endpoint,
+    deriveApiType(endpoint),
+    '',
+    [],
+    '',
+    -1,
+    ''
+  )
   return { account, owner, name }
 }
 
@@ -294,8 +317,22 @@ export function urlMatchesRemote(url: string | null, remote: IRemote): boolean {
     return false
   }
 
+  // A remote written against an SSH config alias only matches through the
+  // host the alias resolves to, which is known once the repository has been
+  // matched with its account.
+  return (
+    urlsMatchAsRemotes(url, remote.url) ||
+    urlsMatchAsRemotes(url, getResolvedSSHRemoteUrl(remote.url))
+  )
+}
+
+function urlsMatchAsRemotes(
+  url: string,
+  remoteUrlString: string | null
+): boolean {
   const cloneUrl = parseRemote(url)
-  const remoteUrl = parseRemote(remote.url)
+  const remoteUrl =
+    remoteUrlString === null ? null : parseRemote(remoteUrlString)
 
   if (remoteUrl == null || cloneUrl == null) {
     return false

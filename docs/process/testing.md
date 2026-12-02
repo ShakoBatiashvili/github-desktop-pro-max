@@ -183,6 +183,7 @@
 ### View top-level menu
   - [ ] Show Changes (Mac: `⌘1`; Windows: `Ctrl+1`)
   - [ ] Show History (Mac: `⌘2`; Windows: `Ctrl+2`)
+  - [ ] Show Compare (Mac: `⌘3`; Windows: `Ctrl+3`)
   - [ ] Show Repositories List (Mac: `⌘T`; Windows: `Ctrl+T`)
   - [ ] Show Branches List (Mac: `⌘B`; Windows: `Ctrl+B`)
   - [ ] Go to Summary (Mac: `⌘G`; Windows: `Ctrl+G`)
@@ -287,7 +288,7 @@
 ### Repositories list
   - [ ] Current repository is always shown in top slot with respective icon; if repository exists
   - [ ] Opening list shows all repositories, categorized by owner in alpha format with a working filter
-    - [ ] If more than six repositories, a Recent group will appear at the top of the list; limit 3 repositories
+    - [ ] If more than six repositories, a Recent group will appear at the top of the list
     - [ ] `ESC` clears the filter
     - [ ] Search filter match results in bold characters
     - [ ] A repository with uncommitted files shows a `•` next to name

@@ -1,19 +1,25 @@
 import { ISecureStore } from './stores/stores'
 import { getKeyForAccount } from './auth'
 import { Account, accountEquals, getAccountKey } from '../models/account'
-import { deleteToken, getHTMLURL } from './api'
+import { getHTMLURL } from './api'
 import {
   IOAuthToken,
   OAuthRefreshRejectedError,
   OAuthTokenResponseError,
   OAuthTokenRequestError,
   TokenRefreshFailureKind,
-  refreshOAuthToken,
 } from './oauth-token'
 import {
   AccountCredential,
+  deserializeAccountCredential,
   serializeAccountCredential,
 } from './account-credential'
+import {
+  renewAccountToken,
+  revokeAccountToken,
+  RevocableToken,
+} from './third-party-oauth-token'
+import { sleep } from './promise'
 import { enableTestMenuItems } from './feature-flag'
 
 /** Renew credentials that expire within this window before handing them out. */
@@ -21,11 +27,26 @@ export const refreshMargin = 10 * 60 * 1000
 /** Stop waiting for a leased token's holders once it is this close to expiring. */
 const leasedRenewalMargin = 60 * 1000
 const revocationTimeout = 30_000
+/** Wait this long before renewing again after a rejected token failed to renew. */
+const recoveryRetryInterval = 60_000
+const maxRenewalJitter = 5 * 60 * 1000
+/** Added to renewal margins, so app windows rarely renew at the same time. */
+const renewalJitter = process.env.TEST_ENV
+  ? 0
+  : crypto.getRandomValues(new Uint32Array(1))[0] % maxRenewalJitter
+/**
+ * After the provider rejects this window's refresh token, secure storage is
+ * read again after these delays, in case another window's concurrent renewal
+ * is still being saved.
+ */
+const rereadDelays: ReadonlyArray<number> = process.env.TEST_ENV
+  ? []
+  : [1_000, 1_500]
 
 /** Authentication cannot proceed until the user signs in again. */
 export class AccountRequiresSignInError extends Error {
   public constructor() {
-    super('Your GitHub session could not be renewed. Please sign in again.')
+    super('Your session could not be renewed. Please sign in again.')
   }
 }
 
@@ -39,6 +60,15 @@ interface ICredentialSession {
   readonly leases: Set<ILease>
   /** Callers waiting for a leased token to be released or the session to retire. */
   readonly leaseWaiters: Set<() => void>
+  /** The credential this session was signed out for being unusable, if any. */
+  signedOutCredential?: AccountCredential
+  /**
+   * A token this session obtained because its predecessor was rejected, by
+   * renewing or adopting another window's pair. It is never renewed again.
+   */
+  recoveredToken?: string
+  /** The last renewal attempted for a rejected token, which failed. */
+  failedRecovery?: { readonly token: string; readonly at: number }
 }
 
 interface ILease {
@@ -101,6 +131,12 @@ export interface ICredentialSessionsDelegate {
    * disagrees with the installed session.
    */
   readonly onSignedIn: (account: Account) => void
+
+  /**
+   * Another app window may have removed the account, so its credential is
+   * already gone. Return false to keep it, e.g. while secure storage is locked.
+   */
+  readonly onRemovedElsewhere?: (account: Account) => boolean
 }
 
 /**
@@ -134,9 +170,9 @@ export class CredentialSessions {
   public constructor(
     private readonly secureStore: ISecureStore,
     private readonly delegate: ICredentialSessionsDelegate,
-    private readonly renewToken = refreshOAuthToken,
+    private readonly renewToken = renewAccountToken,
     private readonly now = Date.now,
-    private readonly revokeToken = deleteToken
+    private readonly revokeToken = revokeAccountToken
   ) {}
 
   /**
@@ -215,6 +251,9 @@ export class CredentialSessions {
       if (this.sessionsByKey.has(getAccountKey(account))) {
         return
       }
+      if (await this.hasNewerStoredCredential(account)) {
+        return
+      }
       await this.secureStore.deleteItem(
         getKeyForAccount(account),
         account.login
@@ -245,22 +284,51 @@ export class CredentialSessions {
     )
   }
 
-  /** Resolve token snapshots held by long-lived clients without changing identity. */
-  public async resolveToken(endpoint: string, token: string): Promise<string> {
-    if (token === '') {
+  /**
+   * Resolve token snapshots held by long-lived clients without changing identity.
+   *
+   * `login` is the caller's account, when known: it's the only way to tell
+   * which of an endpoint's accounts an empty token belongs to.
+   */
+  public async resolveToken(
+    endpoint: string,
+    token: string,
+    login?: string
+  ): Promise<string> {
+    const caller =
+      login === undefined
+        ? undefined
+        : this.sessionsByKey.get(getAccountKey({ endpoint, login }))
+    if (token === '' && caller?.credential === null) {
+      // Secure storage may have been unavailable when this window loaded it.
+      return this.validToken(caller)
+    }
+    if (token === '' && login === undefined) {
       // Accounts restored without a stored credential have an empty token.
       // We can't tell which of them a client belongs to, but none of them can
       // authenticate, so require all of them to sign in again.
       const missing = this.getSessionsForEndpoint(endpoint).filter(
         s => s.credential === null
       )
-      if (missing.length > 0) {
-        await Promise.all(missing.map(s => this.requireSignIn(s)))
+      // validToken first adopts a credential that secure storage now has
+      // (e.g. once unlocked) and only requires sign in otherwise.
+      const results = await Promise.allSettled(
+        missing.map(s => this.validToken(s))
+      )
+      if (results.some(r => r.status === 'rejected')) {
         throw new AccountRequiresSignInError()
       }
     }
     const session = this.sessionsByToken.get(this.tokenKey(endpoint, token))
-    return session === undefined ? token : this.validToken(session)
+    // Never resolve a caller's token to another account's current token.
+    if (
+      session === undefined ||
+      (login !== undefined &&
+        getAccountKey(session.account) !== getAccountKey({ endpoint, login }))
+    ) {
+      return token
+    }
+    return this.validToken(session)
   }
 
   /**
@@ -555,10 +623,73 @@ export class CredentialSessions {
         return
       }
     }
+    if (await this.recoverRejectedToken(session, token)) {
+      return
+    }
     const retired = await this.requireSignIn(session)
     if (retired !== null) {
       void this.revokeUnusedToken(retired)
     }
+  }
+
+  /**
+   * Keep a session whose current token was rejected if it can still be
+   * used: another app window may have rotated the pair (which revokes the
+   * old access token on some providers), and a rotating pair is renewed once
+   * before giving up on it.
+   */
+  private async recoverRejectedToken(
+    session: ICredentialSession,
+    token: string
+  ): Promise<boolean> {
+    const credential = session.credential
+    if (credential === null) {
+      return false
+    }
+    // A recovered token is never renewed again, so wait in case the other
+    // window whose renewal revoked it is still saving the new pair.
+    const adopted =
+      session.recoveredToken === token && credential.refreshToken !== undefined
+        ? await this.adoptConcurrentRenewal(session, credential)
+        : await this.adoptStoredCredential(session, credential)
+    if (adopted !== null && adopted !== 'missing') {
+      // Windows must not keep handing each other replacements forever.
+      session.recoveredToken = adopted.accessToken
+      return true
+    }
+    if (session.credential !== credential) {
+      return true
+    }
+    // A renewal started meanwhile will replace the token.
+    if (session.refreshing !== undefined) {
+      return true
+    }
+    if (
+      credential.refreshToken === undefined ||
+      session.recoveredToken === token
+    ) {
+      return false
+    }
+    const failed = session.failedRecovery
+    if (
+      failed?.token === token &&
+      failed.at + recoveryRetryInterval > this.now()
+    ) {
+      return true
+    }
+    session.failedRecovery = { token, at: this.now() }
+    const renewing = this.rotate(session, credential)
+    session.refreshing = renewing
+    try {
+      session.recoveredToken = await renewing
+    } catch {
+      // Renewal signs out when the pair is rejected, and keeps it otherwise.
+    } finally {
+      if (session.refreshing === renewing) {
+        session.refreshing = undefined
+      }
+    }
+    return true
   }
 
   /**
@@ -567,9 +698,7 @@ export class CredentialSessions {
    * Cleanup is bounded and failures are logged. Callers need not await it, but
    * must only pass credentials that have not been installed for an account.
    */
-  public async revokeUnusedToken(
-    account: Pick<Account, 'endpoint' | 'token'>
-  ): Promise<void> {
+  public async revokeUnusedToken(account: RevocableToken): Promise<void> {
     const controller = new AbortController()
     let timeout: ReturnType<typeof setTimeout> | undefined
     const deadline = new Promise<never>((_, reject) => {
@@ -620,7 +749,111 @@ export class CredentialSessions {
     if (this.sessionsByKey.get(getAccountKey(session.account)) !== session) {
       return Promise.resolve(null)
     }
+    session.signedOutCredential = session.credential
     return this.delegate.requireSignIn(session.account)
+  }
+
+  /**
+   * Another app window may have rotated the pair this session holds, or
+   * removed the account. 'missing' means the stored credential is gone,
+   * whether or not the account was removed for it.
+   */
+  private async adoptStoredCredential(
+    session: ICredentialSession,
+    current: AccountCredential
+  ): Promise<IOAuthToken | null | 'missing'> {
+    const { account } = session
+    const stored = await this.readStoredCredential(account)
+    if (
+      stored === undefined ||
+      session.retired ||
+      session.credential !== current
+    ) {
+      return null
+    }
+    if (stored === null) {
+      if (current === null || this.delegate.onRemovedElsewhere === undefined) {
+        return null
+      }
+      this.retireRemovedSession(session)
+      return 'missing'
+    }
+    if (stored.accessToken === current?.accessToken) {
+      return null
+    }
+    session.credential = stored
+    session.expirationOverride = undefined
+    this.sessionsByToken.set(
+      this.tokenKey(account.endpoint, stored.accessToken),
+      session
+    )
+    this.delegate.onTokenRenewed(account, stored.accessToken)
+    log.info('Adopted OAuth credentials saved by another window.')
+    return stored
+  }
+
+  /**
+   * Another app window's concurrent renewal can be saved shortly after the
+   * provider rejected this window's refresh token.
+   */
+  private async adoptConcurrentRenewal(
+    session: ICredentialSession,
+    current: IOAuthToken
+  ): Promise<IOAuthToken | null | 'missing'> {
+    for (let attempt = 0; ; attempt++) {
+      if ((await this.adoptStoredCredential(session, current)) === 'missing') {
+        return 'missing'
+      }
+      if (
+        session.retired ||
+        session.credential !== current ||
+        attempt >= rereadDelays.length
+      ) {
+        break
+      }
+      await sleep(rereadDelays[attempt])
+    }
+    return session.credential === current ? null : session.credential
+  }
+
+  /** The stored credential, or undefined if it cannot be read. */
+  public async readStoredCredential(
+    account: Account
+  ): Promise<AccountCredential | undefined> {
+    try {
+      return deserializeAccountCredential(
+        await this.secureStore.getItem(getKeyForAccount(account), account.login)
+      )
+    } catch {
+      return undefined
+    }
+  }
+
+  private retireRemovedSession(session: ICredentialSession) {
+    if (this.getSession(session.account) !== session) {
+      return
+    }
+    // A locked keyring can also return nothing.
+    if (this.delegate.onRemovedElsewhere?.(session.account) !== true) {
+      log.warn('Secure storage returned no credentials; keeping the account.')
+      return
+    }
+    log.info('Removed an account that was removed in another window.')
+    this.retireSession(session.account)
+  }
+
+  /**
+   * Another app window may have saved a new credential since this account was
+   * signed out. Removing an account on purpose always deletes it.
+   */
+  private async hasNewerStoredCredential(account: Account): Promise<boolean> {
+    const signedOut = this.sessionsByAccount.get(account)?.signedOutCredential
+    if (signedOut === undefined) {
+      return false
+    }
+    // Unreadable contents are kept: deleting them might delete a newer sign-in.
+    const stored = await this.readStoredCredential(account)
+    return stored !== null && stored?.accessToken !== signedOut?.accessToken
   }
 
   private async validToken(
@@ -630,6 +863,10 @@ export class CredentialSessions {
   ): Promise<string> {
     if (session.retired) {
       throw new AccountRequiresSignInError()
+    }
+    if (session.credential === null) {
+      // Secure storage may have been unavailable when this window loaded it.
+      await this.adoptStoredCredential(session, null)
     }
     const credential = session.credential
     if (credential === null) {
@@ -643,7 +880,7 @@ export class CredentialSessions {
     if (
       credential.refreshToken === undefined ||
       (credential.expiresAt !== undefined &&
-        credential.expiresAt > this.now() + minimumValidity)
+        credential.expiresAt > this.now() + minimumValidity + renewalJitter)
     ) {
       return credential.accessToken
     }
@@ -686,6 +923,20 @@ export class CredentialSessions {
     credential: IOAuthToken
   ): Promise<string> {
     const { account } = session
+    // Another app window may have renewed the pair since this one read it.
+    const adopted = await this.adoptStoredCredential(session, credential)
+    const current = session.credential
+    if (session.retired || current === null) {
+      throw new AccountRequiresSignInError()
+    }
+    if (adopted === 'missing') {
+      throw new Error(
+        'Unable to read your stored credentials. Unlock your keychain and try again.'
+      )
+    }
+    if (current !== credential) {
+      return current.accessToken
+    }
     const refreshToken = credential.refreshToken
     if (refreshToken === undefined) {
       throw new Error('Cannot renew a credential without a refresh token.')
@@ -710,7 +961,8 @@ export class CredentialSessions {
     try {
       renewed = await this.renewToken(
         getHTMLURL(account.endpoint),
-        refreshToken
+        refreshToken,
+        account
       )
     } catch (e) {
       if (!session.retired) {
@@ -718,6 +970,13 @@ export class CredentialSessions {
           e instanceof OAuthRefreshRejectedError ||
           e instanceof OAuthTokenResponseError
         ) {
+          const concurrent = await this.adoptConcurrentRenewal(
+            session,
+            credential
+          )
+          if (concurrent !== null && concurrent !== 'missing') {
+            return concurrent.accessToken
+          }
           notifyRefreshEvent({ kind: 'non-transient-failure' })
           await requireSignInAfterRefreshFailure()
         } else {
@@ -730,7 +989,7 @@ export class CredentialSessions {
             'OAuth renewal failed; retaining credentials for a later retry.'
           )
           throw new Error(
-            'Unable to renew your GitHub session. Check your connection and try again shortly.'
+            'Unable to renew your session. Check your connection and try again shortly.'
           )
         }
       } else {
@@ -763,7 +1022,7 @@ export class CredentialSessions {
       }
       void this.revokeUnusedToken(account.withToken(renewed.accessToken))
       throw new Error(
-        'Unable to save renewed GitHub credentials. Please sign in again.'
+        'Unable to save renewed credentials. Please sign in again.'
       )
     }
     if (session.retired) {

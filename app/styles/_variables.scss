@@ -43,6 +43,22 @@ $overlay-background-color: rgba(0, 0, 0, 0.4);
   --secondary-button-focus-shadow-color: #{rgba($gray-200, 0.75)};
   --secondary-button-focus-border-color: #{$gray-300};
 
+  --button-destructive-background: #{$red-100};
+  --button-destructive-border-color: #{$red-200};
+  --button-destructive-text-color: #{$red-800};
+  --button-destructive-hover-background: #{$red-200};
+  --button-destructive-hover-border-color: #{$red-300};
+  --button-destructive-focus-background: #{$red-200};
+  --button-destructive-focus-border-color: #{$red-300};
+
+  --segmented-control-track-background: #{darken($gray-100, 3%)};
+  --segmented-control-track-border-color: var(--box-border-color);
+  --segmented-control-text-color: var(--text-secondary-color);
+  --segmented-control-hover-background: #{$gray-200};
+  --segmented-control-selected-background: #{$white};
+  --segmented-control-selected-border-color: #{$gray-300};
+  --segmented-control-selected-text-color: var(--text-color);
+
   /**
    * Color for icons that are placed on top of a colored backing
    * (like a circle badge icon)
@@ -83,6 +99,11 @@ $overlay-background-color: rgba(0, 0, 0, 0.4);
    * Font weight to use for light text
    */
   --font-weight-light: 300;
+
+  /**
+   * Font weight to use for normal text
+   */
+  --font-weight-normal: 400;
 
   // Pixel value used to responsively scale all typography. Applied to the `<html>` element.
   // When adding a new font-size variable, please update the fix-emoji-spacing.ts file.
@@ -329,6 +350,7 @@ $overlay-background-color: rgba(0, 0, 0, 0.4);
     */
   --list-item-badge-color: #{$gray-800};
   --list-item-badge-background-color: #{$gray-200};
+  --branch-pill-background-color: #{$gray-100};
   --list-item-selected-badge-color: #{$gray-900};
   --list-item-selected-badge-background-color: #{$gray-300};
   --list-item-selected-active-badge-color: #{$gray-900};
@@ -537,6 +559,8 @@ $overlay-background-color: rgba(0, 0, 0, 0.4);
   --pr-approved-icon-background-color: #2da44e;
   --pr-commented-icon-color: var(--md-fg-muted-color);
   --pr-commented-icon-background-color: #eaeef2;
+
+  --unpushed-branch-color: #{$yellow-900};
 
   --call-to-action-bubble-border-color: #{$green};
   --call-to-action-bubble-color: #{$green};

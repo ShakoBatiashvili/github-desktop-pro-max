@@ -27,8 +27,17 @@ describe('AppStore explicitly adding repositories', () => {
   let statsStore: StatsStore
   let stores: ITestStores
   const endpoint = 'https://api.github.com'
-  const alice = new Account('alice', endpoint, 'alice-token', [], '', 1, '')
-  const bob = new Account('bob', endpoint, 'bob-token', [], '', 2, '')
+  const alice = new Account(
+    'alice',
+    endpoint,
+    'dotcom',
+    'alice-token',
+    [],
+    '',
+    1,
+    ''
+  )
+  const bob = new Account('bob', endpoint, 'dotcom', 'bob-token', [], '', 2, '')
   const apiRepository = {
     ...createMockAPIRepository(),
     parent: undefined,
@@ -51,6 +60,7 @@ describe('AppStore explicitly adding repositories', () => {
       namedExports: {
         ...(await import('../../../src/ui/main-process-proxy')),
         getAppMenu: () => {},
+        updateMenuState: () => {},
         updateAccounts: () => {},
         updatePreferredAppMenuItemLabels: () => {},
       },
@@ -564,7 +574,10 @@ describe('AppStore explicitly adding repositories', () => {
       })
 
       it('uses the current account after switching back to a worktree', async t => {
-        const { main } = await setupWorktree(t)
+        const { main, added: linked } = await setupWorktree(t)
+        // Switching must move this record rather than select the linked
+        // worktree's own record, which only differs in path on macOS/Windows.
+        await stores.repositoriesStore.removeRepository(linked)
         const { listWorktrees } = await import('../../../src/lib/git/worktree')
         const { realpath } = await import('fs/promises')
         const mainPath = await realpath(main.path)
@@ -703,7 +716,12 @@ describe('AppStore explicitly adding repositories', () => {
     const repository = new Repository(
       '/enterprise',
       -1,
-      new GitHubRepository('repo', new Owner('owner', enterprise, -1), -1),
+      new GitHubRepository(
+        'repo',
+        'github',
+        new Owner('owner', enterprise, -1),
+        -1
+      ),
       false
     )
     assert.ok(isRepositoryWithGitHubRepository(repository))
@@ -1074,7 +1092,16 @@ describe('AppStore explicitly adding repositories', () => {
       const accounts = appStore['accounts']
       appStore['accounts'] = [
         ...accounts,
-        new Account('carol', ported, 'carol-token', [], '', 3, ''),
+        new Account(
+          'carol',
+          ported,
+          'enterprise',
+          'carol-token',
+          [],
+          '',
+          3,
+          ''
+        ),
       ]
       t.after(() => {
         appStore['accounts'] = accounts
@@ -1176,10 +1203,20 @@ describe('AppStore explicitly adding repositories', () => {
       const missing = new Repository(
         '/missing',
         4242,
-        new GitHubRepository('repo', new Owner('owner', endpoint, -1), -1),
+        new GitHubRepository(
+          'repo',
+          'github',
+          new Owner('owner', endpoint, -1),
+          -1
+        ),
         true,
         null,
+        null,
+        null,
+        null,
+        null,
         {},
+        null,
         false,
         undefined,
         undefined,

@@ -45,7 +45,12 @@ describe('repository list grouping', () => {
         : gitHubRepoFixture({ owner, name: `repo-${id}`, endpoint }),
       false,
       null,
+      null,
+      null,
+      null,
+      null,
       undefined,
+      null,
       false,
       undefined,
       undefined,
@@ -66,6 +71,43 @@ describe('repository list grouping', () => {
     assert.strictEqual(
       new Set(grouped.map(g => getGroupKey(g.identifier))).size,
       3
+    )
+  })
+
+  it('keeps a custom-named group together across accounts', () => {
+    const named = (id: number, login: string) =>
+      new Repository(
+        `repo-${id}`,
+        id,
+        gitHubRepoFixture({ owner: 'acme', name: `repo-${id}` }),
+        false,
+        null,
+        null,
+        null,
+        'Work',
+        null,
+        undefined,
+        null,
+        false,
+        undefined,
+        undefined,
+        login
+      )
+    const grouped = groupRepositories(
+      [named(20, 'alice'), named(21, 'bob'), assignedRepository(22, 'bob')],
+      cache,
+      []
+    )
+
+    assert.deepStrictEqual(
+      grouped.map(g => [
+        getGroupKey(g.identifier),
+        g.items.map(item => item.repository.id),
+      ]),
+      [
+        ['1:acme:"bob"', [22]],
+        ['1:Work', [20, 21]],
+      ]
     )
   })
 
@@ -106,7 +148,7 @@ describe('repository list grouping', () => {
     )
 
     assert.strictEqual(grouped.length, 1)
-    assert.strictEqual(getGroupKey(grouped[0].identifier), '1:dotcom:acme')
+    assert.strictEqual(getGroupKey(grouped[0].identifier), '1:acme')
 
     const split = groupRepositories(
       [alice, sameAccount, unassociated, assignedRepository(13, 'bob')],

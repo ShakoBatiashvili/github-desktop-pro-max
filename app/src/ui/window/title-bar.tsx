@@ -2,8 +2,8 @@ import * as React from 'react'
 import memoizeOne from 'memoize-one'
 import { WindowState } from '../../lib/window-state'
 import { WindowControls } from './window-controls'
+import { desktopPlusLogo } from '../octicons/desktop-plus-logo'
 import { Octicon } from '../octicons/octicon'
-import * as octicons from '../octicons/octicons.generated'
 import { isMacOSBigSurOrLater, isMacOSTahoeOrLater } from '../../lib/get-os'
 import {
   getAppleActionOnDoubleClick,
@@ -11,6 +11,7 @@ import {
   maximizeWindow,
   minimizeWindow,
   restoreWindow,
+  setTitleBarOverlayHeight,
 } from '../main-process-proxy'
 
 /** Get the height (in pixels) of the title bar depending on the platform */
@@ -64,6 +65,25 @@ export class TitleBar extends React.Component<ITitleBarProps> {
     return style
   })
 
+  public componentDidMount() {
+    this.updateTitleBarOverlayHeight()
+  }
+
+  public componentDidUpdate(prevProps: ITitleBarProps) {
+    if (prevProps.windowZoomFactor !== this.props.windowZoomFactor) {
+      this.updateTitleBarOverlayHeight()
+    }
+  }
+
+  private updateTitleBarOverlayHeight() {
+    if (__LINUX__) {
+      // Leave the title bar's 1px bottom border uncovered by the overlay
+      const height = getTitleBarHeight() - 1
+      const zoomFactor = this.props.windowZoomFactor ?? 1
+      setTitleBarOverlayHeight(Math.round(height * zoomFactor))
+    }
+  }
+
   private onTitlebarDoubleClickDarwin = async () => {
     const actionOnDoubleClick = await getAppleActionOnDoubleClick()
 
@@ -100,17 +120,19 @@ export class TitleBar extends React.Component<ITitleBarProps> {
     // disables drag while still letting users drag the app by the titlebar below
     // those 3px.
     const topResizeHandle =
-      __WIN32__ && !isMaximized ? <div className="resize-handle top" /> : null
+      !__DARWIN__ && !isMaximized ? <div className="resize-handle top" /> : null
 
     // And a 3px wide element on the left hand side.
     const leftResizeHandle =
-      __WIN32__ && !isMaximized ? <div className="resize-handle left" /> : null
+      !__DARWIN__ && !isMaximized ? (
+        <div className="resize-handle left" />
+      ) : null
 
     const titleBarClass =
       this.props.titleBarStyle === 'light' ? 'light-title-bar' : ''
 
     const appIcon = this.props.showAppIcon ? (
-      <Octicon className="app-icon" symbol={octicons.markGithub} />
+      <Octicon className="app-icon" symbol={desktopPlusLogo} />
     ) : null
 
     const onTitlebarDoubleClick = __DARWIN__

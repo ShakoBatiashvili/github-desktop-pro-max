@@ -1,3 +1,4 @@
+import { ENABLE_TELEMETRY } from '../telemetry-flag'
 import { StatsDatabase, ILaunchStats, IDailyMeasures } from './stats-database'
 import { getVersion } from '../../ui/lib/app-proxy'
 import { hasShownWelcomeFlow } from '../welcome'
@@ -704,7 +705,7 @@ export function buildStatsPayload(body: StatsPayload): ITelemetryPayload {
   }
 }
 
-const defaultPostImplementation = (body: StatsPayload) => {
+const defaultPostImplementationWithTelemetry = (body: StatsPayload) => {
   return fetch(StatsEndpoint, {
     method: 'POST',
     headers: {
@@ -714,6 +715,10 @@ const defaultPostImplementation = (body: StatsPayload) => {
     body: JSON.stringify(buildStatsPayload(body)),
   })
 }
+
+const defaultPostImplementation = ENABLE_TELEMETRY
+  ? defaultPostImplementationWithTelemetry
+  : () => Promise.resolve(new Response(null, { status: 200 }))
 
 /** The store for the app's stats. */
 export class StatsStore implements IStatsStore {

@@ -691,7 +691,11 @@ export abstract class AutocompletingTextInput<
       this.props.onKeyDown(event)
     }
 
-    if (event.defaultPrevented || this.props.readOnly === true) {
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      this.props.readOnly === true
+    ) {
       return
     }
 
@@ -811,12 +815,18 @@ export abstract class AutocompletingTextInput<
     }
 
     const str = event.currentTarget.value
+    const isComposing =
+      event.nativeEvent instanceof InputEvent && event.nativeEvent.isComposing
 
     if (this.props.onValueChanged) {
       this.props.onValueChanged(str)
     }
 
     this.updateCaretCoordinates()
+
+    if (isComposing) {
+      return
+    }
 
     return this.open(str)
   }

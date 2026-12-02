@@ -29,6 +29,7 @@ export class MultiCommitOperation extends React.Component<IMultiCommitOperationP
             askForConfirmationOnForcePush={
               this.props.askForConfirmationOnForcePush
             }
+            branchSortOrder={this.props.branchSortOrder}
             accounts={this.props.accounts}
             cachedRepoRulesets={this.props.cachedRepoRulesets}
             shouldShowCopilotConflictResolutionCallOut={
@@ -37,9 +38,11 @@ export class MultiCommitOperation extends React.Component<IMultiCommitOperationP
             copilotConflictResolutionModel={
               this.props.copilotConflictResolutionModel
             }
+            conflictResolutionDisabled={this.props.conflictResolutionDisabled}
             openFileInExternalEditor={this.props.openFileInExternalEditor}
             resolvedExternalEditor={this.props.resolvedExternalEditor}
             openRepositoryInShell={this.props.openRepositoryInShell}
+            wrapDiffLines={this.props.wrapDiffLines}
           />
         )
       case MultiCommitOperationKind.Squash:
@@ -54,6 +57,7 @@ export class MultiCommitOperation extends React.Component<IMultiCommitOperationP
             askForConfirmationOnForcePush={
               this.props.askForConfirmationOnForcePush
             }
+            branchSortOrder={this.props.branchSortOrder}
             accounts={this.props.accounts}
             cachedRepoRulesets={this.props.cachedRepoRulesets}
             shouldShowCopilotConflictResolutionCallOut={
@@ -62,9 +66,11 @@ export class MultiCommitOperation extends React.Component<IMultiCommitOperationP
             copilotConflictResolutionModel={
               this.props.copilotConflictResolutionModel
             }
+            conflictResolutionDisabled={this.props.conflictResolutionDisabled}
             openFileInExternalEditor={this.props.openFileInExternalEditor}
             resolvedExternalEditor={this.props.resolvedExternalEditor}
             openRepositoryInShell={this.props.openRepositoryInShell}
+            wrapDiffLines={this.props.wrapDiffLines}
           />
         )
       case MultiCommitOperationKind.Reorder:
@@ -79,6 +85,7 @@ export class MultiCommitOperation extends React.Component<IMultiCommitOperationP
             askForConfirmationOnForcePush={
               this.props.askForConfirmationOnForcePush
             }
+            branchSortOrder={this.props.branchSortOrder}
             accounts={this.props.accounts}
             cachedRepoRulesets={this.props.cachedRepoRulesets}
             shouldShowCopilotConflictResolutionCallOut={
@@ -87,9 +94,11 @@ export class MultiCommitOperation extends React.Component<IMultiCommitOperationP
             copilotConflictResolutionModel={
               this.props.copilotConflictResolutionModel
             }
+            conflictResolutionDisabled={this.props.conflictResolutionDisabled}
             openFileInExternalEditor={this.props.openFileInExternalEditor}
             resolvedExternalEditor={this.props.resolvedExternalEditor}
             openRepositoryInShell={this.props.openRepositoryInShell}
+            wrapDiffLines={this.props.wrapDiffLines}
           />
         )
       default:

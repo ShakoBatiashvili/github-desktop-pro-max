@@ -13,9 +13,10 @@ const repository = new Repository('/repo', 1, null, false)
 const branch = new Branch(
   'feature',
   null,
-  { sha: 'abc123' },
+  { sha: 'abc123', author: { date: new Date(0) } },
   BranchType.Local,
-  'refs/heads/feature'
+  'refs/heads/feature',
+  false
 )
 const options: IDeleteWorktreeOptions = {
   isMissing: true,

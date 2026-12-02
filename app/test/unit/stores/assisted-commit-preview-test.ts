@@ -44,6 +44,7 @@ async function previewFixture(t: TestContext) {
   const local = await h.register(source)
   const github = new GitHubRepository(
     'preview',
+    'github',
     new Owner('fixture', 'https://api.github.com', 42),
     42,
     false,
@@ -55,7 +56,12 @@ async function previewFixture(t: TestContext) {
     github,
     false,
     null,
+    null,
+    null,
+    local.groupName,
+    local.defaultBranch,
     {},
+    null,
     false,
     local.gitDir
   )

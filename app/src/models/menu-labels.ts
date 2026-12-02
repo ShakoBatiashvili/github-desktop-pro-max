@@ -1,4 +1,5 @@
 import { Shell } from '../lib/shells'
+import { RepoType } from './github-repository'
 
 export type MenuLabelsEvent = {
   /**
@@ -62,9 +63,25 @@ export type MenuLabelsEvent = {
   readonly askForConfirmationWhenStashingAllChanges?: boolean
 
   /**
+   * Text to display in the button for the "View on Browser" item.
+   */
+  readonly gitHubRepositoryType: RepoType | null
+
+  /**
+   * API endpoint of the instance hosting the repository.
+   */
+  readonly gitHubRepositoryEndpoint: string | null
+
+  /**
    * Whether or not the changes filter is visible in the current view.
    * This is used to determine whether the toggle changes filter menu item
    * says "Show changes filter" or "Hide changes filter".
    */
   readonly isChangesFilterVisible?: boolean
+
+  /**
+   * Whether or not the view mode switches (list/tree in the Changes tab,
+   * list/graph in the History tab) are visible.
+   */
+  readonly isViewModeSwitchesVisible?: boolean
 }

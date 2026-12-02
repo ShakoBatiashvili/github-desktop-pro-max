@@ -1,7 +1,12 @@
 import * as React from 'react'
 import { PublishRepository } from './publish-repository'
 import { Dispatcher } from '../dispatcher'
-import { Account, isDotComAccount, isSameAccount } from '../../models/account'
+import {
+  Account,
+  isDotComAccount,
+  isEnterpriseAccount,
+  isSameAccount,
+} from '../../models/account'
 import { Repository } from '../../models/repository'
 import { Dialog, DialogFooter, DialogContent, DialogError } from '../dialog'
 import { CallToAction } from '../lib/call-to-action'
@@ -14,6 +19,7 @@ import {
 } from '../../models/publish-settings'
 import { OkCancelButtonGroup } from '../dialog/ok-cancel-button-group'
 import { SignInResult } from '../../lib/stores/sign-in-store'
+import memoizeOne from 'memoize-one'
 
 interface IPublishProps {
   readonly dispatcher: Dispatcher
@@ -83,6 +89,10 @@ function resolveSelectedAccount(
   return accounts.length === 1 ? accounts[0] : null
 }
 
+/** Publishing is only supported to GitHub.com and GitHub Enterprise. */
+const filterGitHubAccounts = (accounts: ReadonlyArray<Account>) =>
+  accounts.filter(a => isDotComAccount(a) || isEnterpriseAccount(a))
+
 function getSettingsKind(account: Account | null) {
   return account === null || isDotComAccount(account)
     ? PublishSettingsType.dotcom
@@ -95,12 +105,15 @@ function getSettingsKind(account: Account | null) {
 export class Publish extends React.Component<IPublishProps, IPublishState> {
   private mounted = false
 
+  private getGitHubAccounts = memoizeOne(filterGitHubAccounts)
+
   public constructor(props: IPublishProps) {
     super(props)
 
+    const accounts = filterGitHubAccounts(props.accounts)
     const selectedAccount =
-      getAssignedAccount(props.repository, props.accounts) ??
-      resolveSelectedAccount(null, props.accounts)
+      getAssignedAccount(props.repository, accounts) ??
+      resolveSelectedAccount(null, accounts)
 
     this.state = {
       settings: {
@@ -157,7 +170,7 @@ export class Publish extends React.Component<IPublishProps, IPublishState> {
   ) {
     const previous = resolveSelectedAccount(
       prevState.selectedAccount,
-      prevProps.accounts
+      filterGitHubAccounts(prevProps.accounts)
     )
     const current = this.getSelectedAccount()
 
@@ -178,19 +191,19 @@ export class Publish extends React.Component<IPublishProps, IPublishState> {
   private getSelectedAccount() {
     return resolveSelectedAccount(
       this.state.selectedAccount,
-      this.props.accounts
+      this.getGitHubAccounts(this.props.accounts)
     )
   }
 
   private renderContent() {
-    if (this.props.accounts.length === 0) {
+    if (this.getGitHubAccounts(this.props.accounts).length === 0) {
       return <DialogContent>{this.renderSignIn()}</DialogContent>
     }
 
     return (
       <PublishRepository
         account={this.getSelectedAccount()}
-        accounts={this.props.accounts}
+        accounts={this.getGitHubAccounts(this.props.accounts)}
         settings={this.state.settings}
         onSettingsChanged={this.onSettingsChanged}
         onSelectedAccountChanged={this.onSelectedAccountChanged}
@@ -227,7 +240,7 @@ export class Publish extends React.Component<IPublishProps, IPublishState> {
   }
 
   private renderFooter() {
-    if (this.props.accounts.length === 0) {
+    if (this.getGitHubAccounts(this.props.accounts).length === 0) {
       return null
     }
 

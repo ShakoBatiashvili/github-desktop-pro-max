@@ -11,7 +11,6 @@ import {
 } from 'node:test'
 import * as dugite from 'dugite'
 import { pathExists } from '../../../src/lib/path-exists'
-import { Repository } from '../../../src/models/repository'
 
 type ExecArgs = Parameters<typeof dugite.exec>
 
@@ -25,12 +24,14 @@ const exec = (...[args, path, options]: ExecArgs) => {
 }
 
 let moveWorktree: typeof import('../../../src/lib/git/worktree').moveWorktree
+let Repository: typeof import('../../../src/models/repository').Repository
 let setupEmptyRepository: typeof import('../../helpers/repositories').setupEmptyRepository
 let makeCommit: typeof import('../../helpers/repository-scaffolding').makeCommit
 
 before(async () => {
   mock.module('dugite', { namedExports: { ...dugite, exec } })
   ;({ moveWorktree } = await import('../../../src/lib/git/worktree'))
+  ;({ Repository } = await import('../../../src/models/repository'))
   ;({ setupEmptyRepository } = await import('../../helpers/repositories'))
   ;({ makeCommit } = await import('../../helpers/repository-scaffolding'))
 })

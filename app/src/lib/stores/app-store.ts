@@ -9,7 +9,36 @@ import {
   ICommitIdentityEdit,
 } from '../managed-commit-identity'
 import { writeFile } from 'fs/promises'
+import { stat } from 'fs/promises'
 import {
+  defaultShowBranchNameInRepoListSetting,
+  ShowBranchNameInRepoListSetting,
+} from '../../models/show-branch-name-in-repo-list'
+import { TitleBarStyle } from '../../ui/lib/title-bar-style'
+import {
+  IBranchNamePreset,
+  parseBranchNamePresets,
+} from '../../models/branch-preset'
+import {
+  BranchSortOrder,
+  DEFAULT_BRANCH_SORT_ORDER,
+} from '../../models/branch-sort-order'
+import {
+  CopyPathNormalization,
+  defaultCopyPathNormalization,
+} from '../../models/copy-path-normalization'
+import {
+  defaultDiffFontSize,
+  defaultDiffFontFamily,
+  DiffFontFamily,
+} from '../../models/diff-font'
+import {
+  EditorOverride,
+  SystemDefaultProgramLabel,
+} from '../../models/editor-override'
+import { stageResolvedConflictFiles } from '../git/stage'
+import {
+  AccountSettingsSignInKind,
   AccountsStore,
   CloningRepositoriesStore,
   CopilotStore,
@@ -18,9 +47,11 @@ import {
   IssuesStore,
   PullRequestCoordinator,
   RepositoriesStore,
+  SelfHostedApiType,
   SignInResult,
   SignInStore,
   UpstreamRemoteName,
+  isSelfHostedApiType,
 } from '.'
 import type {
   CopilotFeature,
@@ -30,6 +61,7 @@ import type {
   CopilotQuotaSnapshots,
   CopilotQuotaSnapshotsByAccount,
 } from './copilot-store'
+import { DisabledCopilotModel } from './copilot-store'
 import {
   CommitMessageGenerationCancelledError,
   getCopilotAccountCacheKey,
@@ -164,20 +196,32 @@ import {
   sendWillQuitEvenIfUpdatingSync,
   quitApp,
   sendCancelQuittingSync,
+  getMainProcessConfig,
+  getConfigMigrationResult,
+  updateMainProcessConfig,
   showOpenDialog,
 } from '../../ui/main-process-proxy'
 import {
   API,
   getDotComAPIEndpoint,
   getHTMLURL,
+  BitbucketCloudAPIEndpoint,
+  GitLabCloudAPIEndpoint,
+  CodebergCloudAPIEndpoint,
+  GiteaCloudAPIEndpoint,
   IAPIOrganization,
   getEndpointForRepository,
   IAPIFullRepository,
   IAPIComment,
   IAPIRepoRuleset,
-  deleteToken,
   IAPICreatePushProtectionBypassResponse,
 } from '../api'
+import { revokeAccountToken } from '../third-party-oauth-token'
+import {
+  findRegisteredEndpointForHost,
+  getRegisteredEndpoint,
+  tryGetHost,
+} from '../endpoint-api-type-registry'
 import { shell } from '../app-shell'
 import {
   CompareAction,
@@ -203,13 +247,21 @@ import {
   IConstrainedValue,
   ICompareState,
   CommitOptions,
+  IChangesState,
 } from '../app-state'
 import {
   findEditorOrDefault,
   getAvailableEditors,
+  launchAndReturnStdout,
   launchCustomExternalEditor,
   launchExternalEditor,
 } from '../editors'
+import {
+  canNarrowExistingResults,
+  commitMatchesSearchFilter,
+  isCommitSearchFilterEmpty,
+  parseCommitSearchFilter,
+} from '../commit-search-filter'
 import { assertNever, fatalError, forceUnwrap } from '../fatal-error'
 
 import { formatCommitMessage } from '../format-commit-message'
@@ -260,7 +312,6 @@ import {
   getRepositoryType,
   RepositoryType,
   listWorktrees,
-  addWorktree,
   IAddWorktreeOptions,
   setConfigValue,
   setGlobalConfigValue,
@@ -277,6 +328,9 @@ import {
   getRemoteURL,
   getGlobalConfigPath,
   getFilesDiffText,
+  getConfigValueWithOrigin,
+  IConfigValueOrigin,
+  unstageAll,
   git,
 } from '../git'
 import {
@@ -300,6 +354,7 @@ import {
 } from '../repository-matching'
 import { ForcePushBranchState, getCurrentBranchForcePushState } from '../rebase'
 import { RetryAction, RetryActionType } from '../../models/retry-actions'
+import { IPushTarget } from '../../models/retry-actions'
 import { CloneRepositoryOptions } from '../../models/clone-options'
 import {
   Default as DefaultShell,
@@ -328,6 +383,15 @@ import { MergeTreeResult } from '../../models/merge'
 import { promiseWithMinimumTimeout } from '../promise'
 import { BackgroundFetcher } from './helpers/background-fetcher'
 import { RepositoryStateCache } from './repository-state-cache'
+import {
+  commitGraph_DefaultBranchListWidth,
+  commitGraph_getCommitSelectionCandidates,
+  commitGraph_getStoredCollapsedBranchGroups,
+  commitGraph_getStoredHiddenBranchRefs,
+  commitGraph_BranchListWidthConfigKey,
+  commitGraph_setStoredCollapsedBranchGroups,
+  commitGraph_setStoredHiddenBranchRefs,
+} from './commit-graph-state'
 import { readEmoji } from '../read-emoji'
 import { Emoji } from '../emoji'
 import { GitStoreCache } from './git-store-cache'
@@ -344,6 +408,7 @@ import {
   setObject,
   getFloatNumber,
 } from '../local-storage'
+import { setAutoInstallUpdates } from '../auto-install-updates'
 import { ExternalEditorError, suggestedExternalEditor } from '../editors/shared'
 import {
   CopilotAppError,
@@ -361,11 +426,13 @@ import { isDotCom, isGHE, isGHES } from '../endpoint-capabilities'
 import { Banner, BannerType } from '../../models/banner'
 import { ComputedAction } from '../../models/computed-action'
 import {
+  applyStashEntry,
   createDesktopStashEntry,
   getLastDesktopStashEntryForBranch,
   popStashEntry,
   dropDesktopStashEntry,
   moveStashEntry,
+  renameStashEntry,
 } from '../git/stash'
 import {
   UncommittedChangesStrategy,
@@ -391,7 +458,7 @@ import {
   findAssociatedPullRequest,
   isPullRequestAssociatedWithBranch,
 } from '../helpers/pull-request-matching'
-import { parseRemote } from '../../lib/remote-parsing'
+import { IGitRemoteURL, parseRemote } from '../../lib/remote-parsing'
 import { createTutorialRepository } from './helpers/create-tutorial-repository'
 import { sendNonFatalException } from '../helpers/non-fatal-exception'
 import {
@@ -403,17 +470,31 @@ import { WorkflowPreferences } from '../../models/workflow-preferences'
 import { RepositoryIndicatorUpdater } from './helpers/repository-indicator-updater'
 import { isAttributableEmailFor } from '../email'
 import { TrashNameLabel } from '../../ui/lib/context-menu'
+import { isSafeFileExtension } from '../../ui/lib/context-menu'
 import { GitError as DugiteError } from 'dugite'
 import {
   ErrorWithMetadata,
   CheckoutError,
   DiscardChangesError,
+  StashChangesError,
 } from '../error-with-metadata'
 import {
+  ShowDiffMinimapDefault,
   ShowSideBySideDiffDefault,
+  WrapDiffLinesDefault,
+  getShowDiffMinimap,
   getShowSideBySideDiff,
+  getWrapDiffLines,
+  setShowDiffMinimap,
   setShowSideBySideDiff,
+  setWrapDiffLines,
 } from '../../ui/lib/diff-mode'
+import {
+  getFileTreeView,
+  getHistoryFileTreeView,
+  setFileTreeView,
+  setHistoryFileTreeView,
+} from '../../ui/lib/file-tree-folder'
 import {
   abortCherryPick,
   cherryPick,
@@ -434,6 +515,7 @@ import {
 } from '../../models/multi-commit-operation'
 import { reorder } from '../git/reorder'
 import { UseWindowsOpenSSHKey } from '../ssh/ssh'
+import { resolveSSHRemoteAlias } from '../ssh/resolve-ssh-host'
 import { isConflictsFlow } from '../multi-commit-operation'
 import { clamp } from '../clamp'
 import { EndpointToken } from '../endpoint-token'
@@ -493,8 +575,19 @@ import {
 } from '../../models/worktree'
 import { shouldShowWorktreeDropdown } from '../worktree-dropdown'
 import type { Model } from '../copilot/types'
+import {
+  areSnoozesEqual,
+  getActiveSnoozes,
+  getSnoozedRepositories,
+  setSnoozedRepositories,
+} from './repository-snoozing'
+import { addWorktreeWithIncludes } from '../git/worktree-include'
+import { arrayEquals } from '../equality'
 
 const LastSelectedRepositoryIDKey = 'last-selected-repository-id'
+
+/** Keeps the snooze expiry timer within setTimeout's 32-bit delay limit */
+const MaxSnoozeExpiryDelay = 24 * 60 * 60 * 1000
 
 /**
  * Upper bound on how many pull requests we'll resolve (across both sides)
@@ -503,12 +596,24 @@ const LastSelectedRepositoryIDKey = 'last-selected-repository-id'
  */
 const MaxPullRequestLookups = 10
 
+const ShowChangedFileCountKey = 'show-changed-file-count'
+
 const RecentRepositoriesKey = 'recently-selected-repositories'
 /**
  *  maximum number of repositories shown in the "Recent" repositories group
  *  in the repository switcher dropdown
  */
 const RecentRepositoriesLength = 3
+
+/** Number of repositories shown in the "Recent" group by default. */
+export const defaultRecentRepositoriesCount = RecentRepositoriesLength
+
+/**
+ * Highest number of repositories the user can choose to show in the "Recent"
+ * group, and the number of entries retained so that raising the count can
+ * refill the group with previously visited repositories.
+ */
+const MaxRecentRepositoriesLength = 50
 
 const defaultSidebarWidth: number = 250
 const sidebarWidthConfigKey: string = 'sidebar-width'
@@ -544,6 +649,7 @@ const confirmCommitFilteredChangesDefault: boolean = true
 const confirmCommitMessageOverrideDefault: boolean = true
 const confirmWorktreeRemovalDefault: boolean = true
 const askToMoveToApplicationsFolderKey: string = 'askToMoveToApplicationsFolder'
+const configDirMigratedBannerKey: string = 'config-dir-migrated-banner-shown'
 const confirmRepoRemovalKey: string = 'confirmRepoRemoval'
 const showCommitLengthWarningKey: string = 'showCommitLengthWarning'
 const confirmDiscardChangesKey: string = 'confirmDiscardChanges'
@@ -576,11 +682,25 @@ const hideWhitespaceInPullRequestDiffKey =
 const commitSpellcheckEnabledDefault = true
 const commitSpellcheckEnabledKey = 'commit-spellcheck-enabled'
 
+const showCommitAuthorInfoDefault = false
+const showCommitAuthorInfoKey = 'show-commit-author-info'
+
 export const tabSizeDefault: number = 4
 const tabSizeKey: string = 'tab-size'
+const diffFontSizeKey = 'diff-font-size'
+const diffFontFamilyKey = 'diff-font-family'
+
+const recentRepositoriesCountKey: string = 'recent-repositories-count'
 
 const shellKey = 'shell'
 
+const showRecentRepositoriesKey = 'show-recent-repositories'
+const showWorktreesKey = 'show-worktrees-foldout'
+const showWorktreesInRepoListKey = 'show-worktrees-in-repo-list'
+const showCompareTabKey = 'show-compare-tab'
+const showCompareTabDefault = true
+const showConventionalCommitBadgesKey = 'show-conventional-commit-badges'
+const showConventionalCommitBadgesDefault = true
 const repositoryIndicatorsEnabledKey = 'enable-repository-indicators'
 
 // background fetching should occur hourly when Desktop is active, but this
@@ -593,6 +713,8 @@ const BackgroundFetchMinimumInterval = 30 * 60 * 1000
  */
 const InitialRepositoryIndicatorTimeout = 2 * 60 * 1000
 
+const MinimumFilteredCommitsToLoad = 50
+
 const MaxInvalidFoldersToDisplay = 3
 
 const lastThankYouKey = 'version-and-users-of-last-thank-you'
@@ -601,10 +723,13 @@ const pullRequestSuggestedNextActionKey =
 
 export const useCustomEditorKey = 'use-custom-editor'
 const customEditorKey = 'custom-editor'
+const useSystemDefaultProgramKey = 'use-system-default-program'
 const copilotAppPathKey = 'copilot-app-path'
 
 export const useCustomShellKey = 'use-custom-shell'
 const customShellKey = 'custom-shell'
+
+const branchPresetScriptKey = 'branch-preset-script'
 
 export const underlineLinksKey = 'underline-links'
 export const underlineLinksDefault = true
@@ -613,6 +738,10 @@ export const showDiffCheckMarksDefault = true
 export const showDiffCheckMarksKey = 'diff-check-marks-visible'
 
 const alwaysShowWorktreeListKey = 'always-show-worktree-list'
+
+export const showBranchNameInRepoListKey = 'show-branch-name-in-repo-list'
+const copyPathNormalizationKey = 'copy-path-normalization'
+const branchSortOrderKey = 'branch-sort-order'
 
 const commitMessageGenerationDisclaimerLastSeenKey =
   'commit-message-generation-disclaimer-last-seen'
@@ -637,6 +766,9 @@ const selectedCopilotModelsKey = 'selected-copilot-models'
 const selectedCopilotModelsByAccountKey = 'selected-copilot-models-by-account'
 export const showChangesFilterDefault = true
 
+const showViewModeSwitchesKey = 'show-view-mode-switches'
+const showViewModeSwitchesDefault = true
+
 export class AppStore extends TypedBaseStore<IAppState> {
   private readonly gitStoreCache: GitStoreCache
   private readonly assistedCommits: AssistedCommitCoordinator
@@ -644,6 +776,10 @@ export class AppStore extends TypedBaseStore<IAppState> {
   private accounts: ReadonlyArray<Account> = new Array<Account>()
   private repositories: ReadonlyArray<Repository> = new Array<Repository>()
   private recentRepositories: ReadonlyArray<number> = new Array<number>()
+
+  /** The ids of the snoozed repositories, mapped to when their snooze ends */
+  private snoozedRepositories: ReadonlyMap<number, number> = new Map()
+  private snoozeExpiryTimeoutId: number | null = null
 
   private selectedRepository: Repository | CloningRepository | null = null
 
@@ -689,6 +825,9 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
   private sidebarWidth = constrain(defaultSidebarWidth)
   private commitSummaryWidth = constrain(defaultCommitSummaryWidth)
+  private commitGraphBranchListWidth = constrain(
+    commitGraph_DefaultBranchListWidth
+  )
   private stashedFilesWidth = constrain(defaultStashedFilesWidth)
   private pullRequestFileListWidth = constrain(defaultPullRequestFileListWidth)
   private branchDropdownWidth = constrain(defaultBranchDropdownWidth)
@@ -728,7 +867,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
     hideWhitespaceInPullRequestDiffDefault
   /** Whether or not the spellchecker is enabled for commit summary and description */
   private commitSpellcheckEnabled: boolean = commitSpellcheckEnabledDefault
+  private showCommitAuthorInfo: boolean = showCommitAuthorInfoDefault
   private showSideBySideDiff: boolean = ShowSideBySideDiffDefault
+  private showDiffMinimap: boolean = ShowDiffMinimapDefault
+  private wrapDiffLines: boolean = WrapDiffLinesDefault
+  private fileTreeView: boolean = false
+  private historyFileTreeView: boolean = false
+  private showViewModeSwitches: boolean = showViewModeSwitchesDefault
 
   private uncommittedChangesStrategy = defaultUncommittedChangesStrategy
 
@@ -743,6 +888,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
   private repositoryFilterText: string = ''
 
   private currentMergeTreePromise: Promise<void> | null = null
+  private currentCommitFilterPromise: Promise<void> | null = null
 
   /** The function to resolve the current Open in Desktop flow. */
   private resolveOpenInDesktop:
@@ -756,6 +902,18 @@ export class AppStore extends TypedBaseStore<IAppState> {
   private selectedTheme = ApplicationTheme.System
   private currentTheme: ApplicableTheme = ApplicationTheme.Light
   private selectedTabSize = tabSizeDefault
+  private selectedDiffFontSize = defaultDiffFontSize
+  private showChangedFileCount = false
+  private recentRepositoriesCount: number = defaultRecentRepositoriesCount
+  private selectedDiffFontFamily = defaultDiffFontFamily
+  private titleBarStyle: TitleBarStyle = __WIN32__ ? 'custom' : 'native'
+  private showRecentRepositories: boolean = true
+  private showWorktrees: boolean = false
+  private showWorktreesInRepoList: boolean = false
+  private showCompareTab: boolean = showCompareTabDefault
+  private showConventionalCommitBadges: boolean =
+    showConventionalCommitBadgesDefault
+  private hideWindowOnQuit: boolean = __DARWIN__
 
   private useWindowsOpenSSH: boolean = false
 
@@ -774,10 +932,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
   private useCustomEditor: boolean = false
   private customEditor: ICustomIntegration | null = null
+  private useSystemDefaultProgram: boolean = false
   private copilotAppPath: string | null = null
 
   private useCustomShell: boolean = false
   private customShell: ICustomIntegration | null = null
+
+  private branchPresetScript: ICustomIntegration | null = null
 
   private showCIStatusPopover: boolean = false
 
@@ -790,6 +951,14 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
   private showDiffCheckMarks: boolean = showDiffCheckMarksDefault
   private alwaysShowWorktreeList: boolean = false
+
+  private showBranchNameInRepoList: ShowBranchNameInRepoListSetting =
+    defaultShowBranchNameInRepoListSetting
+
+  private copyPathNormalization: CopyPathNormalization =
+    defaultCopyPathNormalization
+
+  private branchSortOrder: BranchSortOrder = DEFAULT_BRANCH_SORT_ORDER
 
   private preferAbsoluteDates: boolean = false
 
@@ -831,6 +1000,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
   private alwaysUseCopilotForConflictResolution: boolean = false
 
   private showChangesFilter: boolean = false
+
+  private overrideProgressTitle: string | null = null
 
   private selectedCopilotModelsByAccount: CopilotModelSelectionsByAccount =
     new Map()
@@ -948,6 +1119,17 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
     this.repositoryIndicatorsEnabled =
       getBoolean(repositoryIndicatorsEnabledKey) ?? true
+
+    this.showRecentRepositories = getBoolean(showRecentRepositoriesKey) ?? true
+    this.showChangedFileCount = getBoolean(ShowChangedFileCountKey) ?? false
+    this.showWorktrees = getBoolean(showWorktreesKey) ?? true
+    this.showWorktreesInRepoList =
+      getBoolean(showWorktreesInRepoListKey) ?? false
+    this.showCompareTab = getBoolean(showCompareTabKey, showCompareTabDefault)
+    this.showConventionalCommitBadges = getBoolean(
+      showConventionalCommitBadgesKey,
+      showConventionalCommitBadgesDefault
+    )
 
     this.repositoryIndicatorUpdater = new RepositoryIndicatorUpdater(
       this.getRepositoriesForIndicatorRefresh,
@@ -1156,7 +1338,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       this.updateCopilotModelsForCurrentAccount()
       this.updateCopilotQuotaSnapshotsForCurrentAccount()
       const endpointTokens = accounts.map<EndpointToken>(
-        ({ endpoint, token }) => ({ endpoint, token })
+        ({ endpoint, token, apiType }) => ({ endpoint, token, apiType })
       )
 
       updateAccounts(endpointTokens)
@@ -1312,10 +1494,12 @@ export class AppStore extends TypedBaseStore<IAppState> {
   }
 
   private queueUpdate() {
-    // If the window is hidden then we won't get an animation frame, but there
-    // may still be work we wanna do in response to the state change. So
-    // immediately emit the update.
-    if (this.windowState === 'hidden') {
+    // If the window is hidden or not focused then we won't reliably get
+    // animation frames (especially on Windows where Chromium throttles
+    // requestAnimationFrame for unfocused windows), but there may still be
+    // work we wanna do in response to the state change. So immediately emit
+    // the update.
+    if (this.windowState === 'hidden' || !this.appIsFocused) {
       this.emitUpdateNow()
       return
     }
@@ -1402,6 +1586,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       commitIdentitySettings: this.accountsStore.getCommitIdentitySettings(),
       repositories,
       recentRepositories: this.recentRepositories,
+      snoozedRepositories: this.snoozedRepositories,
       localRepositoryStateLookup: this.localRepositoryStateLookup,
       windowState: this.windowState,
       windowZoomFactor: this.windowZoomFactor,
@@ -1420,6 +1605,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       worktreeDropdownWidth: this.worktreeDropdownWidth,
       pushPullButtonWidth: this.pushPullButtonWidth,
       commitSummaryWidth: this.commitSummaryWidth,
+      commitGraphBranchListWidth: this.commitGraphBranchListWidth,
       stashedFilesWidth: this.stashedFilesWidth,
       pullRequestFilesListWidth: this.pullRequestFileListWidth,
       appMenuState: this.appMenu ? this.appMenu.openMenus : [],
@@ -1451,6 +1637,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
       hideWhitespaceInHistoryDiff: this.hideWhitespaceInHistoryDiff,
       hideWhitespaceInPullRequestDiff: this.hideWhitespaceInPullRequestDiff,
       showSideBySideDiff: this.showSideBySideDiff,
+      showDiffMinimap: this.showDiffMinimap,
+      wrapDiffLines: this.wrapDiffLines,
+      fileTreeView: this.fileTreeView,
+      historyFileTreeView: this.historyFileTreeView,
+      showViewModeSwitches: this.showViewModeSwitches,
       selectedShell: this.selectedShell,
       repositoryFilterText: this.repositoryFilterText,
       resolvedExternalEditor: this.resolvedExternalEditor,
@@ -1460,20 +1651,33 @@ export class AppStore extends TypedBaseStore<IAppState> {
       selectedTheme: this.selectedTheme,
       currentTheme: this.currentTheme,
       selectedTabSize: this.selectedTabSize,
+      showChangedFileCount: this.showChangedFileCount,
+      recentRepositoriesCount: this.recentRepositoriesCount,
+      selectedDiffFontSize: this.selectedDiffFontSize,
+      selectedDiffFontFamily: this.selectedDiffFontFamily,
+      titleBarStyle: this.titleBarStyle,
+      showWorktrees: this.showWorktrees,
+      showWorktreesInRepoList: this.showWorktreesInRepoList,
+      showCompareTab: this.showCompareTab,
+      showConventionalCommitBadges: this.showConventionalCommitBadges,
       apiRepositories: this.apiRepositoriesStore.getState(),
       useWindowsOpenSSH: this.useWindowsOpenSSH,
       showCommitLengthWarning: this.showCommitLengthWarning,
       optOutOfUsageTracking: this.statsStore.getOptOut(),
       currentOnboardingTutorialStep: this.currentOnboardingTutorialStep,
       repositoryIndicatorsEnabled: this.repositoryIndicatorsEnabled,
+      hideWindowOnQuit: this.hideWindowOnQuit,
       commitSpellcheckEnabled: this.commitSpellcheckEnabled,
+      showCommitAuthorInfo: this.showCommitAuthorInfo,
       currentDragElement: this.currentDragElement,
       lastThankYou: this.lastThankYou,
       useCustomEditor: this.useCustomEditor,
       customEditor: this.customEditor,
+      useSystemDefaultProgram: this.useSystemDefaultProgram,
       useCustomShell: this.useCustomShell,
       customShell: this.customShell,
       copilotAppPath: this.copilotAppPath,
+      branchPresetScript: this.branchPresetScript,
       showCIStatusPopover: this.showCIStatusPopover,
       notificationsEnabled: getNotificationsEnabled(),
       pullRequestSuggestedNextAction: this.pullRequestSuggestedNextAction,
@@ -1482,6 +1686,9 @@ export class AppStore extends TypedBaseStore<IAppState> {
       underlineLinks: this.underlineLinks,
       showDiffCheckMarks: this.showDiffCheckMarks,
       alwaysShowWorktreeList: this.alwaysShowWorktreeList,
+      showBranchNameInRepoList: this.showBranchNameInRepoList,
+      copyPathNormalization: this.copyPathNormalization,
+      branchSortOrder: this.branchSortOrder,
       preferAbsoluteDates: this.preferAbsoluteDates,
       updateState: updateStore.state,
       commitMessageGenerationDisclaimerLastSeen:
@@ -1566,20 +1773,27 @@ export class AppStore extends TypedBaseStore<IAppState> {
     let selectStashEntry = false
 
     this.repositoryStateCache.updateChangesState(repository, state => {
-      const stashEntry = gitStore.currentBranchStashEntry
+      const stashEntries = gitStore.currentBranchStashEntries
 
       // Figure out what selection changes we need to make as a result of this
       // change.
       if (state.selection.kind === ChangesSelectionKind.Stash) {
-        if (state.stashEntry !== null) {
-          if (stashEntry === null) {
-            // We're showing a stash now and the stash entry has just disappeared
+        if (state.stashEntries.length > 0) {
+          if (stashEntries.length === 0) {
+            // We're showing a stash now and all stash entries have disappeared
             // so we need to switch back over to the working directory.
             selectWorkingDirectory = true
-          } else if (state.stashEntry.stashSha !== stashEntry.stashSha) {
-            // The current stash entry has changed from underneath so we must
-            // ensure we have a valid selection.
-            selectStashEntry = true
+          } else {
+            const selectedStashSha =
+              state.selection.selectedStashEntry?.stashSha
+
+            // If the selected stash doesn't exist anymore, select a new one
+            if (
+              selectedStashSha &&
+              !stashEntries.some(e => e.stashSha === selectedStashSha)
+            ) {
+              selectStashEntry = true
+            }
           }
         }
       }
@@ -1588,7 +1802,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
         commitMessage: gitStore.commitMessage,
         showCoAuthoredBy: gitStore.showCoAuthoredBy,
         coAuthors: gitStore.coAuthors,
-        stashEntry,
+        stashEntries,
       }
     })
 
@@ -1926,32 +2140,43 @@ export class AppStore extends TypedBaseStore<IAppState> {
       branches,
       recentBranches,
       defaultBranch,
+      commitGraphHiddenBranchRefs: commitGraph_getStoredHiddenBranchRefs(
+        repository,
+        branchesState.allBranches,
+        currentBranch,
+        cachedDefaultBranch,
+        state.localTags
+      ),
+      commitGraphCollapsedBranchGroups:
+        commitGraph_getStoredCollapsedBranchGroups(repository),
     }))
 
     const cachedState = compareState.formState
     const action =
       initialAction != null ? initialAction : getInitialAction(cachedState)
-    await this._executeCompare(repository, action)
+    await this._executeCompare(repository, action, true)
   }
 
   /** This shouldn't be called directly. See `Dispatcher`. */
   public async _executeCompare(
     repository: Repository,
-    action: CompareAction
+    action: CompareAction,
+    fromInitialize = false
   ): Promise<void> {
     return withRepositoryGitOperation(repository.path, 'read', () =>
-      this.executeCompareReadCore(repository, action)
+      this.executeCompareReadCore(repository, action, fromInitialize)
     )
   }
 
   private async executeCompareReadCore(
     repository: Repository,
-    action: CompareAction
+    action: CompareAction,
+    fromInitialize: boolean
   ): Promise<void> {
     const gitStore = this.gitStoreCache.get(repository)
     const kind = action.kind
 
-    if (action.kind === HistoryTabMode.History) {
+    if (fromInitialize || action.kind === HistoryTabMode.History) {
       const { tip } = gitStore
 
       let currentSha: string | null = null
@@ -1963,7 +2188,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       }
 
       const { compareState } = this.repositoryStateCache.get(repository)
-      const { formState, commitSHAs } = compareState
+      const { formState, allHistoryCommitSHAs } = compareState
       const previousTip = compareState.tip
 
       const tipIsUnchanged =
@@ -1974,34 +2199,67 @@ export class AppStore extends TypedBaseStore<IAppState> {
       if (
         tipIsUnchanged &&
         formState.kind === HistoryTabMode.History &&
-        commitSHAs.length > 0
+        allHistoryCommitSHAs.length > 0
       ) {
         // don't refresh the history view here because we know nothing important
         // has changed and we don't want to rebuild this state
         return
       }
 
+      // When the tip changed and the commit graph is active, its cached SHAs are
+      // stale (e.g. after amend or undo commit). Reload the graph so it reflects
+      // the new HEAD commit.
+      if (
+        currentSha !== null &&
+        previousTip !== null &&
+        currentSha !== previousTip &&
+        compareState.commitGraphRefs.length > 0
+      ) {
+        void this._commitGraph_load(repository, compareState.commitGraphRefs)
+      }
+
       // load initial group of commits for current branch
-      const commits = await gitStore.loadCommitBatch('HEAD', 0)
+      const commits = await gitStore.loadCommitBatch('HEAD', 0, false)
 
       if (commits === null) {
         return
       }
 
-      const newState: IDisplayHistory = {
+      const { commitSearchQuery } =
+        this.repositoryStateCache.get(repository).compareState
+      const searchFilter = parseCommitSearchFilter(commitSearchQuery)
+      const filteredCommits = commits.filter(sha =>
+        commitMatchesSearchFilter(gitStore.commitLookup.get(sha), searchFilter)
+      )
+
+      const historyState: IDisplayHistory = {
         kind: HistoryTabMode.History,
       }
 
-      this.repositoryStateCache.updateCompareState(repository, () => ({
+      this.repositoryStateCache.updateCompareState(repository, oldState => ({
         tip: currentSha,
-        formState: newState,
-        commitSHAs: commits,
-        filterText: '',
-        showBranchList: false,
+        formState: fromInitialize ? oldState.formState : historyState,
+        allHistoryCommitSHAs: commits,
+        filteredHistoryCommitSHAs: filteredCommits,
+        filteredHistoryCommitSearchQuery: commitSearchQuery,
+        filterText: fromInitialize ? oldState.filterText : '',
+        showBranchList: fromInitialize ? oldState.showBranchList : true,
       }))
-      await this.updateOrSelectFirstCommit(repository, commits)
+      if (!fromInitialize) {
+        await this.updateOrSelectFirstCommit(repository, commits)
+      }
 
-      return this.emitUpdate()
+      if (filteredCommits.length > 0) {
+        this.emitUpdate()
+      }
+      if (filteredCommits.length < MinimumFilteredCommitsToLoad) {
+        await this._loadNextCommitBatch(repository, filteredCommits.length)
+      }
+      if (action.kind === HistoryTabMode.Compare) {
+        // A branch comparison is active, recompute
+        return this.updateCompareToBranch(repository, action)
+      }
+      return
     }
 
     if (action.kind === HistoryTabMode.Compare) {
@@ -2052,7 +2310,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     this.repositoryStateCache.updateCompareState(repository, () => ({
       formState: newState,
       filterText: comparisonBranch.name,
-      commitSHAs,
+      compareCommitSHAs: commitSHAs,
     }))
 
     const tip = gitStore.tip
@@ -2130,53 +2388,387 @@ export class AppStore extends TypedBaseStore<IAppState> {
   }
 
   /** This shouldn't be called directly. See `Dispatcher`. */
-  public async _loadNextCommitBatch(repository: Repository): Promise<void> {
+  public async _loadNextCommitBatch(
+    repository: Repository,
+    alreadyFiltered: number
+  ): Promise<void> {
     return withRepositoryGitOperation(repository.path, 'read', () =>
-      this.loadNextCommitBatchReadCore(repository)
+      this.loadNextCommitBatchReadCore(repository, alreadyFiltered)
     )
   }
 
   private async loadNextCommitBatchReadCore(
-    repository: Repository
+    repository: Repository,
+    alreadyFiltered: number
   ): Promise<void> {
     const gitStore = this.gitStoreCache.get(repository)
 
     const state = this.repositoryStateCache.get(repository)
-    const { formState } = state.compareState
-    if (formState.kind === HistoryTabMode.History) {
-      const commits = state.compareState.commitSHAs
+    const commits = state.compareState.allHistoryCommitSHAs
+    const { filteredHistoryCommitSearchQuery } = state.compareState
+    const isSearching = !isCommitSearchFilterEmpty(
+      parseCommitSearchFilter(filteredHistoryCommitSearchQuery)
+    )
 
-      const tip = state.branchesState.tip
+    const tip = state.branchesState.tip
 
-      let newCommits: string[] | null = null
+    let newCommits: string[] | null = null
 
-      // Prioritize pulling from the local commits if the last one we pulled is local
-      if (
-        commits.length > 0 &&
-        tip.kind === TipState.Valid &&
-        gitStore.localCommitSHAs.includes(commits[commits.length - 1])
-      ) {
-        newCommits = await gitStore.loadLocalCommits(tip.branch, commits.length)
-      }
+    // Prioritize pulling from the local commits if the last one we pulled is local
+    if (
+      commits.length > 0 &&
+      tip.kind === TipState.Valid &&
+      gitStore.localCommitSHAs.includes(commits[commits.length - 1])
+    ) {
+      newCommits = await gitStore.loadLocalCommits(tip.branch, commits.length)
+    }
 
-      if (!newCommits || newCommits.length === 0) {
-        newCommits = await gitStore.loadCommitBatch('HEAD', commits.length)
-      }
+    if (!newCommits || newCommits.length === 0) {
+      newCommits = await gitStore.loadCommitBatch(
+        'HEAD',
+        commits.length,
+        isSearching
+      )
+    }
 
-      if (!newCommits) {
-        return
-      }
+    if (!newCommits || newCommits.length === 0) {
+      return
+    }
 
-      // History may have been refreshed while this batch was loading.
-      const { compareState } = this.repositoryStateCache.get(repository)
-      if (compareState.commitSHAs !== commits) {
-        return
-      }
+    // History may have been refreshed while this batch was loading.
+    const { compareState } = this.repositoryStateCache.get(repository)
+    if (compareState.allHistoryCommitSHAs !== commits) {
+      return
+    }
 
-      this.repositoryStateCache.updateCompareState(repository, () => ({
-        commitSHAs: commits.concat(newCommits),
-      }))
+    // The search may have changed while the batch was loading
+    const searchQuery = compareState.filteredHistoryCommitSearchQuery
+    const searchFilter = parseCommitSearchFilter(searchQuery)
+    const newFilteredCommits = newCommits.filter(sha =>
+      commitMatchesSearchFilter(gitStore.commitLookup.get(sha), searchFilter)
+    )
+
+    this.repositoryStateCache.updateCompareState(repository, () => ({
+      allHistoryCommitSHAs: commits.concat(newCommits),
+      filteredHistoryCommitSHAs:
+        compareState.filteredHistoryCommitSHAs.concat(newFilteredCommits),
+    }))
+
+    if (newFilteredCommits.length > 0) {
       this.emitUpdate()
+    }
+
+    if (compareState.commitSearchQuery !== searchQuery) {
+      // A pending search query update will refilter and load more if needed
+      return
+    }
+
+    const numFilteredCommits =
+      (searchQuery === filteredHistoryCommitSearchQuery
+        ? alreadyFiltered
+        : compareState.filteredHistoryCommitSHAs.length) +
+      newFilteredCommits.length
+    if (numFilteredCommits < MinimumFilteredCommitsToLoad) {
+      return this._loadNextCommitBatch(repository, numFilteredCommits)
+    }
+    return
+  }
+
+  /** This shouldn't be called directly. See `Dispatcher`. */
+  public async _commitGraph_load(
+    repository: Repository,
+    refs: ReadonlyArray<string>
+  ): Promise<void> {
+    // Preserve selections that were already visible before this graph reload.
+    const stateBeforeLoad = this.repositoryStateCache.get(repository)
+    const commitGraphPreviousCommitCount =
+      stateBeforeLoad.compareState.commitGraphCommitSHAs.length
+
+    this.repositoryStateCache.updateCompareState(repository, () => ({
+      commitGraphRefs: refs,
+      commitGraphCommitSHAs: [],
+    }))
+    this.emitUpdate()
+
+    if (refs.length === 0) {
+      return
+    }
+
+    const gitStore = this.gitStoreCache.get(repository)
+    let commits: ReadonlyArray<string> | null =
+      await gitStore.commitGraph_loadCommitBatch(refs, 0, false)
+
+    if (commits === null) {
+      return
+    }
+
+    const stateAfterLoad = this.repositoryStateCache.get(repository)
+
+    if (!arrayEquals(stateAfterLoad.compareState.commitGraphRefs, refs)) {
+      return
+    }
+
+    commits = await this.commitGraph_loadToPreviousSelection(
+      repository,
+      refs,
+      commits,
+      commitGraphPreviousCommitCount
+    )
+
+    if (commits === null) {
+      return
+    }
+
+    this.repositoryStateCache.updateCompareState(repository, () => ({
+      commitGraphCommitSHAs: commits,
+    }))
+
+    await this.updateOrSelectFirstCommit(repository, commits)
+    this.emitUpdate()
+  }
+
+  private async commitGraph_loadToPreviousSelection(
+    repository: Repository,
+    refs: ReadonlyArray<string>,
+    initialCommits: ReadonlyArray<string>,
+    commitGraphPreviousCommitCount: number
+  ): Promise<ReadonlyArray<string> | null> {
+    const selectedSHA =
+      this.repositoryStateCache.get(repository).commitSelection.shas[0]
+
+    if (
+      selectedSHA === undefined ||
+      initialCommits.includes(selectedSHA) ||
+      initialCommits.length >= commitGraphPreviousCommitCount
+    ) {
+      return initialCommits
+    }
+
+    const gitStore = this.gitStoreCache.get(repository)
+    let commits = initialCommits
+
+    while (
+      commits.length < commitGraphPreviousCommitCount &&
+      !commits.includes(selectedSHA)
+    ) {
+      const nextCommits = await gitStore.commitGraph_loadCommitBatch(
+        refs,
+        commits.length,
+        false
+      )
+
+      if (nextCommits === null || nextCommits.length === 0) {
+        return commits
+      }
+
+      const stateAfterLoad = this.repositoryStateCache.get(repository)
+
+      if (!arrayEquals(stateAfterLoad.compareState.commitGraphRefs, refs)) {
+        return null
+      }
+
+      commits = commits.concat(nextCommits)
+    }
+
+    return commits
+  }
+
+  /** This shouldn't be called directly. See `Dispatcher`. */
+  public _commitGraph_setHiddenBranchRefs(
+    repository: Repository,
+    hiddenBranchRefs: ReadonlyArray<string>
+  ) {
+    commitGraph_setStoredHiddenBranchRefs(repository, hiddenBranchRefs)
+
+    this.repositoryStateCache.updateCompareState(repository, () => ({
+      commitGraphHiddenBranchRefs: hiddenBranchRefs,
+    }))
+
+    this.emitUpdate()
+  }
+
+  /** This shouldn't be called directly. See `Dispatcher`. */
+  public _commitGraph_setCollapsedBranchGroups(
+    repository: Repository,
+    collapsedBranchGroups: ReadonlyArray<string>
+  ) {
+    commitGraph_setStoredCollapsedBranchGroups(
+      repository,
+      collapsedBranchGroups
+    )
+
+    this.repositoryStateCache.updateCompareState(repository, () => ({
+      commitGraphCollapsedBranchGroups: collapsedBranchGroups,
+    }))
+
+    this.emitUpdate()
+  }
+
+  /** This shouldn't be called directly. See `Dispatcher`. */
+  public async _commitGraph_loadNextCommitBatch(
+    repository: Repository,
+    alreadyFiltered: number
+  ): Promise<void> {
+    const gitStore = this.gitStoreCache.get(repository)
+    const state = this.repositoryStateCache.get(repository)
+    const { commitGraphRefs, commitGraphCommitSHAs } = state.compareState
+
+    if (commitGraphRefs.length === 0) {
+      return
+    }
+
+    const searchFilter = parseCommitSearchFilter(
+      state.compareState.commitSearchQuery
+    )
+    const isSearching = !isCommitSearchFilterEmpty(searchFilter)
+
+    if (isSearching && alreadyFiltered >= MinimumFilteredCommitsToLoad) {
+      return
+    }
+
+    const newCommits = await gitStore.commitGraph_loadCommitBatch(
+      commitGraphRefs,
+      commitGraphCommitSHAs.length,
+      isSearching
+    )
+
+    if (!newCommits || newCommits.length === 0) {
+      return
+    }
+
+    const stateAfterLoad = this.repositoryStateCache.get(repository)
+
+    if (
+      !arrayEquals(stateAfterLoad.compareState.commitGraphRefs, commitGraphRefs)
+    ) {
+      return
+    }
+
+    this.repositoryStateCache.updateCompareState(repository, () => ({
+      commitGraphCommitSHAs:
+        stateAfterLoad.compareState.commitGraphCommitSHAs.concat(newCommits),
+    }))
+
+    this.emitUpdate()
+
+    const latestState = this.repositoryStateCache.get(repository)
+    const latestSearchFilter = parseCommitSearchFilter(
+      latestState.compareState.commitSearchQuery
+    )
+
+    if (!isCommitSearchFilterEmpty(latestSearchFilter)) {
+      const newFilteredCommitCount = newCommits.filter(sha =>
+        commitMatchesSearchFilter(
+          gitStore.commitLookup.get(sha),
+          latestSearchFilter
+        )
+      ).length
+
+      const numFilteredCommits = alreadyFiltered + newFilteredCommitCount
+      if (numFilteredCommits < MinimumFilteredCommitsToLoad) {
+        return this._commitGraph_loadNextCommitBatch(
+          repository,
+          numFilteredCommits
+        )
+      }
+    }
+  }
+
+  /** This shouldn't be called directly. See `Dispatcher`. */
+  public async _commitGraph_ensureEnoughFilteredCommits(
+    repository: Repository
+  ): Promise<void> {
+    const state = this.repositoryStateCache.get(repository)
+    const searchFilter = parseCommitSearchFilter(
+      state.compareState.commitSearchQuery
+    )
+
+    if (isCommitSearchFilterEmpty(searchFilter)) {
+      return
+    }
+
+    // Counting what's already loaded keeps the search path (which runs on
+    // every keystroke) from hitting Git once the graph holds enough matches.
+    const gitStore = this.gitStoreCache.get(repository)
+    const loadedFilteredCount = state.compareState.commitGraphCommitSHAs.filter(
+      sha =>
+        commitMatchesSearchFilter(gitStore.commitLookup.get(sha), searchFilter)
+    ).length
+
+    return this._commitGraph_loadNextCommitBatch(
+      repository,
+      loadedFilteredCount
+    )
+  }
+
+  /** This shouldn't be called directly. See `Dispatcher`. */
+  public async _commitGraph_loadFilterAuthors(
+    repository: Repository
+  ): Promise<void> {
+    const gitStore = this.gitStoreCache.get(repository)
+    const authors = await gitStore.commitGraph_loadFilterAuthors()
+
+    if (authors === null) {
+      return
+    }
+
+    const state = this.repositoryStateCache.get(repository)
+
+    if (state.compareState.commitGraphFilterAuthorsList === authors) {
+      return
+    }
+
+    this.repositoryStateCache.updateCompareState(repository, () => ({
+      commitGraphFilterAuthorsList: authors,
+    }))
+
+    this.emitUpdate()
+  }
+
+  public async _updateCommitSearchQuery(
+    repository: Repository,
+    query: string
+  ): Promise<void> {
+    this.repositoryStateCache.updateCompareState(repository, () => ({
+      commitSearchQuery: query,
+    }))
+
+    if (this.currentCommitFilterPromise) {
+      await this.currentCommitFilterPromise
+    }
+
+    const state = this.repositoryStateCache.get(repository)
+    const compareState = state.compareState
+    if (compareState.commitSearchQuery !== query) {
+      // A newer search query superseded this one while we were waiting
+      return
+    }
+
+    const searchFilter = parseCommitSearchFilter(query)
+    const isIncrementalSearch = canNarrowExistingResults(
+      compareState.filteredHistoryCommitSearchQuery,
+      query
+    )
+    const candidateCommitSHAs = isIncrementalSearch
+      ? compareState.filteredHistoryCommitSHAs
+      : compareState.allHistoryCommitSHAs
+    const filteredCommitSHAs = isCommitSearchFilterEmpty(searchFilter)
+      ? candidateCommitSHAs
+      : candidateCommitSHAs.filter(sha =>
+          commitMatchesSearchFilter(state.commitLookup.get(sha), searchFilter)
+        )
+    this.repositoryStateCache.updateCompareState(repository, () => ({
+      filteredHistoryCommitSHAs: filteredCommitSHAs,
+      filteredHistoryCommitSearchQuery: query,
+    }))
+    this.emitUpdate()
+    if (filteredCommitSHAs.length < MinimumFilteredCommitsToLoad) {
+      this.currentCommitFilterPromise = this._loadNextCommitBatch(
+        repository,
+        filteredCommitSHAs.length
+      )
+      await this.currentCommitFilterPromise
+      this.currentCommitFilterPromise = null
     }
   }
 
@@ -2332,7 +2924,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
   /** This shouldn't be called directly. See `Dispatcher`. */
   public async _selectRepository(
-    repository: Repository | CloningRepository | null
+    repository: Repository | CloningRepository | null,
+    persistSelection: boolean = true
   ): Promise<Repository | null> {
     const previouslySelectedRepository = this.selectedRepository
     if (
@@ -2358,6 +2951,14 @@ export class AppStore extends TypedBaseStore<IAppState> {
       this.currentOnboardingTutorialStep = TutorialStep.NotApplicable
     }
 
+    // Selecting a snoozed repository means the user wants to work on it again
+    if (
+      repository instanceof Repository &&
+      this.snoozedRepositories.has(repository.id)
+    ) {
+      this.removeSnooze(repository)
+    }
+
     this.selectedRepository = repository
 
     this.emitUpdate()
@@ -2374,7 +2975,9 @@ export class AppStore extends TypedBaseStore<IAppState> {
       return Promise.resolve(null)
     }
 
-    setNumber(LastSelectedRepositoryIDKey, repository.id)
+    if (persistSelection) {
+      setNumber(LastSelectedRepositoryIDKey, repository.id)
+    }
 
     const previousRepositoryId = previouslySelectedRepository
       ? previouslySelectedRepository.id
@@ -2425,14 +3028,25 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }
     const slicedRecentRepositories = recentRepositories.slice(
       0,
-      RecentRepositoriesLength
+      MaxRecentRepositoriesLength
     )
     setNumberArray(RecentRepositoriesKey, slicedRecentRepositories)
-    this.recentRepositories = slicedRecentRepositories
+    this.updateVisibleRecentRepositories(slicedRecentRepositories)
+    this.emitUpdate()
+  }
+
+  private updateVisibleRecentRepositories(
+    retainedRepositories: ReadonlyArray<number> = getNumberArray(
+      RecentRepositoriesKey
+    )
+  ) {
+    this.recentRepositories = retainedRepositories.slice(
+      0,
+      this.recentRepositoriesCount
+    )
     this.notificationsStore.setRecentRepositories(
       this.repositories.filter(r => this.recentRepositories.includes(r.id))
     )
-    this.emitUpdate()
   }
 
   // finish `_selectRepository`s refresh tasks
@@ -2680,6 +3294,9 @@ export class AppStore extends TypedBaseStore<IAppState> {
   /** Load the initial state for the app. */
   public async loadInitialState() {
     const accounts = await this.accountsStore.getAll()
+    await this.repositoriesStore.migrateForkAccountAssignments(
+      await this.accountsStore.getPersistedIdentities()
+    )
     await this.repositoriesStore.migrateAccountAssignments(
       await this.accountsStore.getPersistedIdentities()
     )
@@ -2698,6 +3315,16 @@ export class AppStore extends TypedBaseStore<IAppState> {
       accounts.some(account => this.accountsStore.isRefreshable(account))
     )
     this.alwaysShowWorktreeList = getBoolean(alwaysShowWorktreeListKey, false)
+    this.refreshSnoozedRepositories()
+
+    // Must be read before selecting the initial repository, since that's what
+    // populates the list of visible recent repositories.
+    // Backward-compat: users who disabled the recent group in the previous
+    // checkbox setting start with 0 so they don't suddenly see it again.
+    this.recentRepositoriesCount = getNumber(
+      recentRepositoriesCountKey,
+      this.showRecentRepositories ? defaultRecentRepositoriesCount : 0
+    )
 
     this.updateRepositorySelectionAfterRepositoriesChanged()
 
@@ -2706,6 +3333,12 @@ export class AppStore extends TypedBaseStore<IAppState> {
     )
     this.commitSummaryWidth = constrain(
       getNumber(commitSummaryWidthConfigKey, defaultCommitSummaryWidth)
+    )
+    this.commitGraphBranchListWidth = constrain(
+      getNumber(
+        commitGraph_BranchListWidthConfigKey,
+        commitGraph_DefaultBranchListWidth
+      )
     )
     this.stashedFilesWidth = constrain(
       getNumber(stashedFilesWidthConfigKey, defaultStashedFilesWidth)
@@ -2832,7 +3465,19 @@ export class AppStore extends TypedBaseStore<IAppState> {
       commitSpellcheckEnabledKey,
       commitSpellcheckEnabledDefault
     )
+    this.showCommitAuthorInfo = getBoolean(
+      showCommitAuthorInfoKey,
+      showCommitAuthorInfoDefault
+    )
     this.showSideBySideDiff = getShowSideBySideDiff()
+    this.showDiffMinimap = getShowDiffMinimap()
+    this.wrapDiffLines = getWrapDiffLines()
+    this.fileTreeView = getFileTreeView()
+    this.historyFileTreeView = getHistoryFileTreeView()
+    this.showViewModeSwitches = getBoolean(
+      showViewModeSwitchesKey,
+      showViewModeSwitchesDefault
+    )
 
     this.selectedTheme = getPersistedThemeName()
     // Make sure the persisted theme is applied
@@ -2841,20 +3486,44 @@ export class AppStore extends TypedBaseStore<IAppState> {
     this.currentTheme = await getCurrentlyAppliedTheme()
 
     this.selectedTabSize = getNumber(tabSizeKey, tabSizeDefault)
+    this.selectedDiffFontSize = getNumber(diffFontSizeKey, defaultDiffFontSize)
+    this.selectedDiffFontFamily =
+      localStorage.getItem(diffFontFamilyKey) || defaultDiffFontFamily
 
     themeChangeMonitor.onThemeChanged(theme => {
       this.currentTheme = theme
       this.emitUpdate()
     })
 
+    const mainProcessConfig = await getMainProcessConfig()
+    this.titleBarStyle = mainProcessConfig.titleBarStyle
+    this.hideWindowOnQuit = mainProcessConfig.hideWindowOnQuit
+
+    // If the main process migrated the config directory from a previous app
+    // name during this launch, let the user know with a banner (only once).
+    const migratedFromName = await getConfigMigrationResult()
+    if (migratedFromName !== null && !getBoolean(configDirMigratedBannerKey)) {
+      setBoolean(configDirMigratedBannerKey, true)
+      setTimeout(() => {
+        this._setBanner({
+          type: BannerType.ConfigDirMigrated,
+          migratedFromAppName: migratedFromName,
+        })
+      }, 2000)
+    }
+
     this.lastThankYou = getObject<ILastThankYou>(lastThankYouKey)
 
     this.useCustomEditor = getBoolean(useCustomEditorKey, false)
     this.customEditor = getObject<ICustomIntegration>(customEditorKey) ?? null
+    this.useSystemDefaultProgram = getBoolean(useSystemDefaultProgramKey, false)
     this.copilotAppPath = localStorage.getItem(copilotAppPathKey)
 
     this.useCustomShell = getBoolean(useCustomShellKey, false)
     this.customShell = getObject<ICustomIntegration>(customShellKey) ?? null
+
+    this.branchPresetScript =
+      getObject<ICustomIntegration>(branchPresetScriptKey) ?? null
 
     // Migrate custom editor and shell to the new format if needed. This
     // will persist the new format to local storage.
@@ -2883,6 +3552,19 @@ export class AppStore extends TypedBaseStore<IAppState> {
     )
 
     this.preferAbsoluteDates = getPreferAbsoluteDates()
+
+    this.preferAbsoluteDates = getPreferAbsoluteDates()
+
+    this.showBranchNameInRepoList =
+      getEnum(showBranchNameInRepoListKey, ShowBranchNameInRepoListSetting) ??
+      defaultShowBranchNameInRepoListSetting
+
+    this.copyPathNormalization =
+      getEnum(copyPathNormalizationKey, CopyPathNormalization) ??
+      defaultCopyPathNormalization
+
+    this.branchSortOrder =
+      getEnum(branchSortOrderKey, BranchSortOrder) ?? DEFAULT_BRANCH_SORT_ORDER
 
     this.commitMessageGenerationDisclaimerLastSeen =
       getNumber(commitMessageGenerationDisclaimerLastSeenKey) ?? null
@@ -2937,6 +3619,10 @@ export class AppStore extends TypedBaseStore<IAppState> {
    * the toolbar reserves space for the dropdown whenever it is visible.
    */
   private isWorktreeDropdownVisible(): boolean {
+    if (!this.showWorktrees) {
+      return false
+    }
+
     const repository = this.selectedRepository
     if (!(repository instanceof Repository)) {
       return false
@@ -2998,6 +3684,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
     const filesMax = available - diffPaneMinWidth
 
     this.commitSummaryWidth = constrain(this.commitSummaryWidth, 100, filesMax)
+    this.commitGraphBranchListWidth = constrain(
+      this.commitGraphBranchListWidth,
+      120,
+      filesMax
+    )
     this.stashedFilesWidth = constrain(this.stashedFilesWidth, 100, filesMax)
 
     // Allocate worktree first (highest priority), then branch, then
@@ -3137,17 +3828,42 @@ export class AppStore extends TypedBaseStore<IAppState> {
       useCustomShell,
       selectedShell,
       selectedRepository,
-      useCustomEditor,
-      selectedExternalEditor,
       askForConfirmationOnRepositoryRemoval,
       askForConfirmationOnForcePush,
     } = this
+
+    const isRepository = selectedRepository instanceof Repository
+    const isGitHub =
+      isRepository && isRepositoryWithGitHubRepository(selectedRepository)
+    const hasEditorOverride =
+      isRepository && selectedRepository.customEditorOverride !== null
+
+    const useSystemDefaultProgram = hasEditorOverride
+      ? selectedRepository.customEditorOverride.useSystemDefaultProgram ?? false
+      : this.useSystemDefaultProgram
+    const useCustomEditor =
+      !useSystemDefaultProgram &&
+      (hasEditorOverride
+        ? selectedRepository.customEditorOverride.useCustomEditor
+        : this.useCustomEditor)
+    const selectedExternalEditor = useSystemDefaultProgram
+      ? SystemDefaultProgramLabel
+      : hasEditorOverride
+      ? selectedRepository.customEditorOverride.selectedExternalEditor
+      : this.selectedExternalEditor
 
     const labels: MenuLabelsEvent = {
       selectedShell: useCustomShell ? null : selectedShell,
       selectedExternalEditor: useCustomEditor ? null : selectedExternalEditor,
       askForConfirmationOnRepositoryRemoval,
       askForConfirmationOnForcePush,
+      gitHubRepositoryType: isGitHub
+        ? selectedRepository.gitHubRepository.type
+        : null,
+      gitHubRepositoryEndpoint: isGitHub
+        ? selectedRepository.gitHubRepository.endpoint
+        : null,
+      isViewModeSwitchesVisible: this.showViewModeSwitches,
     }
 
     if (state === null) {
@@ -3175,8 +3891,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     const isStashedChangesVisible =
       changesState.selection.kind === ChangesSelectionKind.Stash
 
-    const askForConfirmationWhenStashingAllChanges =
-      changesState.stashEntry !== null
+    const askForConfirmationWhenStashingAllChanges = false
 
     updatePreferredAppMenuItemLabels({
       ...labels,
@@ -3185,7 +3900,6 @@ export class AppStore extends TypedBaseStore<IAppState> {
       isStashedChangesVisible,
       hasCurrentPullRequest: currentPullRequest !== null,
       askForConfirmationWhenStashingAllChanges,
-      isChangesFilterVisible: this.showChangesFilter,
     })
   }
 
@@ -3213,6 +3927,10 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
       if (!newSelectedRepository) {
         newSelectedRepository = this.repositories[0]
+      }
+
+      if (this.snoozedRepositories.has(newSelectedRepository.id)) {
+        newSelectedRepository = this.getFirstUnsnoozedRepository()
       }
     }
 
@@ -3340,7 +4058,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
           null,
           commit,
           BranchType.Local,
-          `refs/heads/${rebaseState.targetBranch}`
+          `refs/heads/${rebaseState.targetBranch}`,
+          false
         )
       }
     } else if (isCherryPickConflictState(conflictState)) {
@@ -3722,6 +4441,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
    * Changes the selection in the changes view to the stash entry view and
    * optionally selects a particular file from the current stash entry.
    *
+   *  @param stashEntry The stash entry to view (if undefined, uses most recent stash)
    *  @param file  A file to select when showing the stash entry.
    *               If undefined this method will preserve the previously selected
    *               file or pick the first changed file if no selection exists.
@@ -3730,6 +4450,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
    */
   public async _selectStashedFile(
     repository: Repository,
+    stashEntry?: IStashEntry,
     file?: CommittedFileChange | null
   ): Promise<void> {
     this.repositoryStateCache.update(repository, () => ({
@@ -3737,7 +4458,10 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }))
     this.repositoryStateCache.updateChangesState(repository, state => {
       let selectedStashedFile: CommittedFileChange | null = null
-      const { stashEntry, selection } = state
+      const { selection } = state
+
+      // Determine which stash entry to use
+      const targetStashEntry = stashEntry ?? this.getSelectedStashEntry(state)
 
       const currentlySelectedFile =
         selection.kind === ChangesSelectionKind.Stash
@@ -3745,9 +4469,9 @@ export class AppStore extends TypedBaseStore<IAppState> {
           : null
 
       const currentFiles =
-        stashEntry !== null &&
-        stashEntry.files.kind === StashedChangesLoadStates.Loaded
-          ? stashEntry.files.files
+        targetStashEntry !== null &&
+        targetStashEntry.files.kind === StashedChangesLoadStates.Loaded
+          ? targetStashEntry.files.files
           : []
 
       if (file === undefined) {
@@ -3776,6 +4500,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       return {
         selection: {
           kind: ChangesSelectionKind.Stash,
+          selectedStashEntry: targetStashEntry,
           selectedStashedFile,
           selectedStashedFileDiff: null,
         },
@@ -3795,6 +4520,20 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }
   }
 
+  private getSelectedStashEntry(state: IChangesState): IStashEntry | null {
+    const { stashEntries, selection } = state
+    if (
+      selection.kind === ChangesSelectionKind.Stash &&
+      selection.selectedStashEntry !== null &&
+      stashEntries.some(
+        e => e.stashSha === selection.selectedStashEntry?.stashSha
+      )
+    ) {
+      return selection.selectedStashEntry
+    }
+    return stashEntries[0] ?? null
+  }
+
   private async updateChangesStashDiff(repository: Repository) {
     const stateBeforeLoad = this.repositoryStateCache.get(repository)
     const changesStateBeforeLoad = stateBeforeLoad.changesState
@@ -3804,7 +4543,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       return
     }
 
-    const stashEntry = changesStateBeforeLoad.stashEntry
+    const stashEntry = selectionBeforeLoad.selectedStashEntry
 
     if (stashEntry === null) {
       return
@@ -3824,6 +4563,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       this.repositoryStateCache.updateChangesState(repository, () => ({
         selection: {
           kind: ChangesSelectionKind.Stash,
+          selectedStashEntry: stashEntry,
           selectedStashedFile: null,
           selectedStashedFileDiff: null,
         },
@@ -3849,6 +4589,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     this.repositoryStateCache.updateChangesState(repository, () => ({
       selection: {
         kind: ChangesSelectionKind.Stash,
+        selectedStashEntry: stashEntry,
         selectedStashedFile: file,
         selectedStashedFileDiff: diff,
       },
@@ -4480,13 +5221,17 @@ export class AppStore extends TypedBaseStore<IAppState> {
     // loadBranches needs the default remote to determine the default branch
     await gitStore.loadRemotes()
     await gitStore.loadBranches()
+    await gitStore.loadWorktrees()
 
     const section = state.selectedSection
     let refreshSectionPromise: Promise<void>
 
     if (section === RepositorySectionTab.History) {
       refreshSectionPromise = this.refreshHistorySection(repository)
-    } else if (section === RepositorySectionTab.Changes) {
+    } else if (
+      section === RepositorySectionTab.Changes ||
+      section === RepositorySectionTab.Compare
+    ) {
       refreshSectionPromise = this.refreshChangesSection(repository, {
         includingStatus: false,
         clearPartialState: false,
@@ -4495,15 +5240,24 @@ export class AppStore extends TypedBaseStore<IAppState> {
       return assertNever(section, `Unknown section: ${section}`)
     }
 
+    // Keep the author filter options fresh once they've been loaded
+    const filterAuthorsRefresh =
+      this.repositoryStateCache.get(repository).compareState
+        .commitGraphFilterAuthorsList !== null
+        ? this._commitGraph_loadFilterAuthors(repository)
+        : Promise.resolve()
+
     await Promise.all([
       gitStore.updateLastFetched(),
       gitStore.loadStashEntries(),
       this._refreshAuthor(repository),
       this._refreshWorktrees(repository),
       refreshSectionPromise,
+      filterAuthorsRefresh,
     ])
 
     await gitStore.refreshTags()
+    this.updateLocalTags(repository)
 
     // this promise is fire-and-forget, so no need to await it
     this.updateStashEntryCountMetric(
@@ -4521,6 +5275,15 @@ export class AppStore extends TypedBaseStore<IAppState> {
     await this._initializeCompare(repository)
 
     await this.updateCurrentTutorialStep(repository)
+
+    if (!repository.defaultBranch && gitStore.defaultBranch) {
+      // Don't call _updateRepositoryDefaultBranch, it refreshes the repository
+      // and we're in the middle of doing exactly that.
+      await this.repositoriesStore.updateRepositoryDefaultBranch(
+        repository,
+        gitStore.defaultBranch.nameWithoutRemote
+      )
+    }
   }
 
   private async updateStashEntryCountMetric(
@@ -4565,23 +5328,59 @@ export class AppStore extends TypedBaseStore<IAppState> {
     lookup.set(repository.id, {
       aheadBehind: status.branchAheadBehind || null,
       changedFilesCount: status.workingDirectory.files.length,
+      branchName: status.currentBranch || null,
+      defaultBranchName: repository.defaultBranch,
+      // Loaded separately to avoid listing worktrees on every status load
+      worktrees: lookup.get(repository.id)?.worktrees ?? [],
     })
+  }
+
+  private async refreshWorktreesForRepoList(
+    repository: Repository
+  ): Promise<void> {
+    const worktrees = await this.loadWorktreesForRepoList(repository)
+    const existing = this.localRepositoryStateLookup.get(repository.id)
+    if (existing) {
+      this.localRepositoryStateLookup.set(repository.id, {
+        ...existing,
+        worktrees,
+      })
+    }
+  }
+
+  private async loadWorktreesForRepoList(
+    repository: Repository
+  ): Promise<ReadonlyArray<WorktreeEntry>> {
+    if (!this.showWorktreesInRepoList) {
+      return []
+    }
+
+    try {
+      return await listWorktrees(repository)
+    } catch (e) {
+      log.error('Failed to load worktrees for repository list', e)
+      return []
+    }
   }
   /**
    * Refresh indicator in repository list for a specific repository
    */
-  private refreshIndicatorForRepository = async (repository: Repository) => {
+  private refreshIndicatorForRepository = async (
+    repository: Repository,
+    offline: boolean
+  ) => {
     if (isRepositoryGitPaused(repository.path)) {
       this.assistedCommits.readers.deferRefresh(repository)
       return
     }
     return withRepositoryGitOperation(repository.path, 'read', () =>
-      this.refreshIndicatorForRepositoryCore(repository)
+      this.refreshIndicatorForRepositoryCore(repository, offline)
     )
   }
 
   private async refreshIndicatorForRepositoryCore(
-    repository: Repository
+    repository: Repository,
+    offline: boolean
   ): Promise<void> {
     const lookup = this.localRepositoryStateLookup
 
@@ -4604,11 +5403,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }
 
     this.updateSidebarIndicator(repository, status)
+    await this.refreshWorktreesForRepoList(repository)
     this.emitUpdate()
 
     if (
-      isRepositoryWithGitHubRepository(repository) &&
-      getAccountForRepository(this.accounts, repository) === null
+      offline ||
+      (isRepositoryWithGitHubRepository(repository) &&
+        getAccountForRepository(this.accounts, repository) === null)
     ) {
       return
     }
@@ -4625,9 +5426,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
       const existing = lookup.get(repository.id)
       lookup.set(repository.id, {
         aheadBehind: aheadBehind,
-        // We don't need to update changedFilesCount here since it was already
-        // set when calling `updateSidebarIndicator()` with the status object.
+        // We don't need to update changedFilesCount or branchName here since
+        // they were already set when calling `updateSidebarIndicator()` with
+        // the status object.
         changedFilesCount: existing?.changedFilesCount ?? 0,
+        branchName: existing?.branchName ?? null,
+        defaultBranchName: existing?.defaultBranchName ?? null,
+        worktrees: existing?.worktrees ?? [],
       })
       this.emitUpdate()
     }
@@ -4650,7 +5455,9 @@ export class AppStore extends TypedBaseStore<IAppState> {
       this.selectedRepository instanceof Repository
         ? this.selectedRepository.id
         : null
-    return this.repositories.filter(x => x.id !== selectedRepositoryID)
+    return this.repositories
+      .filter(x => x.id !== selectedRepositoryID)
+      .filter(x => !this.snoozedRepositories.has(x.id))
   }
 
   /**
@@ -4695,6 +5502,90 @@ export class AppStore extends TypedBaseStore<IAppState> {
     this.emitUpdate()
   }
 
+  public _setShowWorktrees(showWorktrees: boolean) {
+    if (this.showWorktrees === showWorktrees) {
+      return
+    }
+    setBoolean(showWorktreesKey, showWorktrees)
+    this.showWorktrees = showWorktrees
+    this.updateResizableConstraints()
+    this.emitUpdate()
+  }
+
+  public _setShowWorktreesInRepoList(showWorktreesInRepoList: boolean) {
+    if (this.showWorktreesInRepoList === showWorktreesInRepoList) {
+      return
+    }
+    setBoolean(showWorktreesInRepoListKey, showWorktreesInRepoList)
+    this.showWorktreesInRepoList = showWorktreesInRepoList
+
+    if (!showWorktreesInRepoList) {
+      // Status loads keep the existing worktrees, so they must be cleared here
+      for (const [id, state] of this.localRepositoryStateLookup) {
+        this.localRepositoryStateLookup.set(id, { ...state, worktrees: [] })
+      }
+    }
+
+    this.emitUpdate()
+
+    if (showWorktreesInRepoList) {
+      // Eagerly populate worktrees for all repositories without waiting for the next periodic indicator refresh
+      this.refreshAllWorktreesForRepoList()
+    }
+  }
+
+  private async refreshAllWorktreesForRepoList(): Promise<void> {
+    const lookup = this.localRepositoryStateLookup
+
+    for (const repository of this.repositories) {
+      if (repository.missing) {
+        continue
+      }
+
+      const worktrees = await this.loadWorktreesForRepoList(repository)
+      const existing = lookup.get(repository.id)
+      lookup.set(repository.id, {
+        aheadBehind: existing?.aheadBehind ?? null,
+        changedFilesCount: existing?.changedFilesCount ?? 0,
+        branchName: existing?.branchName ?? null,
+        defaultBranchName: existing?.defaultBranchName ?? null,
+        worktrees,
+      })
+    }
+
+    this.emitUpdate()
+  }
+
+  public _setShowCompareTab(showCompareTab: boolean) {
+    if (this.showCompareTab === showCompareTab) {
+      return
+    }
+    setBoolean(showCompareTabKey, showCompareTab)
+    this.showCompareTab = showCompareTab
+    if (!showCompareTab) {
+      for (const repository of this.repositories) {
+        const state = this.repositoryStateCache.get(repository)
+        if (state.selectedSection === RepositorySectionTab.Compare) {
+          this.repositoryStateCache.update(repository, () => ({
+            selectedSection: RepositorySectionTab.History,
+          }))
+        }
+      }
+    }
+    this.emitUpdate()
+  }
+
+  public _setShowConventionalCommitBadges(
+    showConventionalCommitBadges: boolean
+  ) {
+    if (this.showConventionalCommitBadges === showConventionalCommitBadges) {
+      return
+    }
+    setBoolean(showConventionalCommitBadgesKey, showConventionalCommitBadges)
+    this.showConventionalCommitBadges = showConventionalCommitBadges
+    this.emitUpdate()
+  }
+
   public _setCommitSpellcheckEnabled(commitSpellcheckEnabled: boolean) {
     if (this.commitSpellcheckEnabled === commitSpellcheckEnabled) {
       return
@@ -4702,6 +5593,17 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
     setBoolean(commitSpellcheckEnabledKey, commitSpellcheckEnabled)
     this.commitSpellcheckEnabled = commitSpellcheckEnabled
+
+    this.emitUpdate()
+  }
+
+  public _setShowCommitAuthorInfo(showCommitAuthorInfo: boolean) {
+    if (this.showCommitAuthorInfo === showCommitAuthorInfo) {
+      return
+    }
+
+    setBoolean(showCommitAuthorInfoKey, showCommitAuthorInfo)
+    this.showCommitAuthorInfo = showCommitAuthorInfo
 
     this.emitUpdate()
   }
@@ -4765,9 +5667,16 @@ export class AppStore extends TypedBaseStore<IAppState> {
       await gitStore.loadLocalCommits(tip.branch)
     }
 
+    const latestState = this.repositoryStateCache.get(repository)
+    const { commitGraphCommitSHAs, commitGraphRefs } = latestState.compareState
+    const commitGraphSelectionCandidates =
+      commitGraphRefs.length > 0 || commitGraphCommitSHAs.length > 0
+        ? commitGraph_getCommitSelectionCandidates(latestState)
+        : state.compareState.allHistoryCommitSHAs
+
     return this.updateOrSelectFirstCommit(
       repository,
-      state.compareState.commitSHAs
+      commitGraphSelectionCandidates
     )
   }
 
@@ -4778,8 +5687,22 @@ export class AppStore extends TypedBaseStore<IAppState> {
         getAuthorIdentity(repository)
       )) || null
 
+    let commitAuthorNameOrigin: IConfigValueOrigin | null = null
+    let commitAuthorEmailOrigin: IConfigValueOrigin | null = null
+
+    try {
+      ;[commitAuthorNameOrigin, commitAuthorEmailOrigin] = await Promise.all([
+        getConfigValueWithOrigin(repository, 'user.name'),
+        getConfigValueWithOrigin(repository, 'user.email'),
+      ])
+    } catch (e) {
+      log.warn('Failed to get config value origins', e)
+    }
+
     this.repositoryStateCache.update(repository, () => ({
       commitAuthor,
+      commitAuthorNameOrigin,
+      commitAuthorEmailOrigin,
     }))
     this.emitUpdate()
   }
@@ -4856,6 +5779,15 @@ export class AppStore extends TypedBaseStore<IAppState> {
       // The presence of linked worktrees determines whether the worktree
       // dropdown is shown, which changes how the toolbar width is allocated.
       this.updateResizableConstraints()
+
+      // Keep the repository list's local state in sync as well
+      const existing = this.localRepositoryStateLookup.get(repository.id)
+      if (existing && this.showWorktreesInRepoList) {
+        this.localRepositoryStateLookup.set(repository.id, {
+          ...existing,
+          worktrees,
+        })
+      }
 
       this.emitUpdate()
     } catch (e) {
@@ -5132,6 +6064,17 @@ export class AppStore extends TypedBaseStore<IAppState> {
     await gitStore.deleteTag(name)
   }
 
+  private updateLocalTags(repository: Repository) {
+    const gitStore = this.gitStoreCache.get(repository)
+
+    this.repositoryStateCache.update(repository, () => ({
+      localTags: gitStore.localTags,
+      tagsToPush: gitStore.tagsToPush,
+    }))
+
+    this.emitUpdate()
+  }
+
   private updateCheckoutProgress(
     repository: Repository,
     checkoutProgress: ICheckoutProgress | null
@@ -5163,17 +6106,26 @@ export class AppStore extends TypedBaseStore<IAppState> {
    * strategy are dialogs and other confirmation constructs where the user
    * has made an explicit choice about how to proceed.
    *
+   * When provided, `onCheckedOut` runs once the branch has actually been
+   * checked out in this repository.
+   *
    * Note: This shouldn't be called directly. See `Dispatcher`.
    */
   public async _checkoutBranch(
     repository: Repository,
     branch: Branch,
-    explicitStrategy?: UncommittedChangesStrategy
+    explicitStrategy?: UncommittedChangesStrategy,
+    onCheckedOut?: () => Promise<void>
   ): Promise<Repository> {
     return this.withAssistedCommitMutationResources(repository, async () => {
       this.assistedCommits.state.assertAvailable(repository)
       return withRepositoryGitOperation(repository.path, 'mutation', () =>
-        this.checkoutBranchCore(repository, branch, explicitStrategy)
+        this.checkoutBranchCore(
+          repository,
+          branch,
+          explicitStrategy,
+          onCheckedOut
+        )
       )
     })
   }
@@ -5181,16 +6133,18 @@ export class AppStore extends TypedBaseStore<IAppState> {
   private async checkoutBranchCore(
     repository: Repository,
     branch: Branch,
-    explicitStrategy?: UncommittedChangesStrategy
+    explicitStrategy?: UncommittedChangesStrategy,
+    onCheckedOut?: () => Promise<void>
   ): Promise<Repository> {
     const repositoryState = this.repositoryStateCache.get(repository)
     const { changesState, branchesState } = repositoryState
-    const { currentBranchProtected, stashEntry } = changesState
+    const { currentBranchProtected } = changesState
     const { tip } = branchesState
     const hasChanges = changesState.workingDirectory.files.length > 0
 
     // No point in checking out the currently checked out branch.
     if (tip.kind === TipState.Valid && tip.branch.name === branch.name) {
+      await onCheckedOut?.()
       return repository
     }
 
@@ -5217,19 +6171,6 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
     let strategy = explicitStrategy ?? this.uncommittedChangesStrategy
 
-    // The user hasn't been presented with an explicit choice
-    if (explicitStrategy === undefined) {
-      // Even if the user has chosen to "always stash on current branch" in
-      // preferences we still want to let them know changes might be lost
-      if (strategy === UncommittedChangesStrategy.StashOnCurrentBranch) {
-        if (hasChanges && stashEntry !== null) {
-          const type = PopupType.ConfirmOverwriteStash
-          this._showPopup({ type, repository, branchToCheckout: branch })
-          return repository
-        }
-      }
-    }
-
     // Always move changes to new branch if we're on a detached head, unborn
     // branch, or a protected branch.
     if (tip.kind !== TipState.Valid || currentBranchProtected) {
@@ -5239,22 +6180,44 @@ export class AppStore extends TypedBaseStore<IAppState> {
     if (strategy === UncommittedChangesStrategy.AskForConfirmation) {
       if (hasChanges) {
         const type = PopupType.StashAndSwitchBranch
-        this._showPopup({ type, branchToCheckout: branch, repository })
+        this._showPopup({
+          type,
+          branchToCheckout: branch,
+          repository,
+          onCheckedOut,
+        })
         return repository
       }
     }
 
+    // Auto-stage resolved conflict files before checkout to prevent
+    // "error: you need to resolve your current index first"
+    await stageResolvedConflictFiles(
+      repository,
+      changesState.workingDirectory.files,
+      changesState.conflictState?.manualResolutions ?? new Map()
+    )
+
     return this.withRefreshedGitHubRepository(repository, repository => {
+      let checkedOut = true
+
       // We always want to end with refreshing the repository regardless of
       // whether the checkout succeeded or not in order to present the most
       // up-to-date information to the user.
       return this.checkoutImplementation(repository, branch, strategy)
         .then(() => this.onSuccessfulCheckout(repository, branch))
         .catch(async e => {
+          checkedOut = false
           this.emitError(new CheckoutError(e, repository, branch))
         })
         .then(() => this.refreshAfterCheckout(repository, branch.name))
         .finally(() => this.updateCheckoutProgress(repository, null))
+        .then(async refreshedRepository => {
+          if (checkedOut) {
+            await onCheckedOut?.()
+          }
+          return refreshedRepository
+        })
     })
   }
 
@@ -5351,7 +6314,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
   private async onSuccessfulCheckout(repository: Repository, branch: Branch) {
     const repositoryState = this.repositoryStateCache.get(repository)
-    const { stashEntry } = repositoryState.changesState
+    const { stashEntries } = repositoryState.changesState
     const { defaultBranch } = repositoryState.branchesState
 
     this.clearBranchProtectionState(repository)
@@ -5365,7 +6328,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       this.statsStore.recordNonDefaultBranchCheckout()
     }
 
-    if (stashEntry !== null && !this.hasUserViewedStash) {
+    if (stashEntries.length > 0 && !this.hasUserViewedStash) {
       this.statsStore.increment('stashNotViewedAfterCheckoutCount')
     }
 
@@ -5456,40 +6419,26 @@ export class AppStore extends TypedBaseStore<IAppState> {
    * Creates a stash associated to the current checked out branch.
    *
    * @param repository
-   * @param showConfirmationDialog  Whether to show a confirmation
-   *                                dialog if an existing stash exists.
    */
   public async _createStashForCurrentBranch(
-    repository: Repository,
-    showConfirmationDialog: boolean
+    repository: Repository
   ): Promise<boolean> {
     return this.withAssistedCommitMutationResources(repository, async () => {
       this.assistedCommits.state.assertAvailable(repository)
       return withRepositoryGitOperation(repository.path, 'mutation', () =>
-        this.createStashForCurrentBranchCore(repository, showConfirmationDialog)
+        this.createStashForCurrentBranchCore(repository)
       )
     })
   }
 
   private async createStashForCurrentBranchCore(
-    repository: Repository,
-    showConfirmationDialog: boolean
+    repository: Repository
   ): Promise<boolean> {
     const repositoryState = this.repositoryStateCache.get(repository)
     const tip = repositoryState.branchesState.tip
     const currentBranch = tip.kind === TipState.Valid ? tip.branch : null
-    const hasExistingStash = repositoryState.changesState.stashEntry !== null
 
     if (currentBranch === null) {
-      return false
-    }
-
-    if (showConfirmationDialog && hasExistingStash) {
-      this._showPopup({
-        type: PopupType.ConfirmOverwriteStash,
-        branchToCheckout: null,
-        repository,
-      })
       return false
     }
 
@@ -5500,6 +6449,35 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }
 
     return false
+  }
+
+  /**
+   * Parse the remote as written or, when only the host its SSH config alias
+   * resolves to is a known endpoint, as the alias resolves.
+   */
+  private async parseRemoteResolvingSSHAlias(
+    url: string,
+    candidateEndpoints: ReadonlyArray<string>
+  ): Promise<IGitRemoteURL | null> {
+    const isKnown = (remote: IGitRemoteURL | null) => {
+      const endpoint =
+        remote === null
+          ? null
+          : getEndpointForRemote(remote, candidateEndpoints)
+      return (
+        endpoint !== null &&
+        (isDotCom(endpoint) ||
+          isGHE(endpoint) ||
+          candidateEndpoints.includes(endpoint))
+      )
+    }
+
+    const parsed = parseRemote(url)
+    if (isKnown(parsed)) {
+      return parsed
+    }
+    const resolved = parseRemote(await resolveSSHRemoteAlias(url))
+    return isKnown(resolved) ? resolved : parsed
   }
 
   /**
@@ -5522,7 +6500,20 @@ export class AppStore extends TypedBaseStore<IAppState> {
       await gitStore.loadRemotes()
     }
     const remote = gitStore.defaultRemote
-    const parsed = remote === null ? null : parseRemote(remote.url)
+    // Prefer the current association, so it survives its account being
+    // signed out, then the signed-in accounts' endpoints.
+    const knownEndpoints = this.accounts.map(a => a.endpoint)
+    const candidateEndpoints =
+      repository.gitHubRepository === null
+        ? knownEndpoints
+        : [repository.gitHubRepository.endpoint, ...knownEndpoints]
+    const parsed =
+      remote === null
+        ? null
+        : await this.parseRemoteResolvingSSHAlias(
+            remote.url,
+            candidateEndpoints
+          )
     if (
       remote !== null &&
       parsed === null &&
@@ -5531,15 +6522,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       return this.clearGitHubRepository(repository)
     }
     if (parsed !== null) {
-      // Prefer the current association, so it survives its account being
-      // signed out, then the signed-in accounts' endpoints.
-      const knownEndpoints = this.accounts.map(a => a.endpoint)
-      const endpoint = getEndpointForRemote(
-        parsed,
-        repository.gitHubRepository === null
-          ? knownEndpoints
-          : [repository.gitHubRepository.endpoint, ...knownEndpoints]
-      )
+      const endpoint = getEndpointForRemote(parsed, candidateEndpoints)
       if (
         repository.gitHubRepository !== null &&
         repository.gitHubRepository.endpoint !== endpoint
@@ -5805,10 +6788,19 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }
 
     const remote = gitStore.defaultRemote
+    if (remote === null) {
+      return null
+    }
+
     const account = getAccountForRepository(this.accounts, repository)
-    return remote !== null
-      ? matchGitHubRepository(account === null ? [] : [account], remote.url)
-      : null
+    const accounts = account === null ? [] : [account]
+    // Match the remote as written first: under setups like `Host github.com`
+    // -> `HostName ssh.github.com` the resolved host serves no web UI, so the
+    // SSH config is only consulted when nothing matched.
+    return (
+      matchGitHubRepository(accounts, remote.url) ??
+      matchGitHubRepository(accounts, await resolveSSHRemoteAlias(remote.url))
+    )
   }
 
   /** This shouldn't be called directly. See `Dispatcher`. */
@@ -5826,6 +6818,87 @@ export class AppStore extends TypedBaseStore<IAppState> {
     newAlias: string | null
   ): Promise<void> {
     return this.repositoriesStore.updateRepositoryAlias(repository, newAlias)
+  }
+
+  /** This shouldn't be called directly. See `Dispatcher`. */
+  public async _snoozeRepository(
+    repository: Repository,
+    until: number
+  ): Promise<void> {
+    // Re-read from storage so we don't drop changes made in other windows
+    const snoozed = new Map(getSnoozedRepositories())
+    snoozed.set(repository.id, until)
+    setSnoozedRepositories(snoozed)
+    this.refreshSnoozedRepositories()
+    this.emitUpdate()
+
+    if (
+      this.selectedRepository instanceof Repository &&
+      this.selectedRepository.id === repository.id
+    ) {
+      await this._selectRepository(this.getFirstUnsnoozedRepository())
+    }
+  }
+
+  /** This shouldn't be called directly. See `Dispatcher`. */
+  public async _unsnoozeRepository(repository: Repository): Promise<void> {
+    this.removeSnooze(repository)
+    this.emitUpdate()
+
+    // Its indicators went stale while it wasn't being refreshed
+    this.refreshIndicatorForRepository(repository, false).catch(e =>
+      log.error('Failed refreshing indicator of unsnoozed repository', e)
+    )
+  }
+
+  private removeSnooze(repository: Repository) {
+    const snoozed = new Map(getSnoozedRepositories())
+    snoozed.delete(repository.id)
+    setSnoozedRepositories(snoozed)
+    this.refreshSnoozedRepositories()
+  }
+
+  private getFirstUnsnoozedRepository(): Repository | null {
+    return (
+      this.repositories.find(r => !this.snoozedRepositories.has(r.id)) ?? null
+    )
+  }
+
+  /**
+   * Reloads the snoozed repositories from storage, dropping the expired ones,
+   * and schedules the next refresh for when the earliest snooze ends.
+   *
+   * Returns whether the snoozed repositories changed.
+   */
+  private refreshSnoozedRepositories(): boolean {
+    const stored = getSnoozedRepositories()
+    const active = getActiveSnoozes(stored, Date.now())
+    if (active.size !== stored.size) {
+      setSnoozedRepositories(active)
+    }
+    // Keeps the reference stable so the repository list stays memoized
+    const changed = !areSnoozesEqual(active, this.snoozedRepositories)
+    if (changed) {
+      this.snoozedRepositories = active
+    }
+
+    if (this.snoozeExpiryTimeoutId !== null) {
+      window.clearTimeout(this.snoozeExpiryTimeoutId)
+      this.snoozeExpiryTimeoutId = null
+    }
+
+    if (active.size > 0) {
+      const nextExpiry = Math.min(...active.values())
+      const delay = Math.min(nextExpiry - Date.now(), MaxSnoozeExpiryDelay)
+      this.snoozeExpiryTimeoutId = window.setTimeout(() => {
+        this.snoozeExpiryTimeoutId = null
+        if (this.refreshSnoozedRepositories()) {
+          this.emitUpdate()
+        }
+      }, Math.max(delay, 0))
+    }
+
+    return changed
   }
 
   /** This shouldn't be called directly. See `Dispatcher`. */
@@ -5851,10 +6924,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
     await gitStore.performFailableOperation(async () => {
       await renameBranch(repository, branch, newName)
 
-      const stashEntry = gitStore.desktopStashEntries.get(branch.name)
+      const stashEntries = gitStore.desktopStashEntries.get(branch.name)
 
-      if (stashEntry) {
-        await moveStashEntry(repository, stashEntry, newName)
+      if (stashEntries && stashEntries.length > 0) {
+        // Move all stash entries to the new branch name
+        for (const stashEntry of stashEntries) {
+          await moveStashEntry(repository, stashEntry, newName)
+        }
       }
     })
 
@@ -5922,11 +6998,46 @@ export class AppStore extends TypedBaseStore<IAppState> {
       // we need to switch to a different branch (default or recent).
       const branchToCheckout =
         toCheckout ?? this.getBranchToCheckoutAfterDelete(branch, repository)
-
-      if (branchToCheckout !== null) {
-        await gitStore.performFailableOperation(() =>
-          checkoutBranch(repository, branchToCheckout, gitStore.currentRemote)
+      if (branchToCheckout === null) {
+        // No checkout needed
+      } else if (branchToCheckout.ref === branch.ref) {
+        this._showPopup({
+          type: PopupType.CantDeleteMainBranch,
+          repository,
+          branchToDelete: branch,
+        })
+        return
+      } else {
+        const worktrees = await listWorktrees(repository)
+        const branchRef = `refs/heads/${branchToCheckout.name}`
+        const inUseInAnotherWorktree = worktrees.some(
+          wt => wt.branch === branchRef && wt.path !== repository.path
         )
+        if (inUseInAnotherWorktree) {
+          this._showPopup({
+            type: PopupType.CantDeleteCurrentBranch,
+            repository,
+            branchToDelete: branch,
+            blockedByBranch: branchToCheckout,
+          })
+          return
+        }
+
+        try {
+          await checkoutBranch(
+            repository,
+            branchToCheckout,
+            gitStore.currentRemote
+          )
+        } catch (e) {
+          console.warn(e)
+          this._showPopup({
+            type: PopupType.CantDeleteCurrentBranchUncommittedChanges,
+            repository,
+            branchToDelete: branch,
+          })
+          return
+        }
       }
 
       await gitStore.performFailableOperation(() => {
@@ -5936,6 +7047,24 @@ export class AppStore extends TypedBaseStore<IAppState> {
           includeUpstream
         )
       })
+
+      return this._refreshRepository(repository)
+    })
+  }
+
+  public async _deleteLocalBranches(
+    repository: Repository,
+    branches: ReadonlyArray<Branch>
+  ): Promise<void> {
+    return this.withRefreshedGitHubRepository(repository, async repository => {
+      const gitStore = this.gitStoreCache.get(repository)
+
+      // Deleting a local branch is fast, so we can do it sequentially
+      for (const branch of branches) {
+        await gitStore.performFailableOperation(() =>
+          deleteLocalBranch(repository, branch.name)
+        )
+      }
 
       return this._refreshRepository(repository)
     })
@@ -6003,10 +7132,71 @@ export class AppStore extends TypedBaseStore<IAppState> {
     return branchToCheckout
   }
 
+  /** This shouldn't be called directly. See `Dispatcher`. */
+  public async _changeRepositoryGroupName(
+    repository: Repository,
+    newGroupName: string | null
+  ): Promise<void> {
+    return this._changeRepositoriesGroupName([repository], newGroupName)
+  }
+
+  /** This shouldn't be called directly. See `Dispatcher`. */
+  public async _changeRepositoriesGroupName(
+    repositories: ReadonlyArray<Repository>,
+    newGroupName: string | null
+  ): Promise<void> {
+    return this.repositoriesStore.updateRepositoryGroupName(
+      repositories,
+      newGroupName
+    )
+  }
+
+  /** This shouldn't be called directly. See `Dispatcher`. */
+  public async _updateRepositoryDefaultBranch(
+    repository: Repository,
+    defaultBranch: string | null
+  ): Promise<void> {
+    const repo = await this.repositoriesStore.updateRepositoryDefaultBranch(
+      repository,
+      defaultBranch
+    )
+    await this._refreshRepository(repo)
+  }
+
+  public async _updateRepositoryEditorOverride(
+    repository: Repository,
+    customEditorOverride: EditorOverride | null
+  ): Promise<void> {
+    await this.repositoriesStore.updateRepositoryEditorOverride(
+      repository,
+      customEditorOverride
+    )
+  }
+
+  /** This shouldn't be called directly. See `Dispatcher`. */
+  public async _updateRepositoryIconAppearance(
+    repository: Repository,
+    icon: string | null,
+    iconColor: string | null
+  ): Promise<void> {
+    await this.repositoriesStore.updateRepositoryIconAppearance(
+      repository,
+      icon,
+      iconColor
+    )
+  }
+
   private updatePushPullFetchProgress(
     repository: Repository,
     pushPullFetchProgress: Progress | null
   ) {
+    if (pushPullFetchProgress && this.overrideProgressTitle) {
+      pushPullFetchProgress = {
+        ...pushPullFetchProgress,
+        title: this.overrideProgressTitle,
+      }
+    }
+
     this.repositoryStateCache.update(repository, () => ({
       pushPullFetchProgress,
     }))
@@ -6024,6 +7214,23 @@ export class AppStore extends TypedBaseStore<IAppState> {
         this.performPush(repository, options)
       )
     )
+  }
+
+  /**
+   * Pushes the current branch to the given remote instead of the one it
+   * tracks.
+   *
+   * @param setUpstream - Whether the current branch should track the pushed
+   *                      branch from now on.
+   */
+  public async _pushToRemote(
+    repository: Repository,
+    remote: IRemote,
+    setUpstream: boolean
+  ): Promise<void> {
+    return this.withRefreshedGitHubRepository(repository, repository => {
+      return this.performPush(repository, undefined, { remote, setUpstream })
+    })
   }
 
   /** Hand accepted local commits to the ordinary Push action after ownership settles. */
@@ -6093,12 +7300,27 @@ export class AppStore extends TypedBaseStore<IAppState> {
     return
   }
 
+  /**
+   * The remote branch to push the given branch to, or null to push it to a
+   * branch with the same name and set it as its upstream.
+   */
+  private getRemoteBranchToPush(
+    branch: Branch,
+    target?: IPushTarget
+  ): string | null {
+    if (target === undefined) {
+      return branch.upstreamWithoutRemote
+    }
+    return target.setUpstream ? null : branch.name
+  }
+
   private async performPush(
     repository: Repository,
-    options?: PushOptions
+    options?: PushOptions,
+    target?: IPushTarget
   ): Promise<void> {
     const state = this.repositoryStateCache.get(repository)
-    const { remote } = state
+    const remote = target?.remote ?? state.remote
     if (remote === null) {
       this._showPopup({
         type: PopupType.PublishRepository,
@@ -6117,11 +7339,14 @@ export class AppStore extends TypedBaseStore<IAppState> {
         return
       }
 
-      const remoteName = branch.upstreamRemoteName || remote.name
+      const remoteName = target
+        ? remote.name
+        : branch.upstreamRemoteName || remote.name
 
       const retryAction: RetryAction = {
         type: RetryActionType.Push,
         repository,
+        ...(target ? { pushTarget: target } : {}),
       }
 
       // This is most likely not necessary and is only here out of
@@ -6165,7 +7390,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
       const gitStore = this.gitStoreCache.get(repository)
       await gitStore.performFailableOperation(
         async () => {
-          await this.performPushBranch(repository, branch, safeRemote, options)
+          await this.performPushBranch(
+            repository,
+            branch,
+            safeRemote,
+            options,
+            target
+          )
         },
         { retryAction }
       )
@@ -6194,7 +7425,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
     repository: Repository,
     branch: Branch,
     remote: IRemote,
-    options?: PushOptions
+    options?: PushOptions,
+    target?: IPushTarget
   ): Promise<void> {
     const gitStore = this.gitStoreCache.get(repository)
     const pushTitle = `Pushing to ${remote.name}`
@@ -6215,7 +7447,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
         repository,
         remote,
         branch.name,
-        branch.upstreamWithoutRemote,
+        this.getRemoteBranchToPush(branch, target),
         gitStore.tagsToPush,
         {
           ...options,
@@ -6245,7 +7477,9 @@ export class AppStore extends TypedBaseStore<IAppState> {
       getAccountForStatsAttribution(this.accounts, repository),
       options
     )
-    gitStore.clearTagsToPush()
+    if (target === undefined || target.setUpstream) {
+      gitStore.clearTagsToPush()
+    }
     await gitStore.fetchRemotes([remote], false, progress => {
       this.updatePushPullFetchProgress(repository, {
         ...progress,
@@ -6401,16 +7635,130 @@ export class AppStore extends TypedBaseStore<IAppState> {
     })
   }
 
+  private async withRepoInfoInError(
+    errorMessagePrefix: string,
+    repository: Repository,
+    fn: () => Promise<void>
+  ): Promise<void> {
+    try {
+      await fn()
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      throw new Error(
+        `${errorMessagePrefix} '${repository.name}' (${repository.path}): ${message}`,
+        { cause: error }
+      )
+    }
+  }
+
   public async _pull(repository: Repository): Promise<void> {
     return this.withRefreshedGitHubRepository(repository, repository => {
       return this.performPull(repository)
     })
   }
 
+  /**
+   * Switch the repository to its default branch and pull it.
+   *
+   * Used to recover from a pull that failed because the current branch's
+   * remote branch no longer exists (e.g. it was deleted on the remote).
+   */
+  public async _switchToDefaultBranchAndPull(
+    repository: Repository,
+    staleBranchToDelete: string | null = null
+  ): Promise<void> {
+    const { branchesState } = this.repositoryStateCache.get(repository)
+    const { defaultBranch, tip } = branchesState
+
+    if (defaultBranch === null) {
+      this.emitError(
+        new Error(
+          `Unable to switch '${repository.name}' to its default branch because it could not be determined.`
+        )
+      )
+      return
+    }
+
+    const shouldDeleteStaleBranch =
+      staleBranchToDelete !== null &&
+      tip.kind === TipState.Valid &&
+      tip.branch.name === staleBranchToDelete &&
+      tip.branch.name !== defaultBranch.name
+
+    const branchToDelete = shouldDeleteStaleBranch ? tip.branch : null
+
+    if (staleBranchToDelete !== null && branchToDelete === null) {
+      log.info(
+        `Not deleting branch '${staleBranchToDelete}' in '${repository.name}' because it is no longer the checked out branch.`
+      )
+    }
+
+    // Only pull (and maybe delete) once we've actually switched to the default branch.
+    // When the branch has uncommitted changes the checkout may defer to a "stash and
+    // switch" confirmation and return without switching; pulling then would run
+    // on the branch whose remote branch is gone and fail with the same error.
+    const onSuccessfulCheckout = async () => {
+      if (branchToDelete !== null) {
+        await this._deleteBranch(repository, branchToDelete, false)
+      }
+
+      await this._pull(repository)
+    }
+
+    await this._checkoutBranch(
+      repository,
+      defaultBranch,
+      undefined,
+      onSuccessfulCheckout
+    )
+  }
+
+  public async _resetHardToUpstream(repository: Repository): Promise<void> {
+    const { branchesState } = this.repositoryStateCache.get(repository)
+    const { tip } = branchesState
+
+    if (tip.kind !== TipState.Valid || tip.branch.upstream === null) {
+      return
+    }
+
+    await reset(repository, GitResetMode.Hard, tip.branch.upstream)
+    await this._refreshRepository(repository)
+  }
+
+  public async _pullAllRepositories(): Promise<void> {
+    const repositories = await this.repositoriesStore.getAll()
+    return this._pullRepositories(
+      repositories.filter(r => !this.snoozedRepositories.has(r.id))
+    )
+  }
+
+  public async _pullRepositories(
+    repositories: ReadonlyArray<Repository>
+  ): Promise<void> {
+    const nonMissingRepos = repositories.filter(r => !r.missing)
+    await Promise.all(
+      nonMissingRepos.map(repository =>
+        this.withRepoInfoInError('Error pulling', repository, async () => {
+          // The cached tip of a repository that isn't the selected one can be stale, refresh first.
+          await this.gitStoreCache.get(repository).loadStatus()
+          await this._pull(repository)
+        })
+      )
+    )
+  }
+
   /** This shouldn't be called directly. See `Dispatcher`. */
-  private async performPull(repository: Repository): Promise<void> {
+  private async performPull(
+    repository: Repository,
+    allowRetry = true
+  ): Promise<void> {
     return this.withPushPullFetch(repository, async () => {
       const gitStore = this.gitStoreCache.get(repository)
+
+      if (!gitStore.currentRemote) {
+        await gitStore.loadRemotes()
+      }
+
       const remote = gitStore.currentRemote
 
       if (!remote) {
@@ -6426,6 +7774,14 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
       if (tip.kind === TipState.Detached) {
         throw new Error('The current repository is in a detached HEAD state.')
+      }
+
+      if (tip.kind === TipState.Unknown && allowRetry) {
+        console.warn(
+          `Repo ${repository.name} was in an unknown state (not loaded) when trying to pull. Refreshing repository and trying again.`
+        )
+        await this._refreshRepository(repository)
+        return this.performPull(repository, false)
       }
 
       if (tip.kind === TipState.Valid) {
@@ -6444,6 +7800,10 @@ export class AppStore extends TypedBaseStore<IAppState> {
             theirBranch: tip.branch.upstream,
             currentBranch: tip.branch.name,
           }
+        } else {
+          throw new Error(
+            `This branch (${tip.branch.name}) has not been published yet.`
+          )
         }
 
         const title = `Pulling ${remote.name}`
@@ -6603,10 +7963,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     )
 
     const gitStore = this.gitStoreCache.get(repository)
-    await gitStore.performFailableOperation(() =>
-      addRemote(repository, 'origin', apiRepository.clone_url)
-    )
-    await gitStore.loadRemotes()
+    await gitStore.addRemote('origin', apiRepository.clone_url)
 
     const gitHubRepository =
       await this.repositoriesStore.upsertGitHubRepository(
@@ -6720,12 +8077,15 @@ export class AppStore extends TypedBaseStore<IAppState> {
           // If access has since been lost the clone fails and nothing is
           // assigned. Never fall back to another account.
           const selected = accounts.filter(a => isSameAccount(a, account))
-          return matchGitHubRepository(selected, url)
+          return matchGitHubRepository(
+            selected,
+            await this.resolveRemoteUrlForAccounts(selected, url)
+          )
         }
         let chose = false
         const assignment = await chooseAccountForRemoteRepository(
           accounts,
-          url,
+          await this.resolveRemoteUrlForAccounts(accounts, url),
           path,
           (repository, accounts) => {
             chose = true
@@ -6767,7 +8127,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
   public async _discardChanges(
     repository: Repository,
     files: ReadonlyArray<WorkingDirectoryFileChange>,
-    moveToTrash: boolean = true
+    moveToTrash: boolean = true,
+    cleanUntracked: boolean = false
   ) {
     this.assistedCommits.state.assertAvailable(repository)
     const paths = [
@@ -6783,7 +8144,12 @@ export class AppStore extends TypedBaseStore<IAppState> {
     const guard = (index: number): Promise<void> =>
       index === paths.length
         ? withRepositoryGitOperation(repository.path, 'mutation', () =>
-            this.discardChangesCore(repository, files, moveToTrash)
+            this.discardChangesCore(
+              repository,
+              files,
+              moveToTrash,
+              cleanUntracked
+            )
           )
         : this.assistedCommits.state.withDestruction(paths[index], () =>
             guard(index + 1)
@@ -6794,7 +8160,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
   private async discardChangesCore(
     repository: Repository,
     files: ReadonlyArray<WorkingDirectoryFileChange>,
-    moveToTrash: boolean = true
+    moveToTrash: boolean = true,
+    cleanUntracked: boolean = false
   ) {
     const gitStore = this.gitStoreCache.get(repository)
 
@@ -6804,11 +8171,38 @@ export class AppStore extends TypedBaseStore<IAppState> {
       await gitStore.discardChanges(
         files,
         moveToTrash,
-        askForConfirmationOnDiscardChangesPermanently
+        askForConfirmationOnDiscardChangesPermanently,
+        cleanUntracked
       )
     } catch (error) {
       if (!(error instanceof DiscardChangesError)) {
         log.error('Failed discarding changes', error)
+      }
+
+      this.emitError(error)
+      return
+    }
+
+    return this._refreshRepository(repository)
+  }
+
+  public async _stashChanges(
+    repository: Repository,
+    files: ReadonlyArray<WorkingDirectoryFileChange>
+  ) {
+    try {
+      const repositoryState = this.repositoryStateCache.get(repository)
+      const tip = repositoryState.branchesState.tip
+      const currentBranch = tip.kind === TipState.Valid ? tip.branch : null
+
+      if (currentBranch === null) {
+        return
+      }
+
+      await this.createStashEntries(repository, currentBranch, files)
+    } catch (error) {
+      if (!(error instanceof StashChangesError)) {
+        log.error('Failed stashing changes', error)
       }
 
       this.emitError(error)
@@ -6954,9 +8348,21 @@ export class AppStore extends TypedBaseStore<IAppState> {
   ): Promise<void> {
     const gitStore = this.gitStoreCache.get(repository)
     const repositoryState = this.repositoryStateCache.get(repository)
-    const { changesState } = repositoryState
+    const { changesState, localCommitSHAs } = repositoryState
     const isWorkingDirectoryClean =
       changesState.workingDirectory.files.length === 0
+
+    // Check if the commit has been pushed (not a local commit)
+    const isPushedCommit = !localCommitSHAs.includes(commit.sha)
+
+    // Warn the user if they're undoing a pushed commit
+    if (showConfirmationDialog && isPushedCommit) {
+      return this._showPopup({
+        type: PopupType.WarnUndoPushedCommit,
+        repository,
+        commit,
+      })
+    }
 
     // Warn the user if there are changes in the working directory
     // This warning can be disabled, except when the user tries to undo
@@ -7008,9 +8414,19 @@ export class AppStore extends TypedBaseStore<IAppState> {
   ): Promise<void> {
     const gitStore = this.gitStoreCache.get(repository)
     const repositoryState = this.repositoryStateCache.get(repository)
-    const { changesState } = repositoryState
+    const { changesState, localCommitSHAs } = repositoryState
     const isWorkingDirectoryClean =
       changesState.workingDirectory.files.length === 0
+
+    // Warn the user if they're resetting to a pushed commit
+    const isPushedCommit = !localCommitSHAs.includes(commit.sha)
+    if (showConfirmationDialog && isPushedCommit) {
+      return this._showPopup({
+        type: PopupType.WarnResetToPushedCommit,
+        repository,
+        commit,
+      })
+    }
 
     // Warn the user if there are changes in the working directory
     if (showConfirmationDialog && !isWorkingDirectoryClean) {
@@ -7081,6 +8497,31 @@ export class AppStore extends TypedBaseStore<IAppState> {
     return this.withRefreshedGitHubRepository(repository, repository => {
       return this.performFetch(repository, fetchType)
     })
+  }
+
+  /**
+   * Attempts to fast-forward a branch to its upstream.
+   *
+   * @returns true if it was successful
+   */
+  public async _fastForwardBranch(
+    repository: Repository,
+    branch: Branch
+  ): Promise<void> {
+    if (branch.upstream === null || branch.isGone) {
+      throw new Error(`The branch '${branch.name}' has not been published yet.`)
+    }
+    this.overrideProgressTitle = `Fetching ${branch.name}`
+    await this._fetch(repository, FetchType.UserInitiatedTask)
+    const stillDifferingBranches = await getBranchesDifferingFromUpstream(
+      repository
+    )
+    const stillDiffers = stillDifferingBranches.some(b => b.ref === branch.ref)
+    if (stillDiffers) {
+      throw new Error(
+        `The branch '${branch.name}' cannot be fast-forwarded. Switch to it and pull it manually.`
+      )
+    }
   }
 
   /**
@@ -7161,6 +8602,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
         await this._refreshRepository(repository)
       } finally {
+        this.overrideProgressTitle = null
         this.updatePushPullFetchProgress(repository, null)
 
         if (fetchType === FetchType.UserInitiatedTask) {
@@ -7257,7 +8699,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     return this.withAssistedCommitMutationResources(repository, () =>
       this.assistedCommits.state.withDestruction(path, async () => {
         const canonicalPath = await canonicalMutationPath(path)
-        await addWorktree(repository, canonicalPath, options)
+        await addWorktreeWithIncludes(repository, canonicalPath, options)
         const worktree = (await listWorktrees(repository)).find(
           worktree => worktree.path === Path.normalize(canonicalPath)
         )
@@ -7614,6 +9056,30 @@ export class AppStore extends TypedBaseStore<IAppState> {
       value: defaultCommitSummaryWidth,
     }
     localStorage.removeItem(commitSummaryWidthConfigKey)
+    this.updateResizableConstraints()
+    this.emitUpdate()
+
+    return Promise.resolve()
+  }
+
+  public _commitGraph_setBranchListWidth(width: number): Promise<void> {
+    this.commitGraphBranchListWidth = {
+      ...this.commitGraphBranchListWidth,
+      value: width,
+    }
+    setNumber(commitGraph_BranchListWidthConfigKey, width)
+    this.updateResizableConstraints()
+    this.emitUpdate()
+
+    return Promise.resolve()
+  }
+
+  public _commitGraph_resetBranchListWidth(): Promise<void> {
+    this.commitGraphBranchListWidth = {
+      ...this.commitGraphBranchListWidth,
+      value: commitGraph_DefaultBranchListWidth,
+    }
+    localStorage.removeItem(commitGraph_BranchListWidthConfigKey)
     this.updateResizableConstraints()
     this.emitUpdate()
 
@@ -8796,6 +10262,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
       this._endMultiCommitOperation(repository)
     }
 
+    this._changeRepositorySection(repository, RepositorySectionTab.History)
+
     return this._refreshRepository(repository)
   }
 
@@ -8853,6 +10321,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
         },
       }
     )
+
+    this._changeRepositorySection(repository, RepositorySectionTab.History)
 
     return result || RebaseResult.Error
   }
@@ -9045,6 +10515,39 @@ export class AppStore extends TypedBaseStore<IAppState> {
   }
 
   /** This shouldn't be called directly. See `Dispatcher`. */
+  public _getRemotes(repository: Repository): Promise<ReadonlyArray<IRemote>> {
+    return getRemotes(repository)
+  }
+
+  /** This shouldn't be called directly. See `Dispatcher`. */
+  public async _addRemote(
+    repository: Repository,
+    name: string,
+    url: string
+  ): Promise<void> {
+    const gitStore = this.gitStoreCache.get(repository)
+    await gitStore.addRemote(name, url)
+
+    // Fetch the newly added remote so that its branches show up in the branches list
+    const remote = gitStore.remotes.find(r => r.name === name)
+    if (remote !== undefined) {
+      await this._fetchRemote(repository, remote, FetchType.UserInitiatedTask)
+    }
+
+    await this._refreshRepository(repository)
+  }
+
+  /** This shouldn't be called directly. See `Dispatcher`. */
+  public async _removeRemote(
+    repository: Repository,
+    name: string
+  ): Promise<void> {
+    const gitStore = this.gitStoreCache.get(repository)
+    await gitStore.removeRemote(name)
+    await this._refreshRepository(repository)
+  }
+
+  /** This shouldn't be called directly. See `Dispatcher`. */
   public async _openShell(path: string) {
     this.statsStore.increment('openShellCount')
     const { useCustomShell, customShell } = this.getState()
@@ -9068,16 +10571,69 @@ export class AppStore extends TypedBaseStore<IAppState> {
     return shell.openExternal(url)
   }
 
+  public async _getBranchNamePresets(
+    repoPath: string
+  ): Promise<IBranchNamePreset[]> {
+    const { branchPresetScript } = this.getState()
+    if (branchPresetScript === null || branchPresetScript.path === '') {
+      return []
+    }
+    const stdout = await launchAndReturnStdout(repoPath, branchPresetScript)
+    return parseBranchNamePresets(stdout)
+  }
+
   public async _editGlobalGitConfig() {
     await getGlobalConfigPath()
-      .then(p => this._openInExternalEditor(p))
+      .then(p => this._openInExternalEditor(null, p))
       .catch(e => log.error('Could not open global Git config for editing', e))
   }
 
   /** Open a path to a repository or file using the user's configured editor */
-  public async _openInExternalEditor(fullPath: string): Promise<void> {
-    const { selectedExternalEditor, useCustomEditor, customEditor } =
-      this.getState()
+  public async _openInExternalEditor(
+    repository: Repository | null,
+    fullPath: string
+  ): Promise<void> {
+    if (repository?.customEditorOverride) {
+      const {
+        selectedExternalEditor,
+        useCustomEditor,
+        customEditor,
+        useSystemDefaultProgram,
+      } = repository?.customEditorOverride
+      return this._openInExternalEditorImpl(
+        selectedExternalEditor,
+        useCustomEditor,
+        customEditor,
+        useSystemDefaultProgram ?? false,
+        fullPath
+      )
+    } else {
+      const {
+        selectedExternalEditor,
+        useCustomEditor,
+        customEditor,
+        useSystemDefaultProgram,
+      } = this.getState()
+      return this._openInExternalEditorImpl(
+        selectedExternalEditor,
+        useCustomEditor,
+        customEditor,
+        useSystemDefaultProgram,
+        fullPath
+      )
+    }
+  }
+
+  public async _openInExternalEditorImpl(
+    selectedExternalEditor: string | null,
+    useCustomEditor: boolean,
+    customEditor: ICustomIntegration | null,
+    useSystemDefaultProgram: boolean,
+    fullPath: string
+  ): Promise<void> {
+    if (useSystemDefaultProgram) {
+      return this.openInSystemDefaultProgram(fullPath)
+    }
 
     try {
       if (useCustomEditor && customEditor) {
@@ -9087,7 +10643,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
         if (match === null) {
           this.emitError(
             new ExternalEditorError(
-              `No suitable editors installed for GitHub Desktop to launch. Install ${suggestedExternalEditor.name} for your platform and restart GitHub Desktop to try again.`,
+              `No suitable editors installed for Desktop Plus to launch. Install ${suggestedExternalEditor.name} for your platform and restart Desktop Plus to try again.`,
               { suggestDefaultEditor: true }
             )
           )
@@ -9098,6 +10654,43 @@ export class AppStore extends TypedBaseStore<IAppState> {
       }
     } catch (error) {
       this.emitError(error)
+    }
+  }
+
+  private async openInSystemDefaultProgram(fullPath: string): Promise<void> {
+    let isDirectory: boolean
+    try {
+      isDirectory = (await stat(fullPath)).isDirectory()
+    } catch (error) {
+      this.emitError(error)
+      return
+    }
+
+    if (isDirectory) {
+      shell.showFolderContents(fullPath)
+      return
+    }
+
+    // The default action for restricted file types is to execute them
+    if (!isSafeFileExtension(Path.extname(fullPath))) {
+      this.emitError(
+        new Error(
+          `Desktop Plus will not open ${fullPath} in the system default program because doing so could execute it.`
+        )
+      )
+      return
+    }
+
+    const errorMessage = await shell.openPath(fullPath)
+    if (errorMessage !== '') {
+      log.error(
+        `Failed to open ${fullPath} in default program: ${errorMessage}`
+      )
+      this.emitError(
+        new Error(
+          `Unable to open file ${fullPath} in an external program. Please check you have a program associated with this file extension`
+        )
+      )
     }
   }
 
@@ -9159,7 +10752,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       if (match === null) {
         this.emitError(
           new ExternalEditorError(
-            `No suitable editors installed for GitHub Desktop to launch. Install ${suggestedExternalEditor.name} for your platform and restart GitHub Desktop to try again.`,
+            `No suitable editors installed for Desktop Plus to launch. Install ${suggestedExternalEditor.name} for your platform and restart Desktop Plus to try again.`,
             { suggestDefaultEditor: true }
           )
         )
@@ -9408,6 +11001,45 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }
   }
 
+  public _setShowDiffMinimap(showDiffMinimap: boolean) {
+    if (showDiffMinimap !== this.showDiffMinimap) {
+      setShowDiffMinimap(showDiffMinimap)
+      this.showDiffMinimap = showDiffMinimap
+      this.emitUpdate()
+    }
+  }
+
+  public _setWrapDiffLines(wrapDiffLines: boolean) {
+    if (wrapDiffLines !== this.wrapDiffLines) {
+      setWrapDiffLines(wrapDiffLines)
+      this.wrapDiffLines = wrapDiffLines
+      this.emitUpdate()
+    }
+  }
+
+  public _setFileTreeView(fileTreeView: boolean) {
+    if (fileTreeView !== this.fileTreeView) {
+      setFileTreeView(fileTreeView)
+      this.fileTreeView = fileTreeView
+      this.emitUpdate()
+    }
+  }
+
+  public _setHistoryFileTreeView(historyFileTreeView: boolean) {
+    if (historyFileTreeView !== this.historyFileTreeView) {
+      setHistoryFileTreeView(historyFileTreeView)
+      this.historyFileTreeView = historyFileTreeView
+      this.emitUpdate()
+    }
+  }
+
+  public _toggleViewModeSwitchesVisibility() {
+    this.showViewModeSwitches = !this.showViewModeSwitches
+    setBoolean(showViewModeSwitchesKey, this.showViewModeSwitches)
+    this.updateMenuLabelsForSelectedRepository()
+    this.emitUpdate()
+  }
+
   public _setUpdateBannerVisibility(visibility: boolean) {
     this.isUpdateAvailableBannerVisible = visibility
 
@@ -9512,6 +11144,31 @@ export class AppStore extends TypedBaseStore<IAppState> {
     return this.signInStore.beginEnterpriseSignIn(resultCallback)
   }
 
+  public _beginBitbucketSignIn(
+    resultCallback?: (result: SignInResult) => void
+  ) {
+    return this.signInStore.beginBitbucketSignIn(resultCallback)
+  }
+
+  public _beginGitLabSignIn(resultCallback?: (result: SignInResult) => void) {
+    return this.signInStore.beginGitLabSignIn(resultCallback)
+  }
+
+  public _beginCodebergSignIn(resultCallback?: (result: SignInResult) => void) {
+    return this.signInStore.beginCodebergSignIn(resultCallback)
+  }
+
+  public _beginGiteaSignIn(resultCallback?: (result: SignInResult) => void) {
+    return this.signInStore.beginGiteaSignIn(resultCallback)
+  }
+
+  public _beginSelfHostedSignIn(
+    apiType: SelfHostedApiType,
+    resultCallback?: (result: SignInResult) => void
+  ) {
+    return this.signInStore.beginSelfHostedSignIn(apiType, resultCallback)
+  }
+
   /** This shouldn't be called directly. See 'Dispatcher'. */
   public _setSignInEndpoint(
     url: string,
@@ -9520,17 +11177,32 @@ export class AppStore extends TypedBaseStore<IAppState> {
     return this.signInStore.setEndpoint(url, isEndpointFromGit)
   }
 
+  public _setSignInToken(token: string): Promise<void> {
+    return this.signInStore.setToken(token)
+  }
+
   public _requestBrowserAuthentication() {
     this.signInStore.authenticateWithBrowser()
   }
 
   public async _setAppFocusState(isFocused: boolean): Promise<void> {
+    // Timers don't advance while the computer sleeps, and other windows may
+    // have changed the snoozes. Gaining focus already emits an update below.
+    if (
+      isFocused &&
+      this.refreshSnoozedRepositories() &&
+      this.appIsFocused === isFocused
+    ) {
+      this.emitUpdate()
+    }
+
     if (this.appIsFocused !== isFocused) {
       this.appIsFocused = isFocused
       this.emitUpdate()
     }
 
     if (this.appIsFocused) {
+      this.updateMenuLabelsForSelectedRepository()
       this.repositoryIndicatorUpdater.resume()
       if (this.selectedRepository instanceof Repository) {
         this.startPullRequestUpdater(this.selectedRepository)
@@ -9581,7 +11253,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     )
     const current = await this.accountsStore.removeAccount(account)
     if (current?.token) {
-      await deleteToken(current)
+      await revokeAccountToken(current, AbortSignal.timeout(30_000))
     }
   }
 
@@ -9687,7 +11359,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
    * This shouldn't be called directly. See 'Dispatcher'.
    */
   public async _showAccountSettingsSignIn(
-    kind: 'dotcom' | 'enterprise'
+    kind: AccountSettingsSignInKind
   ): Promise<void> {
     const previous = await this.accountsStore.getAll()
     const onResult = (result: SignInResult) => {
@@ -9703,6 +11375,16 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }
     if (kind === 'dotcom') {
       this._beginDotComSignIn(onResult)
+    } else if (kind === 'bitbucket') {
+      this._beginBitbucketSignIn(onResult)
+    } else if (kind === 'gitlab') {
+      this._beginGitLabSignIn(onResult)
+    } else if (kind === 'codeberg') {
+      this._beginCodebergSignIn(onResult)
+    } else if (kind === 'gitea') {
+      this._beginGiteaSignIn(onResult)
+    } else if (typeof kind === 'object') {
+      this._beginSelfHostedSignIn(kind.selfHosted, onResult)
     } else {
       this._beginEnterpriseSignIn(onResult)
     }
@@ -9813,16 +11495,40 @@ export class AppStore extends TypedBaseStore<IAppState> {
             : undefined
         )
       }
-      const begin =
-        endpoint === getDotComAPIEndpoint()
-          ? Promise.resolve(this._beginDotComSignIn(onResult))
-          : Promise.resolve(this._beginEnterpriseSignIn(onResult)).then(() =>
-              this._setSignInEndpoint(getHTMLURL(endpoint), true)
-            )
-      begin
+      this.beginSignInForEndpoint(endpoint, onResult)
         .then(() => this._showPopup({ type: PopupType.SignIn }))
         .catch(reject)
     })
+  }
+
+  /** Start the sign-in flow of the provider the endpoint belongs to. */
+  private async beginSignInForEndpoint(
+    endpoint: string,
+    onResult: (result: SignInResult) => void
+  ): Promise<void> {
+    if (endpoint === getDotComAPIEndpoint()) {
+      return this._beginDotComSignIn(onResult)
+    } else if (endpoint === BitbucketCloudAPIEndpoint) {
+      return this._beginBitbucketSignIn(onResult)
+    } else if (endpoint === GitLabCloudAPIEndpoint) {
+      return this._beginGitLabSignIn(onResult)
+    } else if (endpoint === CodebergCloudAPIEndpoint) {
+      return this._beginCodebergSignIn(onResult)
+    } else if (endpoint === GiteaCloudAPIEndpoint) {
+      return this._beginGiteaSignIn(onResult)
+    }
+
+    // A registered host is a self-hosted instance, so sign in to that
+    // instance rather than to GitHub Enterprise.
+    const registered =
+      getRegisteredEndpoint(endpoint) ??
+      findRegisteredEndpointForHost(tryGetHost(endpoint))
+    if (registered !== undefined && isSelfHostedApiType(registered.apiType)) {
+      this._beginSelfHostedSignIn(registered.apiType, onResult)
+      return this._setSignInEndpoint(registered.webBaseUrl)
+    }
+    await this._beginEnterpriseSignIn(onResult)
+    return this._setSignInEndpoint(getHTMLURL(endpoint), true)
   }
 
   /** This shouldn't be called directly. See 'Dispatcher'. */
@@ -9896,6 +11602,15 @@ export class AppStore extends TypedBaseStore<IAppState> {
     // get to the blankslate.
     if (this.showWelcomeFlow) {
       this.apiRepositoriesStore.loadRepositories(account)
+    }
+
+    // In the welcome flow, the banner is not needed as the user is already aware of the sign in
+    if (!this.showWelcomeFlow) {
+      this._setBanner({
+        type: BannerType.SuccessfulSignIn,
+        login: account.login,
+        friendlyEndpoint: account.friendlyEndpoint,
+      })
     }
   }
 
@@ -10025,14 +11740,18 @@ export class AppStore extends TypedBaseStore<IAppState> {
         const remote = gitStore.defaultRemote
         const accounts = await this.accountsStore.getAll()
         let chose = false
+        const remoteUrl =
+          remote === null
+            ? null
+            : await this.resolveRemoteUrlForAccounts(accounts, remote.url)
         const assignment =
           clonedAssignment !== undefined
             ? clonedAssignment
-            : remote === null
+            : remoteUrl === null
             ? null
             : await chooseAccountForRemoteRepository(
                 accounts,
-                remote.url,
+                remoteUrl,
                 validatedPath,
                 (repository, candidates) => {
                   chose = true
@@ -10071,8 +11790,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
             gitHubRepository,
             assignment.account.login
           )
-        } else if (remote !== null) {
-          const match = matchGitHubRepository(accounts, remote.url)
+        } else if (remoteUrl !== null) {
+          const match = matchGitHubRepository(accounts, remoteUrl)
           if (match !== null) {
             const { account, owner, name } = match
             const gitHubRepository =
@@ -10109,6 +11828,19 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }
 
     return addedRepositories
+  }
+
+  /**
+   * The remote URL as written, or as its SSH config alias resolves when only
+   * that matches one of the accounts.
+   */
+  private async resolveRemoteUrlForAccounts(
+    accounts: ReadonlyArray<Account>,
+    url: string
+  ): Promise<string> {
+    return matchGitHubRepository(accounts, url) !== null
+      ? url
+      : resolveSSHRemoteAlias(url)
   }
 
   public async _relocateRepository(repository: Repository): Promise<void> {
@@ -10373,6 +12105,32 @@ export class AppStore extends TypedBaseStore<IAppState> {
     })
   }
 
+  /** This shouldn't be called directly. See `Dispatcher`. */
+  public async _revertCommits(
+    repository: Repository,
+    commits: ReadonlyArray<Commit>
+  ): Promise<void> {
+    return this.withRefreshedGitHubRepository(repository, async repository => {
+      const gitStore = this.gitStoreCache.get(repository)
+
+      await gitStore.revertCommits(repository, commits, progress => {
+        this.updateRevertProgress(repository, progress)
+      })
+
+      this.updateRevertProgress(repository, null)
+      await this._refreshRepository(repository)
+    })
+  }
+
+  /** This shouldn't be called directly. See `Dispatcher`. */
+  public async _getCommitChangedFiles(
+    repository: Repository,
+    commit: Commit
+  ): Promise<ReadonlyArray<CommittedFileChange>> {
+    const changesetData = await getChangedFiles(repository, commit.sha)
+    return changesetData.files
+  }
+
   public async _installGlobalLFSFilters(force: boolean): Promise<void> {
     try {
       await installGlobalLFSFilters(force)
@@ -10513,9 +12271,16 @@ export class AppStore extends TypedBaseStore<IAppState> {
       return
     }
 
-    const showPrUrl = `${baseRepoUrl}/pull/${pr.pullRequestNumber}`
+    const SHOW_PR_URL = {
+      github: `${baseRepoUrl}/pull/${pr.pullRequestNumber}`,
+      bitbucket: `${baseRepoUrl}/pull-requests/${pr.pullRequestNumber}`,
+      gitlab: `${baseRepoUrl}/merge_requests/${pr.pullRequestNumber}`,
+      forgejo: `${baseRepoUrl}/pulls/${pr.pullRequestNumber}`,
+      gitea: `${baseRepoUrl}/pulls/${pr.pullRequestNumber}`,
+    }
 
-    await this._openInBrowser(showPrUrl)
+    const type = pr.base.gitHubRepository.type
+    await this._openInBrowser(SHOW_PR_URL[type])
   }
 
   public async _refreshPullRequests(repository: Repository): Promise<void> {
@@ -10598,40 +12363,130 @@ export class AppStore extends TypedBaseStore<IAppState> {
     compareBranch: Branch,
     baseBranch?: Branch
   ): Promise<void> {
-    const gitHubRepository = repository.gitHubRepository
-    if (!gitHubRepository) {
+    if (!isRepositoryWithGitHubRepository(repository)) {
       return
     }
+    const url = this._getPullRequestCreationURL(
+      repository,
+      compareBranch,
+      baseBranch
+    )
+    await this._openInBrowser(url)
+  }
 
-    const { parent, owner, name, htmlURL } = gitHubRepository
-    const isForkContributingToParent =
-      isForkedRepositoryContributingToParent(repository)
+  public _getPullRequestCreationURL(
+    repository: RepositoryWithGitHubRepository,
+    compareBranch: Branch,
+    baseBranch?: Branch
+  ): string {
+    const { gitHubRepository } = repository
+    const isFork = isForkedRepositoryContributingToParent(repository)
 
-    const baseForkPreface =
-      isForkContributingToParent && parent !== null
-        ? `${parent.owner.login}:${parent.name}:`
-        : ''
+    const encodedCompareBranch = encodeURIComponent(
+      compareBranch.upstreamWithoutRemote ?? compareBranch.nameWithoutRemote
+    )
     const encodedBaseBranch =
       baseBranch !== undefined
-        ? baseForkPreface +
-          encodeURIComponent(baseBranch.nameWithoutRemote) +
-          '...'
+        ? encodeURIComponent(baseBranch.nameWithoutRemote)
         : ''
 
-    const compareForkPreface = isForkContributingToParent
-      ? `${owner.login}:${name}:`
-      : ''
+    switch (gitHubRepository.type) {
+      case 'github':
+        return this.getGitHubPullRequestCreationURL(
+          gitHubRepository,
+          isFork,
+          encodedCompareBranch,
+          encodedBaseBranch
+        )
+      case 'bitbucket':
+        return this.getBitbucketPullRequestCreationURL(
+          gitHubRepository,
+          isFork,
+          encodedCompareBranch,
+          encodedBaseBranch
+        )
+      case 'gitlab':
+        return this.getGitLabPullRequestCreationURL(
+          gitHubRepository,
+          encodedCompareBranch,
+          encodedBaseBranch
+        )
+      case 'forgejo':
+      case 'gitea':
+        return this.getForgejoOrGiteaPullRequestCreationURL(
+          gitHubRepository,
+          isFork,
+          encodedCompareBranch,
+          encodedBaseBranch
+        )
+      default:
+        return assertNever(
+          gitHubRepository.type,
+          `Unknown repository type: ${gitHubRepository.type}`
+        )
+    }
+  }
 
-    const encodedCompareBranch =
-      compareForkPreface +
-      encodeURIComponent(
-        compareBranch.upstreamWithoutRemote ?? compareBranch.nameWithoutRemote
-      )
+  private getGitHubPullRequestCreationURL(
+    { parent, owner, name, htmlURL }: GitHubRepository,
+    isFork: boolean,
+    encodedCompareBranch: string,
+    encodedBaseBranch: string
+  ): string {
+    const base =
+      isFork && parent !== null && encodedBaseBranch !== ''
+        ? `${parent.owner.login}:${parent.name}:${encodedBaseBranch}`
+        : encodedBaseBranch
+    const compare =
+      (isFork ? `${owner.login}:${name}:` : '') + encodedCompareBranch
 
-    const compareString = `${encodedBaseBranch}${encodedCompareBranch}`
-    const baseURL = `${htmlURL}/pull/new/${compareString}`
+    return `${htmlURL}/pull/new/${base ? base + '...' : ''}${compare}`
+  }
 
-    await this._openInBrowser(baseURL)
+  private getBitbucketPullRequestCreationURL(
+    { parent, htmlURL }: GitHubRepository,
+    isFork: boolean,
+    encodedCompareBranch: string,
+    encodedBaseBranch: string
+  ): string {
+    const source = queryParam('source', encodedCompareBranch)
+    // Bitbucket's dest param accepts a workspace/repo_slug::branch value to
+    // target the parent repository. An empty branch after :: preselects the
+    // parent's default branch.
+    const destPrefix =
+      isFork && parent !== null ? `${parent.owner.login}/${parent.name}::` : ''
+    const dest = queryParam('dest', destPrefix + encodedBaseBranch)
+    return `${htmlURL}/pull-requests/new?${source}&${dest}`
+  }
+
+  private getGitLabPullRequestCreationURL(
+    { htmlURL }: GitHubRepository,
+    encodedCompareBranch: string,
+    encodedBaseBranch: string
+  ): string {
+    const sourceBranch = queryParam(
+      'merge_request[source_branch]',
+      encodedCompareBranch
+    )
+    const targetBranch = queryParam(
+      'merge_request[target_branch]',
+      encodedBaseBranch
+    )
+    return `${htmlURL}/-/merge_requests/new?${sourceBranch}&${targetBranch}`
+  }
+
+  private getForgejoOrGiteaPullRequestCreationURL(
+    { parent, owner, name, htmlURL }: GitHubRepository,
+    isFork: boolean,
+    encodedCompareBranch: string,
+    encodedBaseBranch: string
+  ): string {
+    const baseRepoUrl = (isFork ? parent?.htmlURL : null) ?? htmlURL
+    const head =
+      (isFork ? `${owner.login}/${name}:` : '') + encodedCompareBranch
+    const base = encodedBaseBranch ? `${encodedBaseBranch}...` : ''
+
+    return `${baseRepoUrl}/compare/${base}${head}`
   }
 
   public async _updateExistingUpstreamRemote(
@@ -10863,6 +12718,81 @@ export class AppStore extends TypedBaseStore<IAppState> {
     return Promise.resolve()
   }
 
+  public _setShowChangedFileCount(show: boolean) {
+    this.showChangedFileCount = show
+    setBoolean(ShowChangedFileCountKey, show)
+    this.emitUpdate()
+
+    return Promise.resolve()
+  }
+
+  /**
+   * Set the number of repositories shown in the "Recent" group of the
+   * repository list. Setting 0 hides the group.
+   */
+  public _setRecentRepositoriesCount(count: number) {
+    if (!isNaN(count)) {
+      this.recentRepositoriesCount = count
+      setNumber(recentRepositoriesCountKey, count)
+      this.updateVisibleRecentRepositories()
+      this.emitUpdate()
+    }
+
+    return Promise.resolve()
+  }
+
+  /**
+   * Set the application-wide diff font size
+   */
+  public _setSelectedDiffFontSize(diffFontSize: number) {
+    if (!isNaN(diffFontSize)) {
+      this.selectedDiffFontSize = diffFontSize
+      setNumber(diffFontSizeKey, diffFontSize)
+      this.emitUpdate()
+    }
+
+    return Promise.resolve()
+  }
+
+  /**
+   * Set the application-wide diff font family
+   */
+  public _setSelectedDiffFontFamily(diffFontFamily: DiffFontFamily) {
+    if (this.selectedDiffFontFamily === diffFontFamily) {
+      return Promise.resolve()
+    }
+
+    this.selectedDiffFontFamily = diffFontFamily
+    localStorage.setItem(diffFontFamilyKey, diffFontFamily)
+    this.emitUpdate()
+
+    return Promise.resolve()
+  }
+
+  /*
+   * Set the title bar style for the application
+   */
+  public _setTitleBarStyle(titleBarStyle: TitleBarStyle) {
+    if (this.titleBarStyle === titleBarStyle) {
+      return
+    }
+    this.titleBarStyle = titleBarStyle
+    return updateMainProcessConfig({ titleBarStyle })
+  }
+
+  public _setHideWindowOnQuit(hideWindowOnQuit: boolean) {
+    if (this.hideWindowOnQuit === hideWindowOnQuit) {
+      return
+    }
+    this.hideWindowOnQuit = hideWindowOnQuit
+    this.emitUpdate()
+    return updateMainProcessConfig({ hideWindowOnQuit })
+  }
+
+  public _setAutoInstallUpdates(autoInstallUpdates: boolean) {
+    setAutoInstallUpdates(autoInstallUpdates)
+  }
+
   public async _resolveCurrentEditor() {
     const match = await findEditorOrDefault(this.selectedExternalEditor)
     const resolvedExternalEditor = match != null ? match.editor : null
@@ -10957,20 +12887,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
     repository: Repository,
     branch: Branch
   ) {
-    const entry = await getLastDesktopStashEntryForBranch(repository, branch)
     const gitStore = this.gitStoreCache.get(repository)
 
     const createdStash = await gitStore.performFailableOperation(() =>
       this.createStashEntry(repository, branch)
     )
-
-    if (createdStash === true && entry !== null) {
-      const { stashSha, branchName } = entry
-      await gitStore.performFailableOperation(async () => {
-        await dropDesktopStashEntry(repository, stashSha)
-        log.info(`Dropped stash '${stashSha}' associated with ${branchName}`)
-      })
-    }
 
     return createdStash === true
   }
@@ -10979,8 +12900,24 @@ export class AppStore extends TypedBaseStore<IAppState> {
     const { changesState } = this.repositoryStateCache.get(repository)
     const { workingDirectory } = changesState
     const untrackedFiles = getUntrackedFiles(workingDirectory)
+    return createDesktopStashEntry(repository, branch, untrackedFiles, null)
+  }
 
-    return createDesktopStashEntry(repository, branch, untrackedFiles)
+  private async createStashEntries(
+    repository: Repository,
+    branch: Branch,
+    selectedFiles: ReadonlyArray<WorkingDirectoryFileChange>
+  ) {
+    // Unstage all so that only the selected files are added to the stash (otherwise, staged changes are added),
+    // and also so that deleted files are present in the index (fix 'pathspec did not match any file(s) known to git')
+    await unstageAll(repository)
+    await this._loadStatus(repository)
+
+    const { changesState } = this.repositoryStateCache.get(repository)
+    const { workingDirectory } = changesState
+    const untrackedFiles = getUntrackedFiles(workingDirectory)
+    const files = selectedFiles.map(f => f.path)
+    return createDesktopStashEntry(repository, branch, untrackedFiles, files)
   }
 
   /** This shouldn't be called directly. See `Dispatcher`. */
@@ -11004,6 +12941,21 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
     this.statsStore.increment('stashRestoreCount')
     await this._refreshRepository(repository)
+  }
+
+  /** This shouldn't be called directly. See `Dispatcher`. */
+  public async _applyStashEntry(
+    repository: Repository,
+    stashEntry: IStashEntry
+  ) {
+    await applyStashEntry(repository, stashEntry.stashSha)
+    log.info(
+      `[AppStore. _applyStashEntry] applied stash with commit id ${stashEntry.stashSha}`
+    )
+
+    this.statsStore.increment('stashRestoreCount')
+    await this._refreshRepository(repository)
+    await this._selectWorkingDirectoryFiles(repository)
   }
 
   /** This shouldn't be called directly. See `Dispatcher`. */
@@ -11032,6 +12984,36 @@ export class AppStore extends TypedBaseStore<IAppState> {
     )
 
     this.statsStore.increment('stashDiscardCount')
+    await gitStore.loadStashEntries()
+  }
+
+  /** This shouldn't be called directly. See `Dispatcher`. */
+  public async _renameStashEntry(
+    repository: Repository,
+    stashEntry: IStashEntry,
+    newName: string | null
+  ) {
+    const gitStore = this.gitStoreCache.get(repository)
+    const renamedEntry = await gitStore.performFailableOperation(() => {
+      return renameStashEntry(repository, stashEntry, newName)
+    })
+
+    // Renaming recreates the stash entry with a new sha, point the selection at the
+    // new entry before reloading.
+    if (renamedEntry !== undefined) {
+      this.repositoryStateCache.updateChangesState(repository, state => {
+        const { selection } = state
+        if (
+          selection.kind !== ChangesSelectionKind.Stash ||
+          selection.selectedStashEntry?.stashSha !== stashEntry.stashSha
+        ) {
+          return { selection }
+        }
+        return { selection: { ...selection, selectedStashEntry: renamedEntry } }
+      })
+      this.emitUpdate()
+    }
+
     await gitStore.loadStashEntries()
   }
 
@@ -11248,8 +13230,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     commits: ReadonlyArray<CommitOneLine>
   ) {
     const { compareState } = this.repositoryStateCache.get(repository)
-    const { commitSHAs } = compareState
-    const commitIndexBySha = new Map(commitSHAs.map((sha, i) => [sha, i]))
+    const commitIndexBySha = this.getCommitIndexBySha(compareState)
 
     return commits.toSorted((a, b) =>
       compare(commitIndexBySha.get(b.sha), commitIndexBySha.get(a.sha))
@@ -11268,12 +13249,21 @@ export class AppStore extends TypedBaseStore<IAppState> {
     commits: ReadonlyArray<string>
   ) {
     const { compareState } = this.repositoryStateCache.get(repository)
-    const { commitSHAs } = compareState
-    const commitIndexBySha = new Map(commitSHAs.map((sha, i) => [sha, i]))
+    const commitIndexBySha = this.getCommitIndexBySha(compareState)
 
     return commits.toSorted((a, b) =>
       compare(commitIndexBySha.get(b), commitIndexBySha.get(a))
     )
+  }
+
+  private getCommitIndexBySha(
+    compareState: ICompareState
+  ): Map<string, number> {
+    const historyShas: [string, number][] =
+      compareState.allHistoryCommitSHAs.map((sha, i) => [sha, i])
+    const compareCommitShas: [string, number][] =
+      compareState.compareCommitSHAs.map((sha, i) => [sha, i])
+    return new Map([...historyShas, ...compareCommitShas])
   }
 
   /** This shouldn't be called directly. See `Dispatcher`. */
@@ -11569,6 +13559,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
     this.emitUpdate()
   }
 
+  public _setUseSystemDefaultProgram(useSystemDefaultProgram: boolean) {
+    setBoolean(useSystemDefaultProgramKey, useSystemDefaultProgram)
+    this.useSystemDefaultProgram = useSystemDefaultProgram
+    this.emitUpdate()
+    this.updateMenuLabelsForSelectedRepository()
+  }
+
   public _setCustomEditor(customEditor: ICustomIntegration) {
     setObject(customEditorKey, customEditor)
     this.customEditor = customEditor
@@ -11584,6 +13581,12 @@ export class AppStore extends TypedBaseStore<IAppState> {
   public _setCustomShell(customShell: ICustomIntegration) {
     setObject(customShellKey, customShell)
     this.customShell = customShell
+    this.emitUpdate()
+  }
+
+  public _setBranchPresetScript(branchPresetScript: ICustomIntegration) {
+    setObject(branchPresetScriptKey, branchPresetScript)
+    this.branchPresetScript = branchPresetScript
     this.emitUpdate()
   }
 
@@ -12014,10 +14017,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
   }
 
   public _setShowCIStatusPopover(showCIStatusPopover: boolean) {
-    if (this.showCIStatusPopover !== showCIStatusPopover) {
-      this.showCIStatusPopover = showCIStatusPopover
-      this.emitUpdate()
+    if (this.showCIStatusPopover === showCIStatusPopover) {
+      showCIStatusPopover = false
     }
+    this.showCIStatusPopover = showCIStatusPopover
+    this.emitUpdate()
   }
 
   public _toggleCIStatusPopover() {
@@ -12523,6 +14527,35 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }
   }
 
+  public _updateShowBranchNameInRepoList(
+    showBranchNameInRepoList: ShowBranchNameInRepoListSetting
+  ) {
+    if (showBranchNameInRepoList !== this.showBranchNameInRepoList) {
+      this.showBranchNameInRepoList = showBranchNameInRepoList
+      localStorage.setItem(
+        showBranchNameInRepoListKey,
+        showBranchNameInRepoList
+      )
+      this.emitUpdate()
+    }
+  }
+
+  public _setCopyPathNormalization(value: CopyPathNormalization) {
+    if (value !== this.copyPathNormalization) {
+      this.copyPathNormalization = value
+      localStorage.setItem(copyPathNormalizationKey, value)
+      this.emitUpdate()
+    }
+  }
+
+  public _updateBranchSortOrder(branchSortOrder: BranchSortOrder) {
+    if (branchSortOrder !== this.branchSortOrder) {
+      this.branchSortOrder = branchSortOrder
+      localStorage.setItem(branchSortOrderKey, branchSortOrder)
+      this.emitUpdate()
+    }
+  }
+
   /** This shouldn't be called directly. See 'Dispatcher'. */
   public _setSelectedCopilotModel(
     account: Account,
@@ -12832,6 +14865,12 @@ export class AppStore extends TypedBaseStore<IAppState> {
       if (raw === undefined) {
         continue
       }
+      // The sentinel that disables a feature isn't a real model, so it would
+      // otherwise be scrubbed as "missing". Preserve it verbatim.
+      if (raw === DisabledCopilotModel) {
+        updated[feature as CopilotFeature] = raw
+        continue
+      }
       const key = parseModelKey(raw)
       if (key.kind === 'byok') {
         const provider = this.byokProviders.find(p => p.id === key.providerId)
@@ -13071,6 +15110,10 @@ function isLocalChangesOverwrittenError(error: Error): boolean {
     error instanceof GitError &&
     error.result.gitError === DugiteError.LocalChangesOverwritten
   )
+}
+
+function queryParam(name: string, value: string): string {
+  return value ? encodeURIComponent(name) + '=' + value : ''
 }
 
 function constrain(

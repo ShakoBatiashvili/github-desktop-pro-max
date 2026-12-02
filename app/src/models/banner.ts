@@ -17,6 +17,10 @@ export enum BannerType {
   SuccessfulReorder = 'SuccessfulReorder',
   ConflictsFound = 'ConflictsFound',
   OSVersionNoLongerSupported = 'OSVersionNoLongerSupported',
+  WorktreesEnabled = 'WorktreesEnabled',
+  ConfigDirMigrated = 'ConfigDirMigrated',
+  SuccessfulSignIn = 'SuccessfulSignIn',
+  SuccessfulMultiBranchCherryPick = 'SuccessfulMultiBranchCherryPick',
 }
 
 export type Banner =
@@ -122,3 +126,18 @@ export type Banner =
       readonly onOpenConflictsDialog: () => void
     }
   | { readonly type: BannerType.OSVersionNoLongerSupported }
+  | { readonly type: BannerType.WorktreesEnabled }
+  | {
+      readonly type: BannerType.ConfigDirMigrated
+      readonly migratedFromAppName: string
+    }
+  | {
+      readonly type: BannerType.SuccessfulSignIn
+      readonly login: string
+      readonly friendlyEndpoint: string
+    }
+  | {
+      readonly type: BannerType.SuccessfulMultiBranchCherryPick
+      readonly targetBranchNames: ReadonlyArray<string>
+      readonly count: number
+    }

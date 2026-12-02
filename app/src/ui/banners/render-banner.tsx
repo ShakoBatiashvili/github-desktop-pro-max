@@ -19,6 +19,10 @@ import { SuccessfulSquash } from './successful-squash'
 import { SuccessBanner } from './success-banner'
 import { ConflictsFoundBanner } from './conflicts-found-banner'
 import { OSVersionNoLongerSupportedBanner } from './os-version-no-longer-supported-banner'
+import { WorktreesEnabledBanner } from './worktrees-enabled-banner'
+import { ConfigDirMigratedBanner } from './config-dir-migrated-banner'
+import { SuccessfulSignIn } from './successful-sign-in'
+import { SuccessfulMultiBranchCherryPick } from './successful-multi-branch-cherry-pick'
 
 export function renderBanner(
   banner: Banner,
@@ -171,6 +175,40 @@ export function renderBanner(
       )
     case BannerType.OSVersionNoLongerSupported:
       return <OSVersionNoLongerSupportedBanner onDismissed={onDismissed} />
+    case BannerType.WorktreesEnabled:
+      return (
+        <WorktreesEnabledBanner
+          dispatcher={dispatcher}
+          onDismissed={onDismissed}
+          key={'worktrees-enabled'}
+        />
+      )
+    case BannerType.ConfigDirMigrated:
+      return (
+        <ConfigDirMigratedBanner
+          migratedFromAppName={banner.migratedFromAppName}
+          onDismissed={onDismissed}
+          key={'config-dir-migrated'}
+        />
+      )
+    case BannerType.SuccessfulSignIn:
+      return (
+        <SuccessfulSignIn
+          login={banner.login}
+          friendlyEndpoint={banner.friendlyEndpoint}
+          onDismissed={onDismissed}
+          key={'successful-sign-in'}
+        />
+      )
+    case BannerType.SuccessfulMultiBranchCherryPick:
+      return (
+        <SuccessfulMultiBranchCherryPick
+          key={'successful-multi-branch-cherry-pick'}
+          targetBranchNames={banner.targetBranchNames}
+          countCherryPicked={banner.count}
+          onDismissed={onDismissed}
+        />
+      )
     default:
       return assertNever(banner, `Unknown popup type: ${banner}`)
   }

@@ -433,7 +433,7 @@ function getInitialRepositoryState(commitMode: CommitMode): IRepositoryState {
       coAuthors: [],
       showCoAuthoredBy: false,
       conflictState: null,
-      stashEntry: null,
+      stashEntries: [],
       currentBranchProtected: false,
       currentRepoRulesInfo: new RepoRulesInfo(),
       fileListFilter: {
@@ -464,9 +464,18 @@ function getInitialRepositoryState(commitMode: CommitMode): IRepositoryState {
       },
       tip: null,
       mergeStatus: null,
-      showBranchList: false,
+      showBranchList: true,
       filterText: '',
-      commitSHAs: [],
+      commitSearchQuery: '',
+      allHistoryCommitSHAs: [],
+      filteredHistoryCommitSHAs: [],
+      filteredHistoryCommitSearchQuery: '',
+      commitGraphRefs: [],
+      commitGraphHiddenBranchRefs: null,
+      commitGraphCollapsedBranchGroups: [],
+      commitGraphCommitSHAs: [],
+      commitGraphFilterAuthorsList: null,
+      compareCommitSHAs: [],
       shasToHighlight: [],
       branches: new Array<Branch>(),
       recentBranches: new Array<Branch>(),
@@ -474,6 +483,8 @@ function getInitialRepositoryState(commitMode: CommitMode): IRepositoryState {
     },
     pullRequestState: null,
     commitAuthor: null,
+    commitAuthorNameOrigin: null,
+    commitAuthorEmailOrigin: null,
     commitLookup: new Map<string, Commit>(),
     localCommitSHAs: [],
     localTags: null,
@@ -504,14 +515,16 @@ function tipFromWorkTreeEntry(
   branchesState: IBranchesState
 ): Tip {
   if (worktree.branch && worktree.head) {
+    // TODO - worktrees: isGone and author.date
     const branch =
       branchesState.allBranches.find(b => b.ref === worktree.branch) ??
       new Branch(
         worktree.branch.replace(/^refs\/heads\//, ''),
         null,
-        { sha: worktree.head },
+        { sha: worktree.head, author: { date: new Date() } },
         BranchType.Local,
-        worktree.branch
+        worktree.branch,
+        false
       )
 
     return { kind: TipState.Valid, branch }

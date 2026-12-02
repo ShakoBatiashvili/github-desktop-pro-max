@@ -4,13 +4,29 @@ import {
   supportsSystemThemeChanges,
   getCurrentlyAppliedTheme,
 } from '../lib/application-theme'
+import { TitleBarStyle } from '../lib/title-bar-style'
 import { Row } from '../lib/row'
 import { DialogContent } from '../dialog'
 import { RadioGroup } from '../lib/radio-group'
 import { Select } from '../lib/select'
 import { Checkbox, CheckboxValue } from '../lib/checkbox'
 import { encodePathAsUrl } from '../../lib/path'
-import { tabSizeDefault } from '../../lib/stores/app-store'
+import {
+  tabSizeDefault,
+  defaultRecentRepositoriesCount,
+} from '../../lib/stores/app-store'
+import { ShowBranchNameInRepoListSetting } from '../../models/show-branch-name-in-repo-list'
+import { parseEnumValue } from '../../lib/enum'
+import { assertNever } from '../../lib/fatal-error'
+import { BranchSortOrder } from '../../models/branch-sort-order'
+import {
+  availableDiffFontSizes,
+  defaultDiffFontFamily,
+  defaultDiffFontSize,
+  DiffFontFamily,
+  getAvailableDiffFontFamilies,
+  getDiffFontFamilyLabel,
+} from '../../models/diff-font'
 import {
   DateFormat,
   TimeFormat,
@@ -29,6 +45,32 @@ interface IAppearanceProps {
   readonly onSelectedTabSizeChanged: (tabSize: number) => void
   readonly alwaysShowWorktreeList: boolean
   readonly onAlwaysShowWorktreeListChanged: (value: boolean) => void
+  readonly recentRepositoriesCount: number
+  readonly onRecentRepositoriesCountChanged: (count: number) => void
+  readonly selectedDiffFontSize: number
+  readonly onSelectedDiffFontSizeChanged: (diffFontSize: number) => void
+  readonly selectedDiffFontFamily: DiffFontFamily
+  readonly onSelectedDiffFontFamilyChanged: (
+    diffFontFamily: DiffFontFamily
+  ) => void
+  readonly titleBarStyle: TitleBarStyle
+  readonly onTitleBarStyleChanged: (titleBarStyle: TitleBarStyle) => void
+  readonly showChangedFileCount: boolean
+  readonly onShowChangedFileCountChange: (show: boolean) => void
+  readonly showWorktrees: boolean
+  readonly onShowWorktreesChanged: (show: boolean) => void
+  readonly showWorktreesInRepoList: boolean
+  readonly onShowWorktreesInRepoListChanged: (show: boolean) => void
+  readonly showCompareTab: boolean
+  readonly onShowCompareTabChanged: (show: boolean) => void
+  readonly showConventionalCommitBadges: boolean
+  readonly onShowConventionalCommitBadgesChanged: (show: boolean) => void
+  readonly showBranchNameInRepoList: ShowBranchNameInRepoListSetting
+  readonly onShowBranchNameInRepoListChanged: (
+    value: ShowBranchNameInRepoListSetting
+  ) => void
+  readonly branchSortOrder: BranchSortOrder
+  readonly onBranchSortOrderChanged: (sortOrder: BranchSortOrder) => void
   readonly selectedDateFormat: DateFormat
   readonly onSelectedDateFormatChanged: (format: DateFormat) => void
   readonly selectedTimeFormat: TimeFormat
@@ -42,6 +84,27 @@ interface IAppearanceProps {
 interface IAppearanceState {
   readonly selectedTheme: ApplicationTheme | null
   readonly selectedTabSize: number
+  readonly selectedDiffFontSize: number
+  readonly selectedDiffFontFamily: DiffFontFamily
+  readonly availableDiffFontFamilies: ReadonlyArray<DiffFontFamily>
+  readonly titleBarStyle: TitleBarStyle
+  readonly recentRepositoriesCount: number
+  readonly showChangedFileCount: boolean
+  readonly showWorktrees: boolean
+  readonly showWorktreesInRepoList: boolean
+  readonly showCompareTab: boolean
+  readonly showConventionalCommitBadges: boolean
+}
+
+function getTitleBarStyleDescription(titleBarStyle: TitleBarStyle): string {
+  switch (titleBarStyle) {
+    case 'custom':
+      return 'Uses the menu system provided by Desktop Plus, hiding the default chrome provided by your window manager.'
+    case 'native':
+      return 'Uses the menu system and chrome provided by your window manager.'
+    case 'native-without-menu-bar':
+      return 'Uses the native window chrome, but hides the menu bar. Press Alt to show it temporarily. Takes effect after restarting the app.'
+  }
 }
 
 export class Appearance extends React.Component<
@@ -58,11 +121,28 @@ export class Appearance extends React.Component<
     this.state = {
       selectedTheme: usePropTheme ? props.selectedTheme : null,
       selectedTabSize: props.selectedTabSize,
+      selectedDiffFontSize: props.selectedDiffFontSize,
+      selectedDiffFontFamily: props.selectedDiffFontFamily,
+      availableDiffFontFamilies:
+        props.selectedDiffFontFamily === defaultDiffFontFamily
+          ? [defaultDiffFontFamily]
+          : [props.selectedDiffFontFamily, defaultDiffFontFamily],
+      titleBarStyle: props.titleBarStyle,
+      recentRepositoriesCount: props.recentRepositoriesCount,
+      showChangedFileCount: props.showChangedFileCount,
+      showWorktrees: props.showWorktrees,
+      showWorktreesInRepoList: props.showWorktreesInRepoList,
+      showCompareTab: props.showCompareTab,
+      showConventionalCommitBadges: props.showConventionalCommitBadges,
     }
 
     if (!usePropTheme) {
       this.initializeSelectedTheme()
     }
+  }
+
+  public componentDidMount() {
+    this.updateAvailableDiffFontFamilies()
   }
 
   public async componentDidUpdate(prevProps: IAppearanceProps) {
@@ -79,24 +159,127 @@ export class Appearance extends React.Component<
       : await getCurrentlyAppliedTheme()
 
     const selectedTabSize = this.props.selectedTabSize
+    const selectedDiffFontSize = this.props.selectedDiffFontSize
+    const selectedDiffFontFamily = this.props.selectedDiffFontFamily
 
-    this.setState({ selectedTheme, selectedTabSize })
+    this.setState({
+      selectedTheme,
+      selectedTabSize,
+      selectedDiffFontSize,
+      selectedDiffFontFamily,
+      showWorktrees: this.props.showWorktrees,
+      showWorktreesInRepoList: this.props.showWorktreesInRepoList,
+      showCompareTab: this.props.showCompareTab,
+      showConventionalCommitBadges: this.props.showConventionalCommitBadges,
+    })
+
+    if (
+      prevProps.selectedDiffFontFamily !== this.props.selectedDiffFontFamily
+    ) {
+      this.updateAvailableDiffFontFamilies()
+    }
   }
 
   private initializeSelectedTheme = async () => {
     const selectedTheme = await getCurrentlyAppliedTheme()
     const selectedTabSize = this.props.selectedTabSize
-    this.setState({ selectedTheme, selectedTabSize })
+    this.setState({
+      selectedTheme,
+      selectedTabSize,
+      selectedDiffFontSize: this.props.selectedDiffFontSize,
+      selectedDiffFontFamily: this.props.selectedDiffFontFamily,
+    })
+  }
+
+  private updateAvailableDiffFontFamilies = async () => {
+    const families = await getAvailableDiffFontFamilies()
+    const selected = this.props.selectedDiffFontFamily
+    const available = families.includes(selected)
+      ? families
+      : [selected, ...families]
+
+    this.setState({ availableDiffFontFamilies: available })
   }
 
   private onSelectedThemeChanged = (theme: ApplicationTheme) => {
     this.props.onSelectedThemeChanged(theme)
   }
 
+  private onRecentRepositoriesCountChanged = (
+    event: React.FormEvent<HTMLSelectElement>
+  ) => {
+    const count = parseInt(event.currentTarget.value, 10)
+    this.setState({ recentRepositoriesCount: count })
+    this.props.onRecentRepositoriesCountChanged(count)
+  }
+
+  private onShowChangedFileCountChange = (
+    event: React.FormEvent<HTMLInputElement>
+  ) => {
+    const show = event.currentTarget.checked
+    this.setState({ showChangedFileCount: show })
+    this.props.onShowChangedFileCountChange(show)
+  }
+
+  private onShowWorktreesChanged = (
+    event: React.FormEvent<HTMLInputElement>
+  ) => {
+    const show = event.currentTarget.checked
+    this.setState({ showWorktrees: show })
+    this.props.onShowWorktreesChanged(show)
+  }
+
+  private onShowWorktreesInRepoListChanged = (
+    event: React.FormEvent<HTMLInputElement>
+  ) => {
+    const show = event.currentTarget.checked
+    this.setState({ showWorktreesInRepoList: show })
+    this.props.onShowWorktreesInRepoListChanged(show)
+  }
+
+  private onShowCompareTabChanged = (
+    event: React.FormEvent<HTMLInputElement>
+  ) => {
+    const show = event.currentTarget.checked
+    this.setState({ showCompareTab: show })
+    this.props.onShowCompareTabChanged(show)
+  }
+
+  private onShowConventionalCommitBadgesChanged = (
+    event: React.FormEvent<HTMLInputElement>
+  ) => {
+    const show = event.currentTarget.checked
+    this.setState({ showConventionalCommitBadges: show })
+    this.props.onShowConventionalCommitBadgesChanged(show)
+  }
+
   private onSelectedTabSizeChanged = (
     event: React.FormEvent<HTMLSelectElement>
   ) => {
     this.props.onSelectedTabSizeChanged(parseInt(event.currentTarget.value))
+  }
+
+  private onSelectedDiffFontSizeChanged = (
+    event: React.FormEvent<HTMLSelectElement>
+  ) => {
+    this.props.onSelectedDiffFontSizeChanged(
+      parseInt(event.currentTarget.value)
+    )
+  }
+
+  private onSelectedDiffFontFamilyChanged = (
+    event: React.FormEvent<HTMLSelectElement>
+  ) => {
+    const value = event.currentTarget.value
+    if (value) {
+      this.props.onSelectedDiffFontFamilyChanged(value)
+    }
+  }
+
+  private onSelectChanged = (event: React.FormEvent<HTMLSelectElement>) => {
+    const titleBarStyle = event.currentTarget.value as TitleBarStyle
+    this.setState({ titleBarStyle })
+    this.props.onTitleBarStyleChanged(titleBarStyle)
   }
 
   private onDateFormatChanged = (event: React.FormEvent<HTMLSelectElement>) => {
@@ -175,8 +358,37 @@ export class Appearance extends React.Component<
     }
   }
 
+  private renderTitleBarStyleDropdown() {
+    if (!__LINUX__) {
+      return null
+    }
+    const { titleBarStyle } = this.state
+    const titleBarStyleDescription = getTitleBarStyleDescription(titleBarStyle)
+
+    return (
+      <div className="advanced-section">
+        <h2>Title bar style</h2>
+
+        <Select
+          value={this.state.titleBarStyle}
+          onChange={this.onSelectChanged}
+        >
+          <option value="native">Native</option>
+          <option value="custom">Custom</option>
+          <option value="native-without-menu-bar">
+            Native without menu bar
+          </option>
+        </Select>
+
+        <div className="git-settings-description">
+          {titleBarStyleDescription}
+        </div>
+      </div>
+    )
+  }
+
   private renderSelectedTheme() {
-    const selectedTheme = this.state.selectedTheme
+    const { selectedTheme } = this.state
 
     if (selectedTheme == null) {
       return <Row>Loading system theme</Row>
@@ -189,7 +401,7 @@ export class Appearance extends React.Component<
     ]
 
     return (
-      <div className="appearance-section">
+      <div className="advanced-section">
         <h2 id="theme-heading">Theme</h2>
 
         <RadioGroup<ApplicationTheme>
@@ -201,6 +413,164 @@ export class Appearance extends React.Component<
           renderRadioButtonLabelContents={this.renderThemeSwatch}
         />
       </div>
+    )
+  }
+
+  private onShowBranchNameInRepoListChanged = (
+    event: React.FormEvent<HTMLSelectElement>
+  ) => {
+    const value = parseEnumValue(
+      ShowBranchNameInRepoListSetting,
+      event.currentTarget.value
+    )
+    if (value !== undefined) {
+      this.props.onShowBranchNameInRepoListChanged(value)
+    }
+  }
+
+  private onBranchSortOrderChanged = (branchSortOrder: BranchSortOrder) => {
+    this.props.onBranchSortOrderChanged(branchSortOrder)
+  }
+
+  private renderBranchSortOrder() {
+    const { branchSortOrder } = this.props
+
+    return (
+      <div className="advanced-section">
+        <h2 id="branch-sort-order-heading">Sort branches</h2>
+
+        <RadioGroup<BranchSortOrder>
+          ariaLabelledBy="branch-sort-order-heading"
+          selectedKey={branchSortOrder}
+          radioButtonKeys={[
+            BranchSortOrder.Alphabetical,
+            BranchSortOrder.LastModified,
+          ]}
+          onSelectionChanged={this.onBranchSortOrderChanged}
+          renderRadioButtonLabelContents={this.renderBranchSortOptionLabel}
+        />
+      </div>
+    )
+  }
+
+  private renderBranchSortOptionLabel = (branchSortOrder: BranchSortOrder) => {
+    switch (branchSortOrder) {
+      case BranchSortOrder.Alphabetical:
+        return 'Alphabetical'
+      case BranchSortOrder.LastModified:
+        return 'Last modified'
+      default:
+        return assertNever(
+          branchSortOrder,
+          `Unknown branch sort order: ${branchSortOrder}`
+        )
+    }
+  }
+
+  private renderRepositoryList() {
+    const availableRecentRepositoriesCounts: number[] = [
+      0, 1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 25, 30, 40, 50,
+    ]
+
+    return (
+      <div className="advanced-section">
+        <h2 id="repository-list-heading">Repository list</h2>
+
+        <Select
+          label="Number of recent repositories to show"
+          value={this.state.recentRepositoriesCount.toString()}
+          onChange={this.onRecentRepositoriesCountChanged}
+        >
+          {availableRecentRepositoriesCounts.map(n => (
+            <option key={n} value={n}>
+              {n === 0
+                ? '0 (hide section)'
+                : n === defaultRecentRepositoriesCount
+                ? `${n} (default)`
+                : n}
+            </option>
+          ))}
+        </Select>
+        <Select
+          label="Show current branch name next to repository name"
+          value={this.props.showBranchNameInRepoList}
+          onChange={this.onShowBranchNameInRepoListChanged}
+        >
+          <option value={ShowBranchNameInRepoListSetting.Never}>Never</option>
+          <option value={ShowBranchNameInRepoListSetting.Always}>Always</option>
+          <option value={ShowBranchNameInRepoListSetting.WhenNotDefault}>
+            When it's not the default branch
+          </option>
+        </Select>
+        <Checkbox
+          label="Show changed file count in repository list indicators"
+          value={
+            this.state.showChangedFileCount
+              ? CheckboxValue.On
+              : CheckboxValue.Off
+          }
+          onChange={this.onShowChangedFileCountChange}
+        />
+      </div>
+    )
+  }
+
+  private renderWorktreeVisibility() {
+    return (
+      <>
+        <div className="advanced-section">
+          <h2 id="worktree-heading">{'Worktrees'}</h2>
+
+          <Checkbox
+            label="Show worktrees dropdown in toolbar"
+            value={
+              this.state.showWorktrees ? CheckboxValue.On : CheckboxValue.Off
+            }
+            onChange={this.onShowWorktreesChanged}
+          />
+
+          <Checkbox
+            label="Don't hide worktrees dropdown when empty"
+            value={
+              this.props.alwaysShowWorktreeList
+                ? CheckboxValue.On
+                : CheckboxValue.Off
+            }
+            onChange={this.onAlwaysShowWorktreeListChanged}
+          />
+
+          <Checkbox
+            label="Show worktrees in repository list"
+            value={
+              this.state.showWorktreesInRepoList
+                ? CheckboxValue.On
+                : CheckboxValue.Off
+            }
+            onChange={this.onShowWorktreesInRepoListChanged}
+          />
+        </div>
+        <div className="advanced-section">
+          <h2>{'Commit list'}</h2>
+
+          <Checkbox
+            label="Show Compare tab"
+            value={
+              this.state.showCompareTab ? CheckboxValue.On : CheckboxValue.Off
+            }
+            onChange={this.onShowCompareTabChanged}
+          />
+
+          <Checkbox
+            label="Show Conventional Commits prefixes as badges"
+            value={
+              this.state.showConventionalCommitBadges
+                ? CheckboxValue.On
+                : CheckboxValue.Off
+            }
+            onChange={this.onShowConventionalCommitBadgesChanged}
+          />
+        </div>
+      </>
     )
   }
 
@@ -264,16 +634,40 @@ export class Appearance extends React.Component<
     )
   }
 
-  private renderMiscellaneous() {
+  private renderDiffSettings() {
     const availableTabSizes: number[] = [1, 2, 3, 4, 5, 6, 8, 10, 12]
 
     return (
-      <div className="appearance-section">
-        <h2 id="miscellaneous-heading">Miscellaneous</h2>
+      <div className="advanced-section">
+        <h2 id="diff-heading">Diff</h2>
+
+        <Select
+          value={this.state.selectedDiffFontSize.toString()}
+          label={__DARWIN__ ? 'Font Size' : 'Font size'}
+          onChange={this.onSelectedDiffFontSizeChanged}
+        >
+          {availableDiffFontSizes.map(n => (
+            <option key={n} value={n}>
+              {n === defaultDiffFontSize ? `${n} (default)` : n}
+            </option>
+          ))}
+        </Select>
+
+        <Select
+          value={this.state.selectedDiffFontFamily}
+          label="Font"
+          onChange={this.onSelectedDiffFontFamilyChanged}
+        >
+          {this.state.availableDiffFontFamilies.map(fontFamily => (
+            <option key={fontFamily} value={fontFamily}>
+              {getDiffFontFamilyLabel(fontFamily)}
+            </option>
+          ))}
+        </Select>
 
         <Select
           value={this.state.selectedTabSize.toString()}
-          label={__DARWIN__ ? 'Diff Tab Size' : 'Diff tab size'}
+          label={__DARWIN__ ? 'Tab Size' : 'Tab size'}
           onChange={this.onSelectedTabSizeChanged}
         >
           {availableTabSizes.map(n => (
@@ -282,27 +676,20 @@ export class Appearance extends React.Component<
             </option>
           ))}
         </Select>
-
-        <Checkbox
-          className="always-show-worktree-list"
-          label="Always show worktree list"
-          value={
-            this.props.alwaysShowWorktreeList
-              ? CheckboxValue.On
-              : CheckboxValue.Off
-          }
-          onChange={this.onAlwaysShowWorktreeListChanged}
-        />
       </div>
     )
   }
 
   public render() {
     return (
-      <DialogContent>
+      <DialogContent className="appearance-tab">
         {this.renderSelectedTheme()}
         {this.renderFormatting()}
-        {this.renderMiscellaneous()}
+        {this.renderRepositoryList()}
+        {this.renderBranchSortOrder()}
+        {this.renderWorktreeVisibility()}
+        {this.renderDiffSettings()}
+        {this.renderTitleBarStyleDropdown()}
       </DialogContent>
     )
   }

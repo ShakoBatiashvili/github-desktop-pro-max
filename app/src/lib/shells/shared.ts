@@ -3,8 +3,8 @@ import { ChildProcess } from 'child_process'
 import * as Darwin from './darwin'
 import * as Win32 from './win32'
 import * as Linux from './linux'
+import { pathExists } from '../helpers/linux'
 import { ShellError } from './error'
-import { pathExists } from '../path-exists'
 import { ICustomIntegration } from '../custom-integration'
 
 export type Shell = Darwin.Shell | Win32.Shell | Linux.Shell
@@ -80,7 +80,7 @@ export async function findShellOrDefault(shell: Shell): Promise<AnyFoundShell> {
   if (found) {
     return found
   } else {
-    return available.find(s => s.shell === Default)!
+    return available.find(s => s.shell === Default) ?? available[0]
   }
 }
 

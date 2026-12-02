@@ -11,6 +11,7 @@ import { updateMenuState as ipcUpdateMenuState } from '../ui/main-process-proxy'
 import { AppMenu, MenuItem } from '../models/app-menu'
 import { hasConflictedFiles } from './status'
 import { findContributionTargetDefaultBranch } from './branch'
+import { hasDefaultRemoteUrl } from './repository-remote-url'
 import { isAssistedCommitRepositoryLocked } from '../models/assisted-commit-run'
 import { isRepositoryAffectedByAssistedCommit } from './git/repository-operation'
 
@@ -108,6 +109,7 @@ const allMenuIds: ReadonlyArray<MenuIDs> = [
   'rename-branch',
   'delete-branch',
   'discard-all-changes',
+  'permanently-discard-all-changes',
   'stash-all-changes',
   'preferences',
   'update-branch-with-contribution-target-branch',
@@ -127,10 +129,12 @@ const allMenuIds: ReadonlyArray<MenuIDs> = [
   'create-branch',
   'show-changes',
   'show-history',
+  'show-compare',
   'show-repository-list',
   'show-branches-list',
   'open-working-directory',
   'show-repository-settings',
+  'manage-remotes',
   'open-external-editor',
   'open-in-copilot-app',
   'open-with-external-editor',
@@ -162,6 +166,13 @@ function getRepositoryMenuBuilder(state: IAppState): MenuStateBuilder {
   const isHostedOnGitHub = selectedState
     ? isRepositoryHostedOnGitHub(selectedState.repository)
     : false
+  const hasRemoteUrl =
+    selectedState && selectedState.type === SelectionType.Repository
+      ? hasDefaultRemoteUrl(
+          selectedState.repository,
+          selectedState.state.remote
+        )
+      : false
 
   let repositorySelected = false
   let onNonDefaultBranch = false
@@ -218,7 +229,7 @@ function getRepositoryMenuBuilder(state: IAppState): MenuStateBuilder {
       }
 
       hasPublishedBranch = !!tip.branch.upstream
-      branchHasStashEntry = changesState.stashEntry !== null
+      branchHasStashEntry = changesState.stashEntries.length > 0
     } else {
       onNonDefaultBranch = true
     }
@@ -245,9 +256,11 @@ function getRepositoryMenuBuilder(state: IAppState): MenuStateBuilder {
     'open-in-shell',
     'open-working-directory',
     'show-repository-settings',
+    'manage-remotes',
     'go-to-commit-message',
     'show-changes',
     'show-history',
+    'show-compare',
     'show-branches-list',
     'show-worktrees-list',
     'open-external-editor',
@@ -255,6 +268,7 @@ function getRepositoryMenuBuilder(state: IAppState): MenuStateBuilder {
     'open-with-external-editor',
     'compare-to-branch',
     'toggle-changes-filter',
+    'toggle-view-mode-switches',
     'create-worktree',
   ]
 
@@ -298,7 +312,10 @@ function getRepositoryMenuBuilder(state: IAppState): MenuStateBuilder {
       isHostedOnGitHub && hasPublishedBranch
     )
 
-    menuStateBuilder.setEnabled('view-repository-on-github', isHostedOnGitHub)
+    menuStateBuilder.setEnabled(
+      'view-repository-on-github',
+      isHostedOnGitHub || hasRemoteUrl
+    )
     menuStateBuilder.setEnabled(
       'create-issue-in-repository-on-github',
       repoIssuesEnabled
@@ -328,6 +345,11 @@ function getRepositoryMenuBuilder(state: IAppState): MenuStateBuilder {
 
     menuStateBuilder.setEnabled(
       'discard-all-changes',
+      repositoryActive && hasChangedFiles && !rebaseInProgress
+    )
+
+    menuStateBuilder.setEnabled(
+      'permanently-discard-all-changes',
       repositoryActive && hasChangedFiles && !rebaseInProgress
     )
 
@@ -368,6 +390,7 @@ function getRepositoryMenuBuilder(state: IAppState): MenuStateBuilder {
     menuStateBuilder.disable('rename-branch')
     menuStateBuilder.disable('delete-branch')
     menuStateBuilder.disable('discard-all-changes')
+    menuStateBuilder.disable('permanently-discard-all-changes')
     menuStateBuilder.disable('stash-all-changes')
     menuStateBuilder.disable('update-branch-with-contribution-target-branch')
     menuStateBuilder.disable('merge-branch')

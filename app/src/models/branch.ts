@@ -28,9 +28,14 @@ export interface ITrackingBranch {
   readonly upstreamSha: string
 }
 
+export interface IAuthor {
+  readonly date: Date
+}
+
 /** Basic data about the latest commit on the branch. */
 export interface IBranchTip {
   readonly sha: string
+  readonly author: IAuthor
 }
 
 /** Default rules for where to create a branch from */
@@ -58,7 +63,8 @@ export class Branch {
     public readonly upstream: string | null,
     public readonly tip: IBranchTip,
     public readonly type: BranchType,
-    public readonly ref: string
+    public readonly ref: string,
+    public readonly isGone: boolean
   ) {}
 
   /** The name of the upstream's remote. */

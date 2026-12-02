@@ -230,6 +230,7 @@ export class PullRequestList extends React.Component<
         onCheckoutInNewWorktree !== undefined
           ? () => onCheckoutInNewWorktree(pullRequest)
           : undefined,
+      gitHubRepository: this.props.repository.gitHubRepository,
     })
 
     showContextualMenu(items)

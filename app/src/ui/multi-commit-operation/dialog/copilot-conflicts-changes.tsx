@@ -34,6 +34,7 @@ interface ICopilotConflictsChangesProps {
   readonly ourBranch: string | undefined
   readonly theirBranch: string | undefined
   readonly onResolutionDropdownClick: (path: string) => void
+  readonly wrapDiffLines: boolean
 }
 
 interface ICopilotConflictsChangesState {
@@ -43,6 +44,7 @@ interface ICopilotConflictsChangesState {
   readonly noResolution: boolean
   readonly diffError: boolean
   readonly showSideBySideDiff: boolean
+  readonly showDiffMinimap: boolean
   readonly hideWhitespaceInDiff: boolean
   readonly imageDiffType: ImageDiffType
   readonly isSubheaderExpanded: boolean
@@ -74,6 +76,7 @@ export class CopilotConflictsChanges extends React.Component<
       noResolution: false,
       diffError: false,
       showSideBySideDiff: false,
+      showDiffMinimap: false,
       hideWhitespaceInDiff: false,
       imageDiffType: ImageDiffType.TwoUp,
       isSubheaderExpanded: false,
@@ -255,12 +258,20 @@ export class CopilotConflictsChanges extends React.Component<
     return { file, oldContents, newContents, canBeExpanded }
   }
 
-  private onSelectedFileChanged = (file: CommittedFileChange) => {
-    this.setState({ selectedFile: file, isSubheaderExpanded: false })
+  private onSelectedFileChanged = (files: readonly CommittedFileChange[]) => {
+    this.setState({ selectedFile: files[0], isSubheaderExpanded: false })
   }
 
   private onShowSideBySideDiffChanged = (showSideBySideDiff: boolean) => {
     this.setState({ showSideBySideDiff })
+  }
+
+  private onShowDiffMinimapChanged = (showDiffMinimap: boolean) => {
+    this.setState({ showDiffMinimap })
+  }
+
+  private onWrapDiffLinesChanged = (wrapDiffLines: boolean) => {
+    this.props.dispatcher.onWrapDiffLinesChanged(wrapDiffLines)
   }
 
   private onHideWhitespaceInDiffChanged = (hideWhitespaceInDiff: boolean) => {
@@ -352,6 +363,7 @@ export class CopilotConflictsChanges extends React.Component<
       noResolution,
       diffError,
       showSideBySideDiff,
+      showDiffMinimap,
       hideWhitespaceInDiff,
       fileContents,
     } = this.state
@@ -380,16 +392,20 @@ export class CopilotConflictsChanges extends React.Component<
             hideWhitespaceChanges={hideWhitespaceInDiff}
             onHideWhitespaceChangesChanged={this.onHideWhitespaceInDiffChanged}
             showSideBySideDiff={showSideBySideDiff}
+            showDiffMinimap={showDiffMinimap}
+            wrapDiffLines={this.props.wrapDiffLines}
             onShowSideBySideDiffChanged={this.onShowSideBySideDiffChanged}
             onDiffOptionsOpened={this.onDiffOptionsOpened}
+            onShowDiffMinimapChanged={this.onShowDiffMinimapChanged}
+            onWrapDiffLinesChanged={this.onWrapDiffLinesChanged}
           />
         </div>
         <div className="copilot-changes-content">
           <div className="copilot-changes-file-list">
             <FileList
               files={files}
-              onSelectedFileChanged={this.onSelectedFileChanged}
-              selectedFile={selectedFile}
+              onSelectionChanged={this.onSelectedFileChanged}
+              selectedFiles={selectedFile !== null ? [selectedFile] : []}
               availableWidth={200}
               onRowDoubleClick={this.onRowDoubleClick}
             />
@@ -456,6 +472,8 @@ export class CopilotConflictsChanges extends React.Component<
                 imageDiffType={this.state.imageDiffType}
                 hideWhitespaceInDiff={hideWhitespaceInDiff}
                 showSideBySideDiff={showSideBySideDiff}
+                showDiffMinimap={showDiffMinimap}
+                wrapDiffLines={this.props.wrapDiffLines}
                 showDiffCheckMarks={false}
                 onOpenBinaryFile={this.onOpenBinaryFile}
                 onChangeImageDiffType={this.onChangeImageDiffType}

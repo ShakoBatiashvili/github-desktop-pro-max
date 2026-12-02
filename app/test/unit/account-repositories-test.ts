@@ -13,7 +13,7 @@ import { Repository } from '../../src/models/repository'
 
 const dotCom = 'https://api.github.com'
 const enterprise = 'https://enterprise.example.com/api/v3'
-const alice = new Account('alice', dotCom, 'token', [], '', 1, '')
+const alice = new Account('alice', dotCom, 'dotcom', 'token', [], '', 1, '')
 
 function createRepository(
   id: number,
@@ -26,10 +26,20 @@ function createRepository(
     id,
     endpoint === null
       ? null
-      : new GitHubRepository(name, new Owner('owner', endpoint, 1), id),
+      : new GitHubRepository(
+          name,
+          'github',
+          new Owner('owner', endpoint, 1),
+          id
+        ),
     false,
     null,
+    null,
+    null,
+    null,
+    null,
     {},
+    null,
     false,
     undefined,
     undefined,
@@ -79,9 +89,27 @@ describe('account repositories', () => {
   })
 
   it('only treats accounts with a new identity as previously unknown', () => {
-    const refreshed = new Account('Alice', dotCom, 'new-token', [], '', 1, '')
+    const refreshed = new Account(
+      'Alice',
+      dotCom,
+      'dotcom',
+      'new-token',
+      [],
+      '',
+      1,
+      ''
+    )
     assert.strictEqual(isPreviouslyUnknownAccount([alice], refreshed), false)
-    const other = new Account('alice', enterprise, 'token', [], '', 1, '')
+    const other = new Account(
+      'alice',
+      enterprise,
+      'enterprise',
+      'token',
+      [],
+      '',
+      1,
+      ''
+    )
     assert.strictEqual(isPreviouslyUnknownAccount([alice], other), true)
   })
 })

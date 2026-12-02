@@ -308,6 +308,15 @@ interface ISectionListProps {
    * includes it being a group header or the item being disabled.
    */
   readonly canSelectRow?: (row: RowIndexPath) => boolean
+
+  /**
+   * Whether there's a selected item which isn't currently among the rows, for
+   * example because the group containing it is collapsed. The list won't move
+   * the selection to its first row as focus enters it in that case, as that
+   * would silently replace a selection the user can't see.
+   */
+  readonly hasHiddenSelection?: boolean
+
   readonly onScroll?: (scrollTop: number, clientHeight: number) => void
 
   /**
@@ -782,7 +791,10 @@ export class SectionList extends React.Component<
     // focused list item if it scrolls back into view.
     if (!focusWithin) {
       this.focusRow = InvalidRowIndexPath
-    } else if (this.props.selectedRows.length === 0) {
+    } else if (
+      this.props.selectedRows.length === 0 &&
+      this.props.hasHiddenSelection !== true
+    ) {
       const firstSelectableRowIndexPath = this.getFirstSelectableRowIndexPath()
       if (firstSelectableRowIndexPath !== null) {
         this.moveSelectionTo(firstSelectableRowIndexPath, { kind: 'focus' })
@@ -1011,6 +1023,10 @@ export class SectionList extends React.Component<
     }
     const gridHeight = grid.getBoundingClientRect().height
 
+    if (gridHeight === 0) {
+      return
+    }
+
     const minCellOffset =
       sectionOffset + rowOffsetInSection + rowHeight - gridHeight
     const maxCellOffset = sectionOffset + rowOffsetInSection
@@ -1054,6 +1070,15 @@ export class SectionList extends React.Component<
     prevProps: ISectionListProps,
     prevState: ISectionListState
   ) {
+    const maxScrollTop = this.clampScrollTop(this.state.scrollTop)
+    if (this.state.scrollTop > maxScrollTop) {
+      this.setState({ scrollTop: maxScrollTop })
+      this.rootGrid?.scrollToPosition({
+        scrollLeft: 0,
+        scrollTop: maxScrollTop,
+      })
+    }
+
     const { scrollToRow, setScrollTop } = this.props
     if (
       scrollToRow !== undefined &&
@@ -1435,6 +1460,14 @@ export class SectionList extends React.Component<
     }, 0)
   }
 
+  private clampScrollTop(scrollTop: number) {
+    const { height } = this.state
+    if (height === undefined || height === 0) {
+      return scrollTop
+    }
+    return Math.min(scrollTop, Math.max(0, this.totalHeight - height))
+  }
+
   private sectionHeight = ({ index }: Index) => {
     return this.getSectionHeight(index)
   }
@@ -1760,6 +1793,8 @@ export class SectionList extends React.Component<
     scrollTop: number
     clientHeight: number
   }) => {
+    scrollTop = this.clampScrollTop(scrollTop)
+
     if (this.props.onScroll) {
       this.props.onScroll(scrollTop, clientHeight)
     }
@@ -1805,7 +1840,18 @@ export class SectionList extends React.Component<
       lastSelectedRow !== undefined &&
       isValidRow(lastSelectedRow, rowCount)
     ) {
-      this.scrollRowToVisible(lastSelectedRow)
+      const rowElement = this.rowRefs.get(lastSelectedRow)
+      if (rowElement !== undefined) {
+        this.focusRow = lastSelectedRow
+        rowElement.focus({ preventScroll: true })
+      } else {
+        // Selected row is not yet materialized in the DOM (virtualized away).
+        // Fall back to the first row to avoid a no-focus state.
+        const firstRow: RowIndexPath = { section: 0, row: 0 }
+        if (isValidRow(firstRow, rowCount)) {
+          this.scrollRowToVisible(firstRow)
+        }
+      }
     } else {
       // TODO: decide which grid to focus
       // if (this.grid) {

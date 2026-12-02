@@ -1,6 +1,13 @@
 import * as semver from 'semver'
-import { getDotComAPIEndpoint } from './api'
+import {
+  BitbucketCloudAPIEndpoint,
+  CodebergCloudAPIEndpoint,
+  getDotComAPIEndpoint,
+  GiteaCloudAPIEndpoint,
+  GitLabCloudAPIEndpoint,
+} from './api'
 import { assertNonNullable } from './fatal-error'
+import { getRegisteredApiType } from './endpoint-api-type-registry'
 
 export type VersionConstraint = {
   /**
@@ -58,6 +65,30 @@ export const isGist = (ep: string) => {
   return hostname === 'gist.github.com' || hostname === 'gist.ghe.io'
 }
 
+export const isBitbucketCloud = (ep: string) => {
+  return ep === BitbucketCloudAPIEndpoint
+}
+
+export const isGitLabCloud = (ep: string) => {
+  return ep === GitLabCloudAPIEndpoint
+}
+
+export const isCodebergCloud = (ep: string) => {
+  return ep === CodebergCloudAPIEndpoint
+}
+
+export const isGiteaCloud = (ep: string) => {
+  return ep === GiteaCloudAPIEndpoint
+}
+
+export const isCodebergCloudOrForgejo = (ep: string) => {
+  return isCodebergCloud(ep) || getRegisteredApiType(ep) === 'forgejo'
+}
+
+export const isGiteaCloudOrSelfHosted = (ep: string) => {
+  return isGiteaCloud(ep) || getRegisteredApiType(ep) === 'gitea'
+}
+
 /** Whether or not the given endpoint URI is under the ghe.com domain */
 export const isGHE = (ep: string) => new URL(ep).hostname.endsWith('.ghe.com')
 
@@ -65,7 +96,14 @@ export const isGHE = (ep: string) => new URL(ep).hostname.endsWith('.ghe.com')
  * Whether or not the given endpoint URI appears to point to a GitHub Enterprise
  * Server instance
  */
-export const isGHES = (ep: string) => !isDotCom(ep) && !isGHE(ep)
+export const isGHES = (ep: string) =>
+  !isDotCom(ep) &&
+  !isGHE(ep) &&
+  !isBitbucketCloud(ep) &&
+  !isGitLabCloud(ep) &&
+  !isCodebergCloud(ep) &&
+  !isGiteaCloud(ep) &&
+  getRegisteredApiType(ep) === undefined
 
 export function getEndpointVersion(endpoint: string) {
   const key = endpointVersionKey(endpoint)

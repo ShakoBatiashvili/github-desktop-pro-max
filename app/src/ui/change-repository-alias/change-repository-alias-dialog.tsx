@@ -5,6 +5,8 @@ import { nameOf, Repository } from '../../models/repository'
 import { Dialog, DialogContent, DialogFooter } from '../dialog'
 import { OkCancelButtonGroup } from '../dialog/ok-cancel-button-group'
 import { TextBox } from '../lib/text-box'
+import { assertNever } from '../../lib/fatal-error'
+import { getForgejoName } from '../../lib/forgejo-name'
 
 interface IChangeRepositoryAliasProps {
   readonly dispatcher: Dispatcher
@@ -53,7 +55,8 @@ export class ChangeRepositoryAlias extends React.Component<
           </p>
           {repository.gitHubRepository !== null && (
             <p className="description">
-              This will not affect the original repository name on GitHub.
+              This will not affect the original repository name
+              {this.remoteLabel(repository)}.
             </p>
           )}
         </DialogContent>
@@ -66,6 +69,31 @@ export class ChangeRepositoryAlias extends React.Component<
         </DialogFooter>
       </Dialog>
     )
+  }
+
+  private remoteLabel(repository: Repository) {
+    const { gitHubRepository } = repository
+    if (gitHubRepository === null) {
+      return ''
+    }
+
+    switch (gitHubRepository.type) {
+      case 'github':
+        return ' on GitHub'
+      case 'bitbucket':
+        return ' on Bitbucket'
+      case 'gitlab':
+        return ' on GitLab'
+      case 'forgejo':
+        return ` on ${getForgejoName(gitHubRepository.endpoint)}`
+      case 'gitea':
+        return ' on Gitea'
+      default:
+        assertNever(
+          gitHubRepository.type,
+          `Unknown repository type: ${gitHubRepository.type}`
+        )
+    }
   }
 
   private onNameChanged = (newAlias: string) => {

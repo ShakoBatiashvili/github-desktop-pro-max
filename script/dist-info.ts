@@ -2,6 +2,7 @@ import * as Path from 'path'
 import * as Fs from 'fs'
 
 import { getProductName, getVersion } from '../app/package-info'
+import { getSemverCompatibleVersion } from '../app/package-info'
 import { join } from 'path'
 
 const productName = getProductName()
@@ -26,14 +27,14 @@ export function getExecutableName() {
   if (process.platform === 'win32') {
     return `${getWindowsIdentifierName()}${suffix}`
   } else if (process.platform === 'linux') {
-    return 'desktop'
+    return `desktop-plus${suffix}`
   } else {
     return productName
   }
 }
 
 export function getOSXZipName() {
-  return `${productName}-${getDistArchitecture()}.zip`
+  return `DesktopPlus-v${version}-macOS-${getDistArchitecture()}.zip`
 }
 
 export function getOSXZipPath() {
@@ -42,7 +43,7 @@ export function getOSXZipPath() {
 
 export function getWindowsInstallerName() {
   const productName = getExecutableName()
-  return `${productName}Setup-${getDistArchitecture()}.msi`
+  return `${productName}-v${version}-windows-${getDistArchitecture()}.msi`
 }
 
 export function getWindowsInstallerPath() {
@@ -51,7 +52,7 @@ export function getWindowsInstallerPath() {
 
 export function getWindowsStandaloneName() {
   const productName = getExecutableName()
-  return `${productName}Setup-${getDistArchitecture()}.exe`
+  return `${productName}-v${version}-windows-${getDistArchitecture()}.exe`
 }
 
 export function getWindowsStandalonePath() {
@@ -64,7 +65,7 @@ export function getWindowsFullNugetPackageName(
   const architectureInfix = includeArchitecture
     ? `-${getDistArchitecture()}`
     : ''
-  return `${getWindowsIdentifierName()}-${version}${architectureInfix}-full.nupkg`
+  return `${getWindowsIdentifierName()}-v${version}${architectureInfix}-full.nupkg`
 }
 
 export function getWindowsFullNugetPackagePath() {
@@ -82,7 +83,7 @@ export function getWindowsDeltaNugetPackageName(
   const architectureInfix = includeArchitecture
     ? `-${getDistArchitecture()}`
     : ''
-  return `${getWindowsIdentifierName()}-${version}${architectureInfix}-delta.nupkg`
+  return `${getWindowsIdentifierName()}-v${version}${architectureInfix}-delta.nupkg`
 }
 
 export function getWindowsDeltaNugetPackagePath() {
@@ -94,8 +95,17 @@ export function getWindowsDeltaNugetPackagePath() {
   )
 }
 
+/**
+ * Name under which a Windows nupkg is published in the GitHub release. It must
+ * end in `<semver>-<kind>.nupkg` so that Squirrel.Windows can parse its version
+ * from the update feed, so the architecture goes before the version.
+ */
+export function getWindowsReleaseNugetPackageName(arch: string, kind: string) {
+  return `${getWindowsIdentifierName()}-${arch}-${getSemverCompatibleVersion()}-${kind}.nupkg`
+}
+
 export function getWindowsIdentifierName() {
-  return 'GitHubDesktop'
+  return 'DesktopPlus'
 }
 
 export function getBundleSizes() {
@@ -115,15 +125,10 @@ export const getChannel = () =>
 
 export function getDistArchitecture(): 'arm64' | 'x64' {
   // If a specific npm_config_arch is set, we use that one instead of the OS arch (to support cross compilation)
-  if (
-    process.env.npm_config_arch === 'arm64' ||
-    process.env.npm_config_arch === 'x64'
-  ) {
-    return process.env.npm_config_arch
-  }
+  const arch = process.env.npm_config_arch || process.arch
 
-  if (process.arch === 'arm64') {
-    return 'arm64'
+  if (arch === 'arm64' || arch === 'x64') {
+    return arch
   }
 
   // TODO: Check if it's x64 running on an arm64 Windows with IsWow64Process2
@@ -135,13 +140,23 @@ export function getDistArchitecture(): 'arm64' | 'x64' {
   return 'x64'
 }
 
+export function getArchitectureForFileName(): 'arm64' | 'x86_64' {
+  const arch = getDistArchitecture()
+  switch (arch) {
+    case 'arm64':
+      return 'arm64'
+    case 'x64':
+      return 'x86_64'
+  }
+}
+
 export function getUpdatesURL() {
-  // It is also possible to use a `x64/` path, but for now we'll leave the
-  // original URL without architecture in it (which will still work for
-  // compatibility reasons) in case anything goes wrong until we have everything
-  // sorted out.
-  const architecturePath = getDistArchitecture() === 'arm64' ? 'arm64/' : ''
-  return `https://central.github.com/api/deployments/desktop/desktop/${architecturePath}latest?version=${version}&env=${getChannel()}`
+  // Only Windows auto-updates, from the Desktop Plus feed (never upstream's).
+  // macOS builds are ad-hoc signed, so Squirrel.Mac can't apply updates.
+  if (process.platform !== 'win32') {
+    return ''
+  }
+  return `https://updates.desktop-plus.org/win/${getDistArchitecture()}/`
 }
 
 export function shouldMakeDelta() {

@@ -349,7 +349,7 @@ export function showTestUI(
   function showTestNoExternalEditor() {
     dispatcher.postError(
       new ExternalEditorError(
-        `No suitable editors installed for GitHub Desktop to launch. Install ${suggestedExternalEditor.name} for your platform and restart GitHub Desktop to try again.`,
+        `No suitable editors installed for Desktop Plus to launch. Install ${suggestedExternalEditor.name} for your platform and restart Desktop Plus to try again.`,
         { suggestDefaultEditor: true }
       )
     )
@@ -485,6 +485,7 @@ export function showTestUI(
       repository.id,
       new GitHubRepository(
         repository.gitHubRepository.name,
+        repository.gitHubRepository.type,
         repository.gitHubRepository.owner,
         repository.gitHubRepository.dbID,
         repository.gitHubRepository.isPrivate,

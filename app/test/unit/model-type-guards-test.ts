@@ -18,6 +18,7 @@ function createGitHubRepository(): Repository {
   const owner = new Owner('owner', 'https://api.github.com', 1)
   const ghRepo = new GitHubRepository(
     'repo',
+    'github',
     owner,
     1,
     false,
@@ -35,6 +36,7 @@ function createForkedGitHubRepository(): Repository {
   const upstreamOwner = new Owner('upstream-owner', 'https://api.github.com', 1)
   const parentGhRepo = new GitHubRepository(
     'repo',
+    'github',
     upstreamOwner,
     1,
     false,
@@ -48,6 +50,7 @@ function createForkedGitHubRepository(): Repository {
   const forkOwner = new Owner('fork-owner', 'https://api.github.com', 2)
   const forkedGhRepo = new GitHubRepository(
     'repo',
+    'github',
     forkOwner,
     2,
     false,

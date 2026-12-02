@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - development
+      - main
+    tags:
+      - 'v*.*.*'
   pull_request:
   workflow_call:
     inputs:
@@ -36,6 +39,14 @@ on:
       AZURE_CODE_SIGNING_CLIENT_ID:
       DESKTOP_OAUTH_CLIENT_ID:
       DESKTOP_OAUTH_CLIENT_SECRET:
+      DESKTOP_OAUTH_CLIENT_ID_BITBUCKET:
+      DESKTOP_OAUTH_CLIENT_SECRET_BITBUCKET:
+      DESKTOP_OAUTH_CLIENT_ID_GITLAB:
+      DESKTOP_OAUTH_CLIENT_SECRET_GITLAB:
+      DESKTOP_OAUTH_CLIENT_ID_CODEBERG:
+      DESKTOP_OAUTH_CLIENT_SECRET_CODEBERG:
+      DESKTOP_OAUTH_CLIENT_ID_GITEA:
+      DESKTOP_OAUTH_CLIENT_SECRET_GITEA:
       GATEWATCHER_APP_STORE_CONNECT_API_KEY_ID:
       GATEWATCHER_APP_STORE_CONNECT_API_ISSUER_ID:
       GATEWATCHER_APP_STORE_CONNECT_API_BASE64_PRIVATE_KEY:
@@ -76,26 +87,67 @@ jobs:
       - run: npm run validate-changelog
       - name: Ensure a clean working directory
         run: git diff --name-status --exit-code
+
+  compute_version:
+    name: Compute app version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      APP_VERSION: ${{ env.APP_VERSION }}
+      SEMVER_COMPATIBLE_VERSION: ${{ env.SEMVER_COMPATIBLE_VERSION }}
+    steps:
+      - name: Compute app version
+        run: |
+          VERSION="0.0.0"
+          if [[ "$GITHUB_REF" =~ ^refs/tags/ ]]; then
+            # 'refs/tags/v1.2.3' -> '1.2.3'
+            VERSION=$(echo "${GITHUB_REF/refs\/tags\//}" | sed -E "s/v(.*)/\\1/")
+          fi
+          echo "Computed version: ${VERSION}"
+          echo "APP_VERSION=$VERSION" >> $GITHUB_ENV
+
+          # Squirrel (and therefore the Windows release) requires strict semver
+          IFS='.' read -ra parts <<< "$VERSION"
+          if [ "${#parts[@]}" -gt 3 ]; then
+            major="${parts[0]}"
+            minor="${parts[1]}"
+            patch="${parts[2]}"
+            rest=$(IFS='-'; echo "${parts[*]:3}")
+            SEMVER_COMPATIBLE_VERSION="${major}.${minor}.${patch}-r${rest}"
+          else
+            SEMVER_COMPATIBLE_VERSION="$VERSION"
+          fi
+          echo "Semver compatible version: ${SEMVER_COMPATIBLE_VERSION}"
+          echo "SEMVER_COMPATIBLE_VERSION=$SEMVER_COMPATIBLE_VERSION" >> $GITHUB_ENV
+
   build:
     name: ${{ matrix.friendlyName }} ${{ matrix.arch }}
     runs-on: ${{ matrix.os }}
+    needs: compute_version
     permissions:
       contents: read
       id-token: write
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-xlarge, windows-x64-large]
+        os: [macos-15, windows-2022, ubuntu-latest]
         arch: [x64, arm64]
         include:
-          - os: macos-15-xlarge
+          - os: macos-15
             friendlyName: macOS
-          - os: windows-x64-large
+          - os: windows-2022
             friendlyName: Windows
+          - os: ubuntu-latest
+            friendlyName: Linux
     timeout-minutes: 60
     environment: ${{ inputs.environment }}
     env:
       RELEASE_CHANNEL: ${{ inputs.environment }}
+      # build:prod expects APP_VERSION to be set in the environment
+      APP_VERSION: ${{ needs.compute_version.outputs.APP_VERSION }}
+      SEMVER_COMPATIBLE_VERSION:
+        ${{ needs.compute_version.outputs.SEMVER_COMPATIBLE_VERSION }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -196,6 +248,22 @@ jobs:
           DESKTOP_OAUTH_CLIENT_ID: ${{ secrets.DESKTOP_OAUTH_CLIENT_ID }}
           DESKTOP_OAUTH_CLIENT_SECRET:
             ${{ secrets.DESKTOP_OAUTH_CLIENT_SECRET }}
+          DESKTOP_OAUTH_CLIENT_ID_BITBUCKET:
+            ${{ secrets.DESKTOP_OAUTH_CLIENT_ID_BITBUCKET }}
+          DESKTOP_OAUTH_CLIENT_SECRET_BITBUCKET:
+            ${{ secrets.DESKTOP_OAUTH_CLIENT_SECRET_BITBUCKET }}
+          DESKTOP_OAUTH_CLIENT_ID_GITLAB:
+            ${{ secrets.DESKTOP_OAUTH_CLIENT_ID_GITLAB }}
+          DESKTOP_OAUTH_CLIENT_SECRET_GITLAB:
+            ${{ secrets.DESKTOP_OAUTH_CLIENT_SECRET_GITLAB }}
+          DESKTOP_OAUTH_CLIENT_ID_CODEBERG:
+            ${{ secrets.DESKTOP_OAUTH_CLIENT_ID_CODEBERG }}
+          DESKTOP_OAUTH_CLIENT_SECRET_CODEBERG:
+            ${{ secrets.DESKTOP_OAUTH_CLIENT_SECRET_CODEBERG }}
+          DESKTOP_OAUTH_CLIENT_ID_GITEA:
+            ${{ secrets.DESKTOP_OAUTH_CLIENT_ID_GITEA }}
+          DESKTOP_OAUTH_CLIENT_SECRET_GITEA:
+            ${{ secrets.DESKTOP_OAUTH_CLIENT_SECRET_GITEA }}
           APPLE_API_KEY_PATH:
             ${{
             steps.notarization-key.outputs.app-store-connect-api-key-key-path }}
@@ -217,7 +285,7 @@ jobs:
           npm_config_arch: ${{ matrix.arch }}
       - name: Run unit tests
         if: |
-          ((runner.os == 'Windows' && matrix.arch == 'x64') || (runner.os == 'macOS' && matrix.arch == 'arm64')) &&
+          ((runner.os == 'Windows' && matrix.arch == 'x64') || (runner.os == 'macOS' && matrix.arch == 'arm64') || (runner.os == 'Linux' && matrix.arch == 'x64')) &&
           steps.parallel-unit-tests.outcome != 'success'
         run: npm run test:unit
       - name: Run script tests
@@ -272,17 +340,23 @@ jobs:
           }
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
-        if: ${{ inputs.upload-artifacts }}
         with:
           name: ${{matrix.friendlyName}}-${{matrix.arch}}
           path: |
-            dist/GitHub Desktop-${{matrix.arch}}.zip
-            dist/GitHubDesktop-*.nupkg
-            dist/GitHubDesktopSetup-${{matrix.arch}}.exe
-            dist/GitHubDesktopSetup-${{matrix.arch}}.msi
+            dist/*-macOS-*.zip
+            dist/*.exe
+            dist/*.msi
+            dist/*.nupkg
+            dist/RELEASES
+            dist/*.AppImage
+            dist/*.AppImage.zsync
+            dist/*.deb
+            dist/*.rpm
+            dist/*.sha256
             dist/bundle-size.json
             dist/bundle-hash.json
           if-no-files-found: error
+
   e2e-smoke:
     name: E2E Smoke ${{ matrix.friendlyName }} ${{ matrix.arch }}
     runs-on: ${{ matrix.os }}
@@ -293,10 +367,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15-xlarge
+          - os: macos-15
             friendlyName: macOS
             arch: arm64
-          - os: windows-x64-large
+          - os: windows-2022
             friendlyName: Windows
             arch: x64
     timeout-minutes: 60
@@ -384,9 +458,9 @@ jobs:
       - name: Install app on macOS
         if: runner.os == 'macOS'
         run: |
-          rm -rf "/Applications/GitHub Desktop.app"
-          ditto "dist/GitHub Desktop-darwin-arm64/GitHub Desktop.app" "/Applications/GitHub Desktop.app"
-          echo "DESKTOP_E2E_APP_PATH=/Applications/GitHub Desktop.app/Contents/MacOS/GitHub Desktop" >> "$GITHUB_ENV"
+          rm -rf "/Applications/Desktop Plus.app"
+          ditto "dist/Desktop Plus-darwin-arm64/Desktop Plus.app" "/Applications/Desktop Plus.app"
+          echo "DESKTOP_E2E_APP_PATH=/Applications/Desktop Plus.app/Contents/MacOS/Desktop Plus" >> "$GITHUB_ENV"
       - name: Install app on Windows
         if: runner.os == 'Windows'
         shell: pwsh
@@ -394,7 +468,7 @@ jobs:
           function Write-SquirrelLogs {
             $logPaths = @(
               "$env:LOCALAPPDATA\SquirrelSetup.log",
-              "$env:LOCALAPPDATA\GitHubDesktop\SquirrelSetup.log"
+              "$env:LOCALAPPDATA\DesktopPlus\SquirrelSetup.log"
             )
 
             foreach ($logPath in $logPaths) {
@@ -405,7 +479,14 @@ jobs:
             }
           }
 
-          $setupExe = "dist/GitHubDesktopSetup-${{ matrix.arch }}.exe"
+          $setupExe = Get-ChildItem "dist/DesktopPlus-*-windows-${{ matrix.arch }}.exe" -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+
+          if (-not $setupExe) {
+            throw "Unable to locate Windows installer executable"
+          }
+
           $installer = Start-Process -FilePath $setupExe -ArgumentList "/S" -PassThru
 
           try {
@@ -415,11 +496,11 @@ jobs:
             throw "Windows installer timed out after 300 seconds"
           }
 
-          Get-Process GitHubDesktop -ErrorAction SilentlyContinue | Stop-Process -Force
+          Get-Process DesktopPlus -ErrorAction SilentlyContinue | Stop-Process -Force
 
           $installedExe = $null
           for ($attempt = 0; $attempt -lt 30 -and -not $installedExe; $attempt++) {
-            $installedExe = Get-ChildItem "$env:LOCALAPPDATA\GitHubDesktop\app-*\GitHubDesktop.exe" -ErrorAction SilentlyContinue |
+            $installedExe = Get-ChildItem "$env:LOCALAPPDATA\DesktopPlus\app-*\DesktopPlus.exe" -ErrorAction SilentlyContinue |
               Sort-Object FullName -Descending |
               Select-Object -First 1 -ExpandProperty FullName
 
@@ -430,7 +511,7 @@ jobs:
 
           if (-not $installedExe) {
             Write-SquirrelLogs
-            throw "Unable to locate installed GitHub Desktop executable"
+            throw "Unable to locate installed Desktop Plus executable"
           }
 
           Add-Content -Path $env:GITHUB_ENV -Value "DESKTOP_E2E_APP_PATH=$installedExe"
@@ -443,3 +524,611 @@ jobs:
           name: e2e-${{matrix.friendlyName}}-${{matrix.arch}}
           path: playwright-videos/**
           if-no-files-found: warn
+
+  sign_windows:
+    name: Sign Windows installers
+    needs: [build, compute_version]
+    runs-on: ubuntu-latest
+    # Skip on PRs. Non-release runs only sign when the TEST_CODE_SIGNING
+    # repository variable is set to 'true'
+    if: |
+      github.event_name == 'push' &&
+      (vars.TEST_CODE_SIGNING == 'true')
+    continue-on-error: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    timeout-minutes: 360
+    env:
+      SIGNING_POLICY:
+        ${{ startsWith(github.ref, 'refs/tags/') && 'release-signing' ||
+        'test-signing' }}
+    permissions:
+      contents: read
+      # Read: the SignPath action reads the job details and downloads the
+      # unsigned artifact. Write: the unsigned artifact is deleted afterwards
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install osslsigncode
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends osslsigncode
+
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: './artifacts'
+          pattern: 'Windows-*'
+
+      - name: Collect unsigned installers
+        run: |
+          mkdir unsigned
+          cp artifacts/Windows-*/DesktopPlus-*.exe artifacts/Windows-*/DesktopPlus-*.msi unsigned/
+          ls -l unsigned
+
+      - name: Upload unsigned installers
+        id: upload-unsigned
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-windows-installers
+          path: unsigned/
+          if-no-files-found: error
+
+      - name: Submit signing request to SignPath
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ env.SIGNING_POLICY }}
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          parameters: |
+            version: ${{ toJSON(needs.compute_version.outputs.APP_VERSION) }}
+            product-version: ${{ toJSON(needs.compute_version.outputs.SEMVER_COMPATIBLE_VERSION) }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds:
+            ${{ env.SIGNING_POLICY == 'release-signing' && 18000 || 600 }}
+          output-artifact-directory: signed
+
+      - name: Delete unsigned installers artifact
+        if: always() && steps.upload-unsigned.outputs.artifact-id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.upload-unsigned.outputs.artifact-id }}
+        run: |
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID"
+
+      - name: Check signed installers
+        run: |
+          ls -l signed
+          for unsigned in unsigned/*; do
+            signed="signed/$(basename "$unsigned")"
+            if [[ ! -f "$signed" ]]; then
+              echo "::error::Missing signed file: $signed"
+              exit 1
+            fi
+          done
+
+      - name: Verify signatures
+        if: env.SIGNING_POLICY == 'release-signing'
+        run: |
+          for signed in signed/*; do
+            # The signature is verified against the certificate chain embedded
+            # in the file itself, so that no CA bundle is needed. This checks
+            # the integrity of the file and the identity of the signer, but not
+            # whether the certificate chain is trusted.
+            osslsigncode extract-signature -in "$signed" -pem -out signature.pem > /dev/null
+            openssl pkcs7 -in signature.pem -print_certs -out embedded-chain.pem
+            result=$(osslsigncode verify -in "$signed" -CAfile embedded-chain.pem)
+            echo "$result"
+            if ! grep -q "CN=SignPath Foundation" <<< "$result"; then
+              echo "::error::$signed is not signed by SignPath Foundation"
+              exit 1
+            fi
+          done
+
+      - name: Replace unsigned installers with signed ones
+        run: |
+          for arch in x64 arm64; do
+            cp signed/DesktopPlus-*-windows-$arch.exe signed/DesktopPlus-*-windows-$arch.msi artifacts/Windows-$arch/
+          done
+
+      # Overwrite the build artifacts so that the release jobs pick up the
+      # signed installers without having to know about this job
+      - name: Upload signed Windows x64 artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: Windows-x64
+          path: artifacts/Windows-x64/
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Upload signed Windows arm64 artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: Windows-arm64
+          path: artifacts/Windows-arm64/
+          if-no-files-found: error
+          overwrite: true
+
+  release_github:
+    name: Create GitHub release
+    needs: [build, compute_version]
+    runs-on: ubuntu-latest
+    if: |
+      startsWith(github.ref, 'refs/tags/') &&
+      (vars.SKIP_RELEASE != 'true')
+    permissions:
+      contents: write
+    env:
+      APP_VERSION: ${{ needs.compute_version.outputs.APP_VERSION }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: './artifacts'
+
+      - name: Display structure of downloaded files
+        run: ls -R
+        working-directory: './artifacts'
+
+      - name: Read release notes
+        id: release_notes
+        run: |
+          RELEASE_NOTES_FILE=".github/desktop-plus-release-notes.md"
+          BODY=$(cat "$RELEASE_NOTES_FILE")
+          {
+            echo 'body<<EOF'
+            echo "$BODY"
+            echo EOF
+          } >> $GITHUB_OUTPUT
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Desktop Plus v${{ env.APP_VERSION }}
+          body: ${{ steps.release_notes.outputs.body }}
+          files: |
+            artifacts/**/DesktopPlus-*.AppImage
+            artifacts/**/DesktopPlus-*.AppImage.zsync
+            artifacts/**/DesktopPlus-*.deb
+            artifacts/**/DesktopPlus-*.rpm
+            artifacts/**/DesktopPlus-*.exe
+            artifacts/**/DesktopPlus-*.msi
+            artifacts/**/DesktopPlus-*-full.nupkg
+            artifacts/**/DesktopPlus-*.zip
+          draft: false
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  release_aur:
+    name: Publish AUR package
+    needs: [release_github, compute_version]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: read
+    env:
+      APP_VERSION: ${{ needs.compute_version.outputs.APP_VERSION }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: './artifacts'
+
+      - name: Display structure of downloaded files
+        run: ls -R
+        working-directory: './artifacts'
+
+      - name: Prepare PKGBUILD files
+        run: |
+          _obfuscate() {
+            echo "$1" | rev | sed 's/./&@/g'
+          }
+
+          AUR_DIR=./publish/aur
+          echo "AUR_DIR=$AUR_DIR" >> $GITHUB_ENV
+          PKGBUILD_BIN=$AUR_DIR/PKGBUILD-bin.sh
+          PKGBUILD=$AUR_DIR/PKGBUILD.sh
+          PKGBUILD_GIT=$AUR_DIR/PKGBUILD-git.sh
+          echo "PKGBUILD_BIN=$PKGBUILD_BIN" >> $GITHUB_ENV
+          echo "PKGBUILD=$PKGBUILD" >> $GITHUB_ENV
+          echo "PKGBUILD_GIT=$PKGBUILD_GIT" >> $GITHUB_ENV
+          node_major=$(head -n 1 .node-version | cut -d. -f1)
+          NODE_CODENAME="$(
+            curl -fsSL https://raw.githubusercontent.com/nodejs/Release/main/schedule.json |
+            jq -r --arg v "v${node_major}" '.[$v].codename // empty' |
+            tr '[:upper:]' '[:lower:]'
+          )"
+
+          for PKGBUILD_FILE in "$PKGBUILD_BIN" "$PKGBUILD" "$PKGBUILD_GIT"; do
+            if [[ ! -f "$PKGBUILD_FILE" ]]; then
+                echo "$PKGBUILD_FILE does not exist. Contents of current directory:"
+                ls -la
+                exit 1
+            fi
+            sed -i "s/\[\[APP_VERSION\]\]/${APP_VERSION}/" $PKGBUILD_FILE
+            sed -i "s/\[\[NODE_CODENAME\]\]/${NODE_CODENAME}/" $PKGBUILD_FILE
+            desktop_file_sha256=$(sha256sum $AUR_DIR/desktop-plus.desktop | awk '{ print $1 }')
+            sed -i "s/\[\[DESKTOP_FILE_SHA256\]\]/$desktop_file_sha256/" $PKGBUILD_FILE
+            launch_script_sha256=$(sha256sum $AUR_DIR/launch-app.sh | awk '{ print $1 }')
+            sed -i "s/\[\[LAUNCH_SCRIPT_SHA256\]\]/$launch_script_sha256/" $PKGBUILD_FILE
+            x86_64_sha256=$(sha256sum artifacts/**/*-x86_64.deb | awk '{ print $1 }')
+            sed -i "s/\[\[X86_64_SHA256\]\]/$x86_64_sha256/" $PKGBUILD_FILE
+            aarch64_sha256=$(sha256sum artifacts/**/*-arm64.deb | awk '{ print $1 }')
+            sed -i "s/\[\[AARCH64_SHA256\]\]/$aarch64_sha256/" $PKGBUILD_FILE
+
+            sed -i "s/\[\[DESKTOP_OAUTH_CLIENT_ID_NAME\]\]/$(_obfuscate "DESKTOP_OAUTH_CLIENT_ID")/" $PKGBUILD_FILE
+            sed -i "s/\[\[DESKTOP_OAUTH_CLIENT_SECRET_NAME\]\]/$(_obfuscate "DESKTOP_OAUTH_CLIENT_SECRET")/" $PKGBUILD_FILE
+            sed -i "s/\[\[DESKTOP_OAUTH_CLIENT_ID_BITBUCKET_NAME\]\]/$(_obfuscate "DESKTOP_OAUTH_CLIENT_ID_BITBUCKET")/" $PKGBUILD_FILE
+            sed -i "s/\[\[DESKTOP_OAUTH_CLIENT_SECRET_BITBUCKET_NAME\]\]/$(_obfuscate "DESKTOP_OAUTH_CLIENT_SECRET_BITBUCKET")/" $PKGBUILD_FILE
+            sed -i "s/\[\[DESKTOP_OAUTH_CLIENT_ID_GITLAB_NAME\]\]/$(_obfuscate "DESKTOP_OAUTH_CLIENT_ID_GITLAB")/" $PKGBUILD_FILE
+            sed -i "s/\[\[DESKTOP_OAUTH_CLIENT_SECRET_GITLAB_NAME\]\]/$(_obfuscate "DESKTOP_OAUTH_CLIENT_SECRET_GITLAB")/" $PKGBUILD_FILE
+            sed -i "s/\[\[DESKTOP_OAUTH_CLIENT_ID_CODEBERG_NAME\]\]/$(_obfuscate "DESKTOP_OAUTH_CLIENT_ID_CODEBERG")/" $PKGBUILD_FILE
+            sed -i "s/\[\[DESKTOP_OAUTH_CLIENT_SECRET_CODEBERG_NAME\]\]/$(_obfuscate "DESKTOP_OAUTH_CLIENT_SECRET_CODEBERG")/" $PKGBUILD_FILE
+            sed -i "s/\[\[DESKTOP_OAUTH_CLIENT_ID_GITEA_NAME\]\]/$(_obfuscate "DESKTOP_OAUTH_CLIENT_ID_GITEA")/" $PKGBUILD_FILE
+            sed -i "s/\[\[DESKTOP_OAUTH_CLIENT_SECRET_GITEA_NAME\]\]/$(_obfuscate "DESKTOP_OAUTH_CLIENT_SECRET_GITEA")/" $PKGBUILD_FILE
+
+            sed -i "s/\[\[DESKTOP_OAUTH_CLIENT_ID\]\]/$(_obfuscate "${{ secrets.DESKTOP_OAUTH_CLIENT_ID }}")/" $PKGBUILD_FILE
+            sed -i "s/\[\[DESKTOP_OAUTH_CLIENT_SECRET\]\]/$(_obfuscate "${{ secrets.DESKTOP_OAUTH_CLIENT_SECRET }}")/" $PKGBUILD_FILE
+            sed -i "s/\[\[DESKTOP_OAUTH_CLIENT_ID_BITBUCKET\]\]/$(_obfuscate "${{ secrets.DESKTOP_OAUTH_CLIENT_ID_BITBUCKET }}")/" $PKGBUILD_FILE
+            sed -i "s/\[\[DESKTOP_OAUTH_CLIENT_SECRET_BITBUCKET\]\]/$(_obfuscate "${{ secrets.DESKTOP_OAUTH_CLIENT_SECRET_BITBUCKET }}")/" $PKGBUILD_FILE
+            sed -i "s/\[\[DESKTOP_OAUTH_CLIENT_ID_GITLAB\]\]/$(_obfuscate "${{ secrets.DESKTOP_OAUTH_CLIENT_ID_GITLAB }}")/" $PKGBUILD_FILE
+            sed -i "s/\[\[DESKTOP_OAUTH_CLIENT_SECRET_GITLAB\]\]/$(_obfuscate "${{ secrets.DESKTOP_OAUTH_CLIENT_SECRET_GITLAB }}")/" $PKGBUILD_FILE
+            sed -i "s/\[\[DESKTOP_OAUTH_CLIENT_ID_CODEBERG\]\]/$(_obfuscate "${{ secrets.DESKTOP_OAUTH_CLIENT_ID_CODEBERG }}")/" $PKGBUILD_FILE
+            sed -i "s/\[\[DESKTOP_OAUTH_CLIENT_SECRET_CODEBERG\]\]/$(_obfuscate "${{ secrets.DESKTOP_OAUTH_CLIENT_SECRET_CODEBERG }}")/" $PKGBUILD_FILE
+            sed -i "s/\[\[DESKTOP_OAUTH_CLIENT_ID_GITEA\]\]/$(_obfuscate "${{ secrets.DESKTOP_OAUTH_CLIENT_ID_GITEA }}")/" $PKGBUILD_FILE
+            sed -i "s/\[\[DESKTOP_OAUTH_CLIENT_SECRET_GITEA\]\]/$(_obfuscate "${{ secrets.DESKTOP_OAUTH_CLIENT_SECRET_GITEA }}")/" $PKGBUILD_FILE
+
+          done
+
+      - name: Upload PKGBUILD files
+        uses: actions/upload-artifact@v6
+        with:
+          name: PKGBUILDs
+          path: |
+            ${{ env.PKGBUILD_BIN }}
+            ${{ env.PKGBUILD }}
+            ${{ env.PKGBUILD_GIT }}
+          retention-days: 5
+          if-no-files-found: error
+
+      - name: Publish AUR package desktop-plus-bin
+        uses: KSXGitHub/github-actions-deploy-aur@v4.1.2
+        with:
+          pkgname: desktop-plus-bin
+          pkgbuild: ${{ env.PKGBUILD_BIN }}
+          assets: |
+            ${{ env.AUR_DIR }}/.gitignore
+            ${{ env.AUR_DIR }}/desktop-plus.desktop
+            ${{ env.AUR_DIR }}/launch-app.sh
+          commit_username: ${{ secrets.AUR_USERNAME }}
+          commit_email: ${{ secrets.AUR_EMAIL }}
+          ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          commit_message:
+            'Update AUR package to version v${{ env.APP_VERSION }}'
+          ssh_keyscan_types: rsa,ecdsa,ed25519
+
+      - name: Publish AUR package desktop-plus
+        uses: KSXGitHub/github-actions-deploy-aur@v4.1.2
+        with:
+          pkgname: desktop-plus
+          pkgbuild: ${{ env.PKGBUILD }}
+          assets: |
+            ${{ env.AUR_DIR }}/.gitignore
+            ${{ env.AUR_DIR }}/desktop-plus.desktop
+            ${{ env.AUR_DIR }}/launch-app.sh
+          commit_username: ${{ secrets.AUR_USERNAME }}
+          commit_email: ${{ secrets.AUR_EMAIL }}
+          ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          commit_message:
+            'Update AUR package to version v${{ env.APP_VERSION }}'
+          ssh_keyscan_types: rsa,ecdsa,ed25519
+
+      - name: Publish AUR package desktop-plus-git
+        uses: KSXGitHub/github-actions-deploy-aur@v4.1.2
+        with:
+          pkgname: desktop-plus-git
+          pkgbuild: ${{ env.PKGBUILD_GIT }}
+          assets: |
+            ${{ env.AUR_DIR }}/.gitignore
+            ${{ env.AUR_DIR }}/desktop-plus.desktop
+            ${{ env.AUR_DIR }}/launch-app.sh
+          commit_username: ${{ secrets.AUR_USERNAME }}
+          commit_email: ${{ secrets.AUR_EMAIL }}
+          ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          commit_message:
+            'Update AUR package to version v${{ env.APP_VERSION }}'
+          ssh_keyscan_types: rsa,ecdsa,ed25519
+
+  release_update_feed:
+    name: Publish Windows update feed
+    needs: [release_github, compute_version]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: read
+    env:
+      APP_VERSION: ${{ needs.compute_version.outputs.APP_VERSION }}
+    steps:
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: './artifacts'
+          pattern: 'Windows-*'
+
+      - name: Validate RELEASES files
+        run: |
+          for arch in x64 arm64; do
+            releases="artifacts/Windows-$arch/RELEASES"
+            cat "$releases"
+            prefix="https://github.com/desktop-plus/desktop-plus/releases/download/v${APP_VERSION}/DesktopPlus-$arch-"
+            if [[ $(grep -c -- '-full\.nupkg' "$releases") -ne 1 ]]; then
+              echo "::error::$releases must list exactly one full package"
+              exit 1
+            fi
+            if ! grep -qF " $prefix" "$releases"; then
+              echo "::error::$releases doesn't point at the $arch package of v${APP_VERSION}"
+              exit 1
+            fi
+          done
+
+      - name: Install s3cmd
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y s3cmd
+
+      - name: Configure s3cmd for Cloudflare R2
+        run: |
+          cat > ~/.s3cfg <<EOF
+          [default]
+          access_key = ${{ secrets.R2_ACCESS_KEY_ID }}
+          secret_key = ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          host_base = ${{ secrets.R2_ENDPOINT }}
+          host_bucket = ${{ secrets.R2_ENDPOINT }}
+          use_https = True
+          signature_v2 = False
+          EOF
+
+      - name: Upload RELEASES files to Cloudflare R2
+        run: |
+          if [[ -z "${{ secrets.R2_BUCKET_UPDATES }}" ]]; then
+            echo "::error::The R2_BUCKET_UPDATES secret is not set"
+            exit 1
+          fi
+          for arch in x64 arm64; do
+            s3cmd put \
+              --mime-type="text/plain" \
+              --add-header="Cache-Control: max-age=300" \
+              "artifacts/Windows-$arch/RELEASES" \
+              "s3://${{ secrets.R2_BUCKET_UPDATES }}/win/$arch/RELEASES"
+          done
+
+  release_rpm:
+    name: Publish RPM package
+    needs: release_github
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: read
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: './artifacts'
+
+      - name: Install RPM package tools and s3cmd
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y createrepo-c rpm s3cmd
+
+      - name: Import GPG private key and configure RPM signing
+        run: |
+          echo "${{ secrets.GPG_PRIVATE_KEY }}" | gpg --batch --import
+          echo "pinentry-mode loopback" >> ~/.gnupg/gpg.conf
+          echo "default-key $(gpg --list-keys --with-colons | grep pub | head -n1 | cut -d: -f5)" >> ~/.gnupg/gpg.conf
+
+          # https://unix.stackexchange.com/a/329107
+          echo "allow-preset-passphrase" >> ~/.gnupg/gpg-agent.conf
+          gpg-connect-agent reloadagent /bye
+
+          echo '%_signature gpg' >> ~/.rpmmacros
+          echo '%_gpg_name ${{ secrets.GPG_KEY_NAME }}' >> ~/.rpmmacros
+          echo '%_gpgbin /usr/bin/gpg' >> ~/.rpmmacros
+
+
+          KEYGRIP=$(gpg --list-keys --with-keygrip --with-colons | awk -F: -v name="${{ secrets.GPG_KEY_NAME }}" '$1=="grp"{kg=$10} $1=="uid" && index($10,name){print kg; exit}')
+          "$(gpgconf --list-dirs libexecdir)"/gpg-preset-passphrase --passphrase "${{ secrets.GPG_KEY_PASSPHRASE }}" --preset $KEYGRIP
+
+      - name: Prepare RPM repository
+        run: |
+          mkdir dist
+          cd dist
+          mkdir Packages
+
+          # Copy and sign RPM packages
+          find ../artifacts -type f -name "*.rpm" -exec cp {} Packages/ \;
+          for rpm in Packages/*.rpm; do
+            rpmsign --addsign --rpmv4 "$rpm"
+          done
+
+          # Create and sign release
+          createrepo_c --update .
+          gpg --batch --yes --detach-sign -o repodata/repomd.xml.asc repodata/repomd.xml
+
+      - name: Configure s3cmd for Cloudflare R2
+        run: |
+          cat > ~/.s3cfg <<EOF
+          [default]
+          access_key = ${{ secrets.R2_ACCESS_KEY_ID }}
+          secret_key = ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          host_base = ${{ secrets.R2_ENDPOINT }}
+          host_bucket = ${{ secrets.R2_ENDPOINT }}
+          use_https = True
+          signature_v2 = False
+          EOF
+
+      - name: Sync RPM repo to Cloudflare R2
+        working-directory: dist
+        run: |
+          s3cmd sync --delete-removed ./ s3://${{ secrets.R2_BUCKET_RPM }}/
+
+  release_deb:
+    name: Publish DEB package
+    needs: release_github
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: read
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: './artifacts'
+
+      - name: Install Debian repo tools and s3cmd
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev apt-utils s3cmd
+
+      - name: Import GPG private key
+        run: |
+          echo "${{ secrets.GPG_PRIVATE_KEY }}" | gpg --batch --import
+          echo "pinentry-mode loopback" >> ~/.gnupg/gpg.conf
+          echo "default-key $(gpg --list-keys --with-colons | grep pub | head -n1 | cut -d: -f5)" >> ~/.gnupg/gpg.conf
+
+      - name: Prepare APT repository
+        run: |
+          mkdir dist
+          cd dist
+
+          # Copy .deb packages into pool
+          mkdir -p pool/main
+          find ../artifacts -type f -name "*.deb" -exec cp {} pool/main/ \;
+
+          # Normalize package names
+          dpkg-name pool/main/*.deb
+
+          # Generate the Packages index for each architecture
+          for arch in amd64 arm64 armhf; do
+            mkdir -p dists/stable/main/binary-$arch
+            dpkg-scanpackages --arch $arch pool/main /dev/null > dists/stable/main/binary-$arch/Packages
+            gzip -k dists/stable/main/binary-$arch/Packages
+          done
+
+          # Create the Release file
+          apt-ftparchive -o APT::FTPArchive::Release::Codename=stable release dists/stable > dists/stable/Release
+
+          # Sign release file
+          gpg --batch --yes --pinentry-mode loopback --passphrase "${{ secrets.GPG_KEY_PASSPHRASE }}" --clearsign -o dists/stable/InRelease dists/stable/Release
+          gpg --batch --yes --pinentry-mode loopback --passphrase "${{ secrets.GPG_KEY_PASSPHRASE }}" --detach-sign -o dists/stable/Release.gpg dists/stable/Release
+
+      - name: Configure s3cmd for Cloudflare R2
+        run: |
+          cat > ~/.s3cfg <<EOF
+          [default]
+          access_key = ${{ secrets.R2_ACCESS_KEY_ID }}
+          secret_key = ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          host_base = ${{ secrets.R2_ENDPOINT }}
+          host_bucket = ${{ secrets.R2_ENDPOINT }}
+          use_https = True
+          signature_v2 = False
+          EOF
+
+      - name: Sync DEB repo to Cloudflare R2
+        working-directory: dist
+        run: |
+          s3cmd sync --delete-removed ./ s3://${{ secrets.R2_BUCKET_APT }}/
+
+  release_winget:
+    name: Publish winget package
+    needs: [release_github, compute_version]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    permissions: {}
+    steps:
+      - name: Publish to winget
+        uses: vedantmgoyal9/winget-releaser@b3a5dae0047c6180023acba3f548c55fdf6b7193
+        with:
+          identifier: DesktopPlus.DesktopPlus
+          version:
+            ${{ needs.compute_version.outputs.SEMVER_COMPATIBLE_VERSION }}
+          installers-regex: '\.exe$'
+          token: ${{ secrets.WINGET_TOKEN }}
+
+  release_homebrew:
+    name: Publish Homebrew cask
+    needs: [release_github, compute_version]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: read
+    env:
+      APP_VERSION: ${{ needs.compute_version.outputs.APP_VERSION }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Download macOS artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: './artifacts'
+          pattern: 'macOS-*'
+
+      - name: Compute SHA256 checksums
+        run: |
+          SHA256_ARM64=$(sha256sum artifacts/**/*-macOS-arm64.zip | awk '{ print $1 }')
+          SHA256_X64=$(sha256sum artifacts/**/*-macOS-x64.zip | awk '{ print $1 }')
+          echo "SHA256_ARM64=$SHA256_ARM64" >> $GITHUB_ENV
+          echo "SHA256_X64=$SHA256_X64" >> $GITHUB_ENV
+
+      - name: Clone Homebrew Tap
+        uses: actions/checkout@v6
+        with:
+          repository: 'desktop-plus/homebrew-tap'
+          token: ${{ secrets.HOMEBREW_TAP_PERSONAL_ACCESS_TOKEN }}
+          path: homebrew-tap
+
+      - name: Generate Homebrew cask
+        run: |
+          mkdir -p homebrew-tap/Casks
+          sed -e "s/\[\[VERSION\]\]/${APP_VERSION}/" \
+              -e "s/\[\[SHA256_ARM64\]\]/${SHA256_ARM64}/" \
+              -e "s/\[\[SHA256_X64\]\]/${SHA256_X64}/" \
+              publish/homebrew/desktop-plus.rb > homebrew-tap/Casks/desktop-plus.rb
+
+      - name: Push to Homebrew Tap
+        working-directory: homebrew-tap
+        run: |
+          git config --global user.name "Formula Updater"
+          git config --global user.email "formula-updater@desktop-plus.org"
+          git add Casks/desktop-plus.rb
+          git commit -m "Update desktop-plus to version ${APP_VERSION}"
+          git push origin main
+
+      - name: Clone Homebrew Tap (old name)
+        uses: actions/checkout@v6
+        with:
+          repository: 'pol-rivero/homebrew-tap'
+          token: ${{ secrets.HOMEBREW_TAP_PERSONAL_ACCESS_TOKEN_OLD_NAME }}
+          path: homebrew-tap-old
+
+      - name: Generate Homebrew cask (old name)
+        run: |
+          mkdir -p homebrew-tap-old/Casks
+          sed -e "s/\[\[VERSION\]\]/${APP_VERSION}/" \
+              -e "s/\[\[SHA256_ARM64\]\]/${SHA256_ARM64}/" \
+              -e "s/\[\[SHA256_X64\]\]/${SHA256_X64}/" \
+              publish/homebrew/desktop-plus.rb > homebrew-tap-old/Casks/desktop-plus.rb
+
+      - name: Push to Homebrew Tap (old name)
+        working-directory: homebrew-tap-old
+        run: |
+          git config --global user.name "Formula Updater"
+          git config --global user.email "formula-updater@desktop-plus.org"
+          git add Casks/desktop-plus.rb
+          git commit -m "Update desktop-plus to version ${APP_VERSION}"
+          git push origin main

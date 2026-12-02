@@ -7,8 +7,14 @@ export interface IStashEntry {
   /** The name of the branch at the time the entry was created. */
   readonly branchName: string
 
+  /** The user-provided name of the entry, if any. */
+  readonly customName: string | null
+
   /** The SHA of the commit object created as a result of stashing. */
   readonly stashSha: string
+
+  /** The date when the stash entry was created. */
+  readonly createdAt: Date
 
   /** The list of files this stash touches */
   readonly files: StashedFileChanges
@@ -42,3 +48,25 @@ export type StashedFileChanges =
     }
 
 export type StashCallback = (stashEntry: IStashEntry) => Promise<void>
+
+export function entryToString(stashEntry: IStashEntry): string {
+  if (stashEntry.customName !== null) {
+    return stashEntry.customName
+  }
+  if (stashEntry.files.kind !== StashedChangesLoadStates.Loaded) {
+    return `${stashEntry.name} | Loading...`
+  }
+  if (stashEntry.files.files.length === 0) {
+    return `${stashEntry.name} | No changes`
+  }
+  const firstFileBaseName = baseName(stashEntry.files.files[0].path)
+  if (stashEntry.files.files.length === 1) {
+    return firstFileBaseName
+  }
+  return `${firstFileBaseName} + ${stashEntry.files.files.length - 1} more`
+}
+
+function baseName(filePath: string): string {
+  const separator = __WIN32__ ? '\\' : '/'
+  return filePath.split(separator).pop() || ''
+}

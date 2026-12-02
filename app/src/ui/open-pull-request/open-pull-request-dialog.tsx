@@ -16,6 +16,35 @@ import {
 import { PullRequestFilesChanged } from './pull-request-files-changed'
 import { PullRequestMergeStatus } from './pull-request-merge-status'
 import { ComputedAction } from '../../models/computed-action'
+import { BranchSortOrder } from '../../models/branch-sort-order'
+import { GitHubRepository } from '../../models/github-repository'
+import { assertNever } from '../../lib/fatal-error'
+import { getForgejoName } from '../../lib/forgejo-name'
+
+function getProviderLabel(gitHubRepository: GitHubRepository | null): string {
+  if (gitHubRepository === null) {
+    return 'GitHub'
+  }
+  switch (gitHubRepository.type) {
+    case 'github':
+      return gitHubRepository.endpoint !== getDotComAPIEndpoint()
+        ? 'GitHub Enterprise'
+        : 'GitHub'
+    case 'bitbucket':
+      return 'Bitbucket'
+    case 'gitlab':
+      return 'GitLab'
+    case 'forgejo':
+      return getForgejoName(gitHubRepository.endpoint)
+    case 'gitea':
+      return 'Gitea'
+    default:
+      assertNever(
+        gitHubRepository.type,
+        `Unknown repo type: ${gitHubRepository.type}`
+      )
+  }
+}
 
 interface IOpenPullRequestDialogProps {
   readonly repository: Repository
@@ -55,6 +84,12 @@ interface IOpenPullRequestDialogProps {
   /** Whether we should display side by side diffs. */
   readonly showSideBySideDiff: boolean
 
+  /** Whether we should display the diff minimap. */
+  readonly showDiffMinimap: boolean
+
+  /** Whether text diff lines should wrap within the viewport. */
+  readonly wrapDiffLines: boolean
+
   /** Whether we should hide whitespace in diff. */
   readonly hideWhitespaceInDiff: boolean
 
@@ -73,6 +108,8 @@ interface IOpenPullRequestDialogProps {
 
   /** Width to use for the files list pane in the files changed view */
   readonly fileListWidth: IConstrainedValue
+
+  readonly branchSortOrder: BranchSortOrder
 
   /** If the latest commit of the pull request is not local, this will contain
    * it's SHA  */
@@ -132,6 +169,7 @@ export class OpenPullRequestDialog extends React.Component<IOpenPullRequestDialo
         defaultBranch={defaultBranch}
         prBaseBranches={prBaseBranches}
         prRecentBaseBranches={prRecentBaseBranches}
+        branchSortOrder={this.props.branchSortOrder}
         commitCount={commitSHAs?.length ?? 0}
         changesetData={changesetData}
         onBranchChange={this.onBranchChange}
@@ -185,6 +223,8 @@ export class OpenPullRequestDialog extends React.Component<IOpenPullRequestDialo
         imageDiffType={imageDiffType}
         nonLocalCommitSHA={nonLocalCommitSHA}
         selectedFile={file}
+        showDiffMinimap={this.props.showDiffMinimap}
+        wrapDiffLines={this.props.wrapDiffLines}
         showSideBySideDiff={this.props.showSideBySideDiff}
         repository={repository}
         onOpenInExternalEditor={this.props.onOpenInExternalEditor}
@@ -250,13 +290,11 @@ export class OpenPullRequestDialog extends React.Component<IOpenPullRequestDialo
       this.props
     const { mergeStatus, commitSHAs } = pullRequestState
     const gitHubRepository = repository.gitHubRepository
-    const isEnterprise =
-      gitHubRepository && gitHubRepository.endpoint !== getDotComAPIEndpoint()
 
     const viewCreate = currentBranchHasPullRequest ? 'View' : ' Create'
-    const buttonTitle = `${viewCreate} pull request on GitHub${
-      isEnterprise ? ' Enterprise' : ''
-    }.`
+    const buttonTitle = `${viewCreate} pull request on ${getProviderLabel(
+      gitHubRepository
+    )}.`
 
     const okButton = (
       <>

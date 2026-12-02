@@ -208,6 +208,8 @@ describe('main-process menu', () => {
       selectedExternalEditor: null,
       askForConfirmationOnForcePush: false,
       askForConfirmationOnRepositoryRemoval: false,
+      gitHubRepositoryType: null,
+      gitHubRepositoryEndpoint: null,
     }
 
     it('provides Copilot handoff without replacing the editor command', () => {
