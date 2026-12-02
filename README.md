@@ -81,9 +81,9 @@ it, Phase 1 changed:
 ## Build and run on macOS
 
 > [!WARNING]
-> **Do not build or launch anything yet.** A stock GitHub Desktop or Desktop Plus build registers
-> GitHub Desktop's own URL schemes and can take over its links. The Pro Max source no longer does,
-> but that has not been confirmed on a running app. Task 11 adds a preflight guard to the build,
+> **Do not build or launch anything yet.** A stock Desktop Plus build registers GitHub Desktop's own
+> URL schemes and would take over its links. The Pro Max source no longer does, but that has not
+> been confirmed on a running app. Task 11 adds a preflight guard to the build,
 > start and end-to-end scripts and an isolated-launch wrapper
 > (`script/pro-max/run-isolated.sh`, with a temporary `--user-data-dir`, a fake `HOME` and
 > `XDG_CONFIG_HOME`, and the importer pointed at a fixture). Until that gate has passed, run only
@@ -128,7 +128,7 @@ it has been observed in a running app yet; Task 11 does that.
 | Updates | No auto-update, no update feed, no release-notes download. |
 | Usage data | The app still records usage statistics in a local database, but nothing is uploaded. |
 | Sign-in | Own GitHub OAuth App (see below). OAuth sign-in for Bitbucket, GitLab, Codeberg and Gitea is shown as unavailable because there are no OAuth apps registered for them; personal access token sign-in remains available. |
-| Tests | Tests never read GitHub Desktop's data folder. |
+| Tests | Unit tests use fixture profiles, and the importer does not resolve GitHub Desktop's real data folder in test launches. |
 
 ### Importing your repository list from GitHub Desktop
 
@@ -140,7 +140,8 @@ repository again. It only reads GitHub Desktop's data and never writes to it.
   then quit GitHub Desktop and choose **File > Import Repositories from GitHub Desktop…**, which
   asks for confirmation and relaunches the app to apply the import. Development, unpackaged, test
   and `--user-data-dir` launches never touch GitHub Desktop's data unless `PROMAX_IMPORT_SOURCE`
-  names a profile folder explicitly (that is how the isolated tooling and the tests use a fixture).
+  names a profile folder explicitly (that is how the tests, and the planned isolated tooling, use a
+  fixture).
 - **What is imported.** Only the repository list, together with which group each repository is in.
   It is copied as GitHub Desktop's repository database, so the pull request, issue and user caches
   stored in the same database come along.
@@ -148,9 +149,10 @@ repository again. It only reads GitHub Desktop's data and never writes to it.
   tokens and other preferences. Accounts and tokens are never touched: sign in again in Pro Max.
 - **Repeating the import.** The import replaces Pro Max's repository list and moves the previous one
   to `import-backup-<timestamp>/` inside Pro Max's own data folder. Because the new list restarts
-  repository numbering, the next launch also resets the settings Pro Max keeps per repository (pins,
-  last selected and recent repositories, snoozed repositories, push-after-commit, commit mode, tags
-  to push and commit-graph view state), so they cannot end up applied to a different repository.
+  repository numbering, the next launch also resets the settings Pro Max keeps per repository (such
+  as pins, the last selected and recent repositories, snoozed repositories, push-after-commit,
+  commit mode, tags to push and commit-graph view state), so they cannot end up applied to a
+  different repository.
   Accounts and other preferences are kept. This reset is covered by unit tests only; running it
   against a real profile is part of Task 11.
 
