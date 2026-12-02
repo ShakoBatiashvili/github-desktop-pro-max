@@ -92,20 +92,25 @@ it, Phase 1 changed:
 >
 > - `start`, `start:prod`, `build:dev`, `build:prod`, `package` and every `test:e2e*` script in
 >   `package.json` run `npm run preflight` first and stop if it fails.
-> - A launch for testing goes through `script/pro-max/run-isolated.sh <command>`: it runs the
->   preflight, then runs the command with `HOME` and `XDG_CONFIG_HOME` in a fresh temporary
->   directory and `PROMAX_IMPORT_SOURCE` pointing at a copy of the fake profile in
->   `script/pro-max/fixtures`, and removes the directory afterwards (`PROMAX_KEEP_TMP=1` keeps it).
->   It launches nothing by itself.
+> - A test launch goes through `script/pro-max/run-isolated.sh <command>`: it runs the preflight,
+>   then runs the command with `HOME` and `XDG_CONFIG_HOME` in a fresh temporary directory,
+>   `PROMAX_IMPORT_SOURCE` pointing at an empty directory there (so the launch imports nothing) and
+>   `PROMAX_ISOLATED=1`, and removes the directory afterwards (`PROMAX_KEEP_TMP=1` keeps it). It
+>   launches nothing by itself.
 > - **The temporary `HOME` does not isolate the app.** Electron ignores `$HOME`: the app's home,
 >   `~/Library/Application Support` and log folder stay the real ones; only Git, npm and other
 >   tools that read `$HOME` use the temporary one. **`--user-data-dir` is the only profile
->   isolation**, so every launch needs its own temporary `--user-data-dir` (the end-to-end fixtures
->   set one). `npm start` and `npm run start:prod` pass none: even inside the wrapper they would use
->   the real `~/Library/Application Support/GitHub Desktop Pro Max-dev` (or `GitHub Desktop Pro Max`).
-> - The fake profile is a placeholder that Chromium cannot open: a launch into an empty
->   `--user-data-dir` that keeps the wrapper's default `PROMAX_IMPORT_SOURCE` imports it and shows a
->   blank window. Set `PROMAX_IMPORT_SOURCE` to an empty directory of your own for such a launch.
+>   isolation**, so a test launch passes its own temporary `--user-data-dir` (the end-to-end
+>   fixtures do). With `PROMAX_ISOLATED=1` the app refuses to start without one: it prints why and
+>   exits before it touches anything. `npm start` and `npm run start:prod` pass none, so they do not
+>   run under the wrapper.
+> - **Outside the wrapper,** `npm start` runs the development build with Pro Max's own real
+>   development profile, `~/Library/Application Support/GitHub Desktop Pro Max-dev`. A development
+>   build never imports from, or offers to import, GitHub Desktop's data folder unless
+>   `PROMAX_IMPORT_SOURCE` is set. `npm run start:prod` runs the production build like the
+>   installed app: its own `~/Library/Application Support/GitHub Desktop Pro Max`, and at its first
+>   launch the one-time import that reads GitHub Desktop's data folder (see
+>   [Importing your repository list](#importing-your-repository-list-from-github-desktop)).
 > - `script/pro-max/verify-coexistence.sh` checks the result against the real machine (URL scheme
 >   registrations, net-log, keychain item attributes, running processes, and the metadata of GitHub
 >   Desktop's profile while it is closed). It reads only, and it must be run from your own shell.
@@ -131,19 +136,24 @@ OAuth credential belonging to GitHub Desktop or Desktop Plus. It only reads file
 
 These commands exist in `package.json`, each guarded by the preflight. `build:dev` and
 `build:prod` have been run (outside the wrapper, which hides the Electron download cache);
-`start`, `start:prod` and `package` have not. Every launch goes through
-`script/pro-max/run-isolated.sh` with its own `--user-data-dir` (see the warning above):
+`start`, `start:prod` and `package` have not. Test launches go through
+`script/pro-max/run-isolated.sh` with their own `--user-data-dir`; `start` and `start:prod` are
+for use outside it (see the warning above):
 
 1. **Development:** `npm ci`, then `npm run build:dev` (webpack plus `script/build.ts`, into `out/`
    and `dist/`), then `npm start` (launches the built development app and compiles renderer
    changes in the background; it stops with "Run `npm run build:dev`" if there is no build). Run
-   `build:dev` again after changing main-process code.
+   `build:dev` again after changing main-process code. The development app keeps its data in its
+   own `~/Library/Application Support/GitHub Desktop Pro Max-dev` and leaves GitHub Desktop's
+   alone, so this needs no wrapper.
 2. **Production:** `npm run build:prod`, then `npm run start:prod` to launch it, or
    `npm run package` to zip the built app into `dist/`.
 3. **End-to-end tests:** `npm run test:e2e` builds a packaged production app and launches it
-   (`test:e2e:unpackaged` skips packaging; `PROMAX_E2E_NET_LOG=<file>` writes a net-log). They
-   currently stop before the first test: with the fixtures' `recordVideo` option, Playwright 1.65
-   with Electron 44 never finishes `tracing.start`. Without `recordVideo` the three tests pass.
+   (`test:e2e:unpackaged` skips packaging). Run them through the wrapper, for example
+   `script/pro-max/run-isolated.sh npm run test:e2e:run:unpackaged` after a build.
+   `PROMAX_E2E_NET_LOG=<file>` writes a net-log; `PROMAX_E2E_VIDEO=1` records videos, which is
+   off by default because, with Playwright 1.65 and Electron 44, recording kept the tests from
+   starting.
 
 A production build is named
 `GitHub Desktop Pro Max`; a development build is named `GitHub Desktop Pro Max-dev` and has its own
@@ -155,11 +165,12 @@ Updating is manual: pull and rebuild. There is no auto-update.
 
 ## Coexisting with GitHub Desktop
 
-Everything below is set in the source and covered by unit tests and the preflight scan. The
-isolated test launches of Task 11 confirmed the bundle identity and URL schemes in the built
-`Info.plist`, the user agent token `GitHubDesktopProMax/<version>`, and that GitHub Desktop's URL
-scheme registrations and keychain items did not change. Sign-in, the keychain names in use and a
-packaged launch have not been observed yet.
+Everything below is set in the source and covered by unit tests and the preflight scan. In
+Task 11, reading the built bundle's `Info.plist` (without launching it) confirmed the identity and
+the two URL schemes. The user agent token `GitHubDesktopProMax/<version>` was seen in unpackaged
+test launches only, and across those launches GitHub Desktop's URL scheme registrations and
+keychain items did not change. Sign-in, the keychain names in use and a packaged launch have not
+been observed yet.
 
 | Concern | How Pro Max keeps its own |
 | --- | --- |
@@ -170,7 +181,7 @@ packaged launch have not been observed yet.
 | Updates | No auto-update, no update feed, no release-notes download. |
 | Usage data | The app still records usage statistics in a local database, but nothing is uploaded. |
 | Sign-in | Own GitHub OAuth App (see below). OAuth sign-in for Bitbucket, GitLab, Codeberg and Gitea is shown as unavailable because there are no OAuth apps registered for them; personal access token sign-in remains available. |
-| Tests | Unit tests use fixture profiles, and the importer does not resolve GitHub Desktop's real data folder in test launches. |
+| Tests | Unit tests use fixture profiles, and the importer does not resolve GitHub Desktop's real data folder in test launches or development builds. Under `script/pro-max/run-isolated.sh` the app refuses to start without its own `--user-data-dir`. |
 
 ### Importing your repository list from GitHub Desktop
 
@@ -181,9 +192,10 @@ confirmation answered by the test, the skip of a profile that has data, the back
 per-repository reset); the relaunch, the other dialogs and reading a real GitHub Desktop profile
 have not been observed yet.
 
-- **Automatic import at the first launch.** From GitHub Desktop's real data folder, only the
-  installed (packaged) app does this, and only when it was not started with `--user-data-dir`.
-  With an explicit `PROMAX_IMPORT_SOURCE`, any launch does it, `--user-data-dir` included. It
+- **Automatic import at the first launch.** From GitHub Desktop's real data folder, only a
+  packaged **production** build does this (the installed app, or `npm run start:prod`), and only
+  when it was not started with `--user-data-dir`. With an explicit `PROMAX_IMPORT_SOURCE`, any
+  launch does it, `--user-data-dir` included. It
   happens at most once per profile, before any window opens, and it fills an **empty** profile
   only: if Pro Max already has a repository database, the import is skipped, the skip is recorded
   and nothing is replaced.
@@ -200,16 +212,16 @@ have not been observed yet.
   `import-backup-<timestamp>/` inside Pro Max's own data folder; there is no restore command,
   the backup is a raw copy of the database folder. If GitHub Desktop is running again when Pro Max
   relaunches, the import is cancelled with a notice and nothing changes; a failed import shows a
-  notice. Outside the installed app, without `PROMAX_IMPORT_SOURCE`, the menu item reports that
-  there is nothing to import from.
-- **Development, unpackaged, test and `--user-data-dir` launches** never use GitHub Desktop's real
-  data folder unless `PROMAX_IMPORT_SOURCE` names a profile folder explicitly (that is how the
-  unit tests and `script/pro-max/run-isolated.sh` use a fixture, and the end-to-end tests an empty
-  folder). A `PROMAX_IMPORT_SOURCE` that is the
-  real GitHub Desktop profile in any spelling (different letter case, a symlink) counts as the real
-  profile, so GitHub Desktop must be closed for it. A fixture elsewhere is imported even while
-  GitHub Desktop is open, but it must not overlap the app's own user-data folder: the importer
-  refuses to import between overlapping folders.
+  notice. Outside a packaged production build, without `PROMAX_IMPORT_SOURCE`, the menu item
+  reports that there is nothing to import from.
+- **Development builds (`npm start` included) and unpackaged, test and `--user-data-dir`
+  launches** never use GitHub Desktop's real data folder, neither at the first launch nor from the
+  menu, unless `PROMAX_IMPORT_SOURCE` names a profile folder explicitly (the unit tests use a
+  fixture there; `script/pro-max/run-isolated.sh` and the end-to-end tests use an empty folder). A
+  `PROMAX_IMPORT_SOURCE` that is the real GitHub Desktop profile in any spelling (different letter
+  case, a symlink) counts as the real profile, so GitHub Desktop must be closed for it. A fixture
+  elsewhere is imported even while GitHub Desktop is open, but it must not overlap the app's own
+  user-data folder: the importer refuses to import between overlapping folders.
 - **What is imported.** Only the repository list, together with which group each repository is in.
   It is copied as GitHub Desktop's repository database folder, so the pull request, issue and user
   caches and the local statistics stored in the same database come along.
