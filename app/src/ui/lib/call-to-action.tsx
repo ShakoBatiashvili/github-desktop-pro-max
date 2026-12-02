@@ -11,6 +11,9 @@ interface ICallToActionProps {
 
   /** The function to call when the user clicks the action button. */
   readonly onAction: () => void
+
+  /** Whether the action button is disabled. */
+  readonly disabled?: boolean
 }
 
 /**
@@ -27,7 +30,11 @@ export class CallToAction extends React.Component<ICallToActionProps, {}> {
     return (
       <Row className="call-to-action">
         {this.props.children}
-        <Button className={className} onClick={this.onClick}>
+        <Button
+          className={className}
+          onClick={this.onClick}
+          disabled={this.props.disabled}
+        >
           {this.props.actionTitle}
         </Button>
       </Row>

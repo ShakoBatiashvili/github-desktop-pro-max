@@ -28,6 +28,10 @@ import {
   getGiteaOAuthAuthorizationURL,
   GiteaApiPath,
   GiteaRequiredScopes,
+  GitLabCloudURL,
+  CodebergCloudURL,
+  GiteaCloudURL,
+  isThirdPartyOAuthAvailable,
 } from '../../lib/api'
 
 import { APIError } from '../http'
@@ -38,6 +42,7 @@ import { shell } from '../app-shell'
 import noop from 'lodash/noop'
 import { AccountsStore } from './accounts-store'
 import { RepoType } from '../../models/github-repository'
+import { isRegisteredApiType } from '../endpoint-api-type-registry'
 import { isGHES } from '../endpoint-capabilities'
 import { exchangeOAuthToken, IOAuthToken } from '../oauth-token'
 import { exchangeThirdPartyOAuthToken } from '../third-party-oauth-token'
@@ -369,6 +374,52 @@ function apiTypeToOAuthProvider(apiType: AccountAPIType): OAuthProvider {
   }
 }
 
+/**
+ * Why browser (OAuth) sign-in can't be used for the given provider, or null
+ * when it can.
+ *
+ * GitHub Desktop Pro Max only has an OAuth App for GitHub. Bitbucket, GitLab,
+ * Codeberg and Gitea OAuth are unavailable unless the build was configured with
+ * credentials for them. Signing in with a personal access token is a separate
+ * flow that keeps working for GitLab, Forgejo and Gitea.
+ */
+export function getOAuthUnavailableMessage(
+  apiType: AccountAPIType
+): string | null {
+  if (!isRegisteredApiType(apiType) || isThirdPartyOAuthAvailable(apiType)) {
+    return null
+  }
+
+  switch (apiType) {
+    case 'bitbucket':
+      return "Signing in to Bitbucket isn't available in GitHub Desktop Pro Max."
+    case 'gitlab':
+      return selfHostedAlternative(apiType, 'GitLab', GitLabCloudURL)
+    case 'forgejo':
+      return selfHostedAlternative(apiType, 'Codeberg', CodebergCloudURL)
+    case 'gitea':
+      return selfHostedAlternative(apiType, 'Gitea', GiteaCloudURL)
+    default:
+      return assertNever(apiType, `Unknown API type ${apiType}`)
+  }
+}
+
+function selfHostedAlternative(
+  apiType: SelfHostedApiType,
+  cloudName: string,
+  cloudURL: string
+) {
+  // Matches the label of the item in Settings > Accounts > Add account.
+  const menuItem = `${
+    __DARWIN__ ? 'Self-Hosted' : 'Self-hosted'
+  } ${friendlySelfHostedName(apiType)}`
+  return (
+    `Signing in to ${cloudName} with OAuth isn't available in GitHub Desktop Pro Max. ` +
+    `Choose Add account, then ${menuItem}, in Settings and sign in with a ` +
+    `personal access token instead, entering ${cloudURL} as the address.`
+  )
+}
+
 export type SignInResult =
   | { kind: 'success'; account: Account }
   | { kind: 'cancelled' }
@@ -500,6 +551,18 @@ export class SignInStore extends TypedBaseStore<SignInState | null> {
       return fatalError(
         `Sign in step '${stepText}' not compatible with browser authentication`
       )
+    }
+
+    // Don't open a browser for a provider that has no OAuth app to send the
+    // user to.
+    const unavailable = getOAuthUnavailableMessage(currentState.apiType)
+    if (unavailable !== null) {
+      this.setState({
+        ...currentState,
+        loading: false,
+        error: new Error(unavailable),
+      })
+      return
     }
 
     const authenticatingState = { ...currentState, loading: true }

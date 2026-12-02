@@ -9,6 +9,7 @@ import {
 } from '../../lib/stores'
 import {
   friendlySelfHostedName,
+  getOAuthUnavailableMessage,
   getSelfHostedTokenSettingsURL,
   isSelfHostedApiType,
   SelfHostedApiType,
@@ -103,7 +104,10 @@ export class SignIn extends React.Component<ISignInProps, ISignInState> {
         this.props.dispatcher.setSignInEndpoint(this.state.endpoint)
         break
       case SignInStep.Authentication:
-        this.props.dispatcher.requestBrowserAuthentication()
+        // The unavailable message is already on screen; don't ask again.
+        if (getOAuthUnavailableMessage(state.apiType) === null) {
+          this.props.dispatcher.requestBrowserAuthentication()
+        }
         break
       case SignInStep.TokenEntry:
         this.props.dispatcher.setSignInToken(this.state.token)
@@ -144,6 +148,8 @@ export class SignIn extends React.Component<ISignInProps, ISignInState> {
         primaryButtonText = 'Continue'
         break
       case SignInStep.Authentication:
+        // Nothing to continue to when the provider has no OAuth app.
+        disableSubmit = getOAuthUnavailableMessage(state.apiType) !== null
         primaryButtonText = continueWithBrowserLabel
         break
       case SignInStep.TokenEntry:
@@ -229,6 +235,15 @@ export class SignIn extends React.Component<ISignInProps, ISignInState> {
   }
 
   private renderAuthenticationStep(state: IAuthenticationState) {
+    const unavailable = getOAuthUnavailableMessage(state.apiType)
+    if (unavailable !== null) {
+      return (
+        <DialogContent>
+          <p>{unavailable}</p>
+        </DialogContent>
+      )
+    }
+
     if (state.isUnrecognizedEnterpriseServer) {
       return (
         <DialogContent>
