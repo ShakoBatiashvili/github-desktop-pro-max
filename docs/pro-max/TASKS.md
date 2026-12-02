@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Platform: macOS, Apple Silicon only. Node `24.22.2` (`.node-version`).
-- Display name `GitHub Desktop Pro Max`; npm/app package name `github-desktop-pro-max`; bundle ID `com.shakobatiashvili.GitHubDesktopProMax`; CLI shim and executable name `github-desktop-pro-max`.
+- Display name `GitHub Desktop Pro Max`; npm/app package name `github-desktop-pro-max`; bundle ID `com.shakobatiashvili.GitHubDesktopProMax`; CLI shim `github-desktop-pro-max-cli`; macOS executable named after the product (`GitHub Desktop Pro Max`, changed in Task 11 so the Dock shows the product name).
 - URL schemes: exactly `x-github-desktop-pro-max-client` and `x-github-desktop-pro-max-auth` (one auth scheme for dev and production builds). OAuth callback is `x-github-desktop-pro-max-auth://oauth`.
 - Keychain service prefix `GitHub Desktop Pro Max` (dev builds: `GitHub Desktop Pro Max Dev`).
 - **Forbidden strings** anywhere in tracked source outside `docs/`, `NOTICE.md`, `README.md`, `LICENSE*` and the preflight allowlist: `x-github-client`, `github-mac`, `x-github-desktop-auth`, `x-github-desktop-dev-auth`, `com.github.GitHubClient`, `central.github.com`, `desktop-plus.org`, `org.desktop-plus`, `GitHub Desktop Plus`, `Desktop Plus`, `desktop-plus`, `pol-rivero`.
