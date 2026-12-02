@@ -20,6 +20,7 @@ import { buildDefaultMenu, getAllMenuItems } from './menu'
 import { shellNeedsPatching, updateEnvironmentForProcess } from '../lib/shell'
 import { parseAppURL } from '../lib/parse-app-url'
 import { AllProtocols } from '../lib/pro-max/protocols'
+import { withProductToken } from '../lib/pro-max/user-agent'
 import { fatalError } from '../lib/fatal-error'
 
 import { log as writeLog } from './log'
@@ -73,10 +74,11 @@ if (__LINUX__) {
   app.commandLine.appendSwitch('use-system-ca')
 }
 
-// Electron's default user agent already carries this app's product token
-// (`GitHubDesktopProMax/<version>`, derived from the product name). Keep it as
-// is rather than rewriting it to look like GitHub Desktop, so every request
-// names this app, in line with getUserAgent() in lib/http.ts.
+// Every request names this app, in line with getUserAgent() in lib/http.ts.
+// Electron's default token comes from the app name, so it is
+// `GitHubDesktopProMax-dev` in a development build and missing altogether when
+// the app runs unpackaged (as the first isolated launch showed); set it.
+app.userAgentFallback = withProductToken(app.userAgentFallback, __APP_VERSION__)
 
 const windows = new Map<number, AppWindow>()
 let lastFocusedWindowId: number | null = null
