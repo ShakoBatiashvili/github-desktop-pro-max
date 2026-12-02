@@ -254,6 +254,9 @@
     body.appendChild(panesEl);
 
     function say(msg) { if (statusEl) statusEl.textContent = msg; }
+    // "a", "a and b", "a, b and c"
+    function andList(a) { return a.length < 3 ? a.join(' and ') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]; }
+    var pollTimer = null;
     function repoIndex(id) { for (var i = 0; i < REPOS.length; i++) if (REPOS[i].id === id) return i; return -1; }
     function frSpace() { return Math.max(0, panesEl.clientWidth - SPLITTER * (state.panes.length - 1)); }
     function maxPanes() {
@@ -496,7 +499,7 @@
         if (state.active >= state.panes.length) state.active = state.panes.length - 1;
         normalize();
         renderPanes();
-        say('Not enough room at this width: ' + moved.join(' and ') + ' moved to a background tab until the window is wider.');
+        say('Not enough room at this width: ' + andList(moved) + (moved.length === 1 ? ' moved to a background tab' : ' moved to background tabs') + ' until the window is wider.');
       } else if (state.parked.length && state.panes.length < max) {
         var restored = [];
         while (state.parked.length && state.panes.length < max) {
@@ -508,7 +511,7 @@
         }
         normalize();
         renderPanes();
-        if (restored.length) say('There is room again: ' + restored.join(' and ') + (restored.length === 1 ? ' is back in its own pane.' : ' are back in their own panes.'));
+        if (restored.length) say('There is room again: ' + andList(restored) + (restored.length === 1 ? ' is back in its own pane.' : ' are back in their own panes.'));
       } else {
         normalize();
         applyWidths();
@@ -519,6 +522,7 @@
     /* Simulated edits */
     function simulate() {
       if (state.edited) {
+        if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
         state = freshState();
         if (maxPanes() < 2) { state.panes = ['storefront']; state.widths = [1]; state.parked = ['billing']; }
         editBtn.innerHTML = icon('g-edit') + '<span class="edit-label">Simulate edits</span>';
@@ -543,13 +547,14 @@
       });
       renderPanes();
       editBtn.innerHTML = icon('g-reset') + '<span class="edit-label">Reset the demo</span>';
-      var msg = 'Saved one file in every repository. ' + now.join(' and ') + (now.length === 1 ? ' is' : ' are') + ' shown in a pane, so updated at once.';
+      var msg = 'Saved one file in every repository. ' + andList(now) + (now.length === 1 ? ' is' : ' are') + ' shown in a pane, so updated at once.';
       if (later.length) {
-        msg += ' ' + later.map(function (r) { return r.name; }).join(' and ') + ' will update at the next background check (about every 60 seconds in the app, 2 seconds here).';
+        msg += ' ' + andList(later.map(function (r) { return r.name; })) + ' will update at the next background check (about every 60 seconds in the app, 2 seconds here).';
       }
       say(msg);
       if (!later.length) return;
-      setTimeout(function () {
+      pollTimer = setTimeout(function () {
+        pollTimer = null;
         var updated = [];
         later.forEach(function (r) {
           if (!r.polling) return; // opened in the meantime: already refreshed
@@ -560,11 +565,19 @@
         });
         if (!updated.length) return;
         updateTabs();
-        say('Background check done: ' + updated.join(' and ') + ' now ' + (updated.length === 1 ? 'shows' : 'show') + ' the new change on its tab.');
+        say('Background check done: ' + andList(updated) + ' now ' + (updated.length === 1 ? 'shows the new change on its tab.' : 'show the new change on their tabs.'));
       }, POLL_MS);
     }
 
     /* Events */
+    // A status message belongs to the action that caused it: the next action in the mock clears it first.
+    function clearStatus(e) {
+      if (e.type === 'keydown' && /^(Tab|Shift|Control|Meta|Alt|CapsLock)$/.test(e.key)) return;
+      say('');
+    }
+    mock.addEventListener('pointerdown', clearStatus, true);
+    mock.addEventListener('keydown', clearStatus, true);
+
     toolbar.addEventListener('click', function (e) {
       var b = e.target.closest('button');
       if (!b) return;

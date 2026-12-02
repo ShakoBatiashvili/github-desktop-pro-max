@@ -337,7 +337,7 @@ main:focus { outline: none; }
 .art-head { display: block; height: 24px; background: var(--pc-head); flex: none; }
 .art-pane-a .art-head { background: var(--pa-head); }
 .art-pane-b .art-head { background: var(--pb-head); }
-.art-pane .ln { display: block; height: 7px; margin: 0 12px; border-radius: 4px; background: var(--line); }
+.art-pane .ln { display: block; height: 7px; margin: 0 12px; max-width: calc(100% - 24px); border-radius: 4px; background: var(--line); }
 .art-pane .ln.add { background: rgb(60 203 154 / .8); }
 .art-pane .ln.del { background: rgb(255 122 122 / .8); }
 .w40 { width: 40%; } .w45 { width: 45%; } .w50 { width: 50%; } .w55 { width: 55%; } .w60 { width: 60%; } .w65 { width: 65%; }
@@ -485,7 +485,9 @@ button.mtab { cursor: pointer; }
 .pane-head { display: flex; align-items: center; gap: 8px; height: 42px; flex: none; padding: 0 6px 0 12px; background: var(--surface-2); border-bottom: 1px solid var(--line-soft); }
 .pane.is-active .pane-head { background: var(--accent-soft); }
 .pane-repo { flex: 0 1 auto; min-width: 0; font-weight: 750; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pane-branch { flex: 1 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 4px; color: var(--ink-3); font-weight: 500; overflow: hidden; }
+/* The branch gives up its width long before the repository name does. */
+.pane-branch { flex: 1 1000 auto; min-width: 0; display: inline-flex; align-items: center; gap: 4px; color: var(--ink-3); font-weight: 500; overflow: hidden; white-space: nowrap; }
+.pane-branch .icon { flex: none; }
 .pane-branch .icon { width: 14px; height: 14px; }
 .pane-branch-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pane-live { flex: none; display: inline-flex; align-items: center; gap: 5px; padding-right: 6px; font-size: .75rem; font-weight: 650; color: var(--done); }
