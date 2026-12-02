@@ -623,7 +623,7 @@ cmd_together_snapshot() {
   info "(d) looking for the real GitHub Desktop among the running processes"
   if [ "$(real_app_state)" != "running" ]; then
     echo "skipped: GitHub Desktop is not running" >"$dir/together.skipped"
-    skip "(d) GitHub Desktop is not running, so there is nothing to run Pro Max together with; this check was not made"
+    skip "(d) GitHub Desktop is not running (or the process list could not be read), so there is nothing to run Pro Max together with; this check was not made"
     return
   fi
   real_app_process_lines >"$dir/together.before.txt"
@@ -656,7 +656,9 @@ cmd_together_compare() {
       case "$cmdline" in
         *verify-coexistence*) continue ;;
       esac
-      [ -n "$cmdline" ] && count=$((count + 1))
+      if [ -n "$cmdline" ]; then
+        count=$((count + 1))
+      fi
     done
     if [ "$count" -gt 0 ]; then
       pass "(d) $count Pro Max process(es) matching \"$pattern\" are running next to GitHub Desktop"
