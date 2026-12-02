@@ -1,0 +1,416 @@
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GitHub Desktop Pro Max: repository tabs and split panes (unofficial fork, in development)</title>
+<meta name="description" content="An unofficial fork of GitHub Desktop for macOS on Apple Silicon, in development. It is planned to add repository tabs, one to three resizable split panes and multiple windows. No download: build it from source.">
+<link rel="canonical" href="https://shakobatiashvili.github.io/github-desktop-pro-max/">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#F5F6FC">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0A0C1F">
+<meta name="referrer" content="no-referrer">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="GitHub Desktop Pro Max">
+<meta property="og:title" content="GitHub Desktop Pro Max: several repositories, one window">
+<meta property="og:description" content="An unofficial fork of GitHub Desktop, in development, planned to add repository tabs, one to three split panes and multiple windows. macOS on Apple Silicon, build from source.">
+<meta property="og:url" content="https://shakobatiashvili.github.io/github-desktop-pro-max/">
+<meta property="og:image" content="https://shakobatiashvili.github.io/github-desktop-pro-max/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The Pro Max icon, three overlapping panes, next to the words: Several repositories, one window. Unofficial fork, in development.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="GitHub Desktop Pro Max: several repositories, one window">
+<meta name="twitter:description" content="An unofficial fork of GitHub Desktop, in development, planned to add repository tabs and split panes. Build from source.">
+<meta name="twitter:image" content="https://shakobatiashvili.github.io/github-desktop-pro-max/assets/og.png">
+<meta name="twitter:image:alt" content="The Pro Max icon, three overlapping panes, next to the words: Several repositories, one window.">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/site.css">
+<script>(function(){var d=document.documentElement;d.className=d.className.replace(/\bno-js\b/,'js');try{var t=localStorage.getItem('promax-theme');if(t==='light'||t==='dark'){d.setAttribute('data-theme',t)}}catch(e){}})();</script>
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<svg class="sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="g-tabs" viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="12" rx="2.5"/><path d="M3.5 8V6.5A2 2 0 0 1 5.5 4.5h3A2 2 0 0 1 10.5 6.5V8M11.5 8V7a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 17.5 7v1"/></symbol>
+  <symbol id="g-columns" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16M15 4v16"/></symbol>
+  <symbol id="g-windows" viewBox="0 0 24 24"><rect x="3" y="8" width="13" height="11" rx="2"/><path d="M8 8V6a1.5 1.5 0 0 1 1.5-1.5h10A1.5 1.5 0 0 1 21 6v8a1.5 1.5 0 0 1-1.5 1.5H16"/></symbol>
+  <symbol id="g-live" viewBox="0 0 24 24"><path d="M19.5 10.5A8 8 0 0 0 5.6 7.2L4 9"/><path d="M4 4.5V9h4.5"/><path d="M4.5 13.5a8 8 0 0 0 13.9 3.3L20 15"/><path d="M20 19.5V15h-4.5"/></symbol>
+  <symbol id="g-merge" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="12" r="2"/><path d="M6 7v10M6 8.5c0 2.5 2 3.5 5 3.5h5"/></symbol>
+  <symbol id="g-side" viewBox="0 0 24 24"><rect x="2.5" y="5.5" width="8.5" height="13" rx="2"/><rect x="13" y="5.5" width="8.5" height="13" rx="2"/></symbol>
+  <symbol id="g-import" viewBox="0 0 24 24"><path d="M12 3.5v10.5M7.5 9.5 12 14l4.5-4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
+  <symbol id="g-noupload" viewBox="0 0 24 24"><path d="M7.5 18.5h9.5a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7.1 9.1a4.75 4.75 0 0 0 .4 9.4Z"/><path d="M4 4l16 16"/></symbol>
+  <symbol id="g-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="g-planned" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5" stroke-dasharray="3 2.9"/></symbol>
+  <symbol id="g-branch" viewBox="0 0 24 24"><circle cx="7" cy="5.5" r="2"/><circle cx="7" cy="18.5" r="2"/><circle cx="17" cy="7.5" r="2"/><path d="M7 7.5v9M17 9.5v.5a4 4 0 0 1-4 4H9.5a2.5 2.5 0 0 0-2.5 2.5"/></symbol>
+  <symbol id="g-folder" viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5Z"/></symbol>
+  <symbol id="g-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2.5"/><path d="M15.5 8.5V6.5A2.5 2.5 0 0 0 13 4H6.5A2.5 2.5 0 0 0 4 6.5V13a2.5 2.5 0 0 0 2.5 2.5h2"/></symbol>
+  <symbol id="g-code" viewBox="0 0 24 24"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/></symbol>
+  <symbol id="g-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></symbol>
+  <symbol id="g-moon" viewBox="0 0 24 24"><path d="M19.5 14.5A8 8 0 1 1 9.5 4.5a6.5 6.5 0 0 0 10 10Z"/></symbol>
+  <symbol id="g-auto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16Z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="g-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+  <symbol id="g-x" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
+  <symbol id="g-split" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M11 4v16M14.5 12h4M16.5 10v4"/></symbol>
+  <symbol id="g-edit" viewBox="0 0 24 24"><path d="M4 20h4l10.5-10.5a2.12 2.12 0 0 0-3-3L5 17Z"/><path d="m13.5 8.5 2 2"/></symbol>
+  <symbol id="g-reset" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9"/><path d="M4.5 4.5V9H9"/></symbol>
+</svg>
+
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="nav" id="top">
+  <div class="nav-inner container">
+    <a class="brand" href="#top" aria-label="GitHub Desktop Pro Max, back to top">
+      <img src="assets/favicon.svg" width="30" height="30" alt="">
+      <span class="brand-text"><span class="brand-pre">GitHub Desktop</span> <span class="brand-name">Pro Max</span></span>
+    </a>
+    <button class="nav-menu-btn js-only" type="button" aria-expanded="false" aria-controls="nav-links">
+      <svg class="icon" aria-hidden="true"><use href="#g-menu"/></svg><span>Menu</span>
+    </button>
+    <nav class="nav-links" id="nav-links" aria-label="Sections">
+      <ul>
+        <li><a href="#features">Features</a></li>
+        <li><a href="#demo">Demo</a></li>
+        <li><a href="#roadmap">Roadmap</a></li>
+        <li><a href="#build">Build</a></li>
+        <li><a href="#faq">FAQ</a></li>
+      </ul>
+    </nav>
+    <div class="nav-actions">
+      <button class="theme-btn js-only" type="button" data-theme-btn aria-label="Colour theme: automatic. Switch to light.">
+        <svg class="icon icon-auto" aria-hidden="true"><use href="#g-auto"/></svg>
+        <svg class="icon icon-sun" aria-hidden="true"><use href="#g-sun"/></svg>
+        <svg class="icon icon-moon" aria-hidden="true"><use href="#g-moon"/></svg>
+      </button>
+      <a class="btn btn-quiet btn-sm" href="https://github.com/ShakoBatiashvili/github-desktop-pro-max">
+        <svg class="icon" aria-hidden="true"><use href="#g-code"/></svg><span>Source</span>
+      </a>
+    </div>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="container hero-grid">
+      <div class="hero-copy">
+        <p class="chip chip-status"><span class="chip-dot" aria-hidden="true"></span>In development - unofficial fork</p>
+        <h1 id="hero-title">Several repositories, one window.</h1>
+        <p class="lead">A personal fork of GitHub Desktop, being built to add repository tabs, one to three resizable split panes and multiple windows, so the repositories you work in can sit side by side. For macOS on Apple Silicon.</p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="#demo">Try the demo</a>
+          <a class="btn btn-secondary" href="#build">Build from source</a>
+        </div>
+        <p class="hero-note">Nothing to install yet: tabs and split panes are planned, not built. The <a href="#roadmap">roadmap</a> shows where things stand.</p>
+      </div>
+      <div class="hero-art" aria-hidden="true">
+        <div class="art-window">
+          <div class="art-bar"><span class="art-lights"><i></i><i></i><i></i></span><span class="art-tabs"><b class="is-on"></b><b></b><b></b><b></b></span></div>
+          <div class="art-panes">
+            <div class="art-pane art-pane-a"><span class="art-head"></span><span class="ln w90"></span><span class="ln w70 add"></span><span class="ln w55 del"></span><span class="ln w80"></span><span class="ln w60"></span><span class="ln w75 add"></span><span class="ln w40"></span></div>
+            <div class="art-pane art-pane-b"><span class="art-head"></span><span class="ln w75"></span><span class="ln w90"></span><span class="ln w50 del"></span><span class="ln w65 add"></span><span class="ln w85"></span><span class="ln w45"></span><span class="ln w70"></span></div>
+            <div class="art-pane art-pane-c"><span class="art-head"></span><span class="ln w85"></span><span class="ln w70 add"></span><span class="ln w60 add"></span><span class="ln w45 del"></span><span class="ln w90"></span><span class="ln w55"></span><span class="ln w80"></span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="features" aria-labelledby="features-title">
+    <div class="container">
+      <div class="section-head">
+        <h2 id="features-title">What Pro Max adds</h2>
+        <p class="lead">Eight things the fork adds or will add. Each one says how far it has got, taken from the project's progress log.</p>
+      </div>
+      <dl class="legend">
+        <div><dt><span class="status status-done"><svg class="icon" aria-hidden="true"><use href="#g-check"/></svg>Done</span></dt><dd>In the fork's code and checked as the card says. Not a finished app.</dd></div>
+        <div><dt><span class="status status-planned"><svg class="icon" aria-hidden="true"><use href="#g-planned"/></svg>Planned</span></dt><dd>Designed, not built yet.</dd></div>
+      </dl>
+
+      <ul class="features" role="list">
+        <li class="feature feature-wide">
+          <div class="feature-art art-tabstrip" aria-hidden="true"><span class="ft is-on"><i></i>web</span><span class="ft"><i></i>api</span><span class="ft"><i></i>tokens</span><span class="ft"><i></i>infra</span></div>
+          <div class="feature-top"><svg class="glyph" aria-hidden="true"><use href="#g-tabs"/></svg><p class="feature-status"><span class="status status-planned">Planned</span><span class="phase">Phase 2</span></p></div>
+          <h3>Repository tabs</h3>
+          <p>One tab per repository in each window. Opening a repository that already has a tab takes you to that tab instead of opening it twice.</p>
+        </li>
+        <li class="feature feature-wide">
+          <div class="feature-art art-split" aria-hidden="true"><span></span><i></i><span></span><i></i><span></span></div>
+          <div class="feature-top"><svg class="glyph" aria-hidden="true"><use href="#g-columns"/></svg><p class="feature-status"><span class="status status-planned">Planned</span><span class="phase">Phase 2</span></p></div>
+          <h3>One to three split panes</h3>
+          <p>Put up to three repositories side by side and drag the dividers to resize them. The layout is meant to be remembered between launches.</p>
+        </li>
+        <li class="feature">
+          <div class="feature-top"><svg class="glyph" aria-hidden="true"><use href="#g-live"/></svg><p class="feature-status"><span class="status status-planned">Planned</span><span class="phase">Phase 2</span></p></div>
+          <h3>Live panes, quiet background</h3>
+          <p>Visible panes watch their working tree and refresh shortly after you save. Background tabs check about once a minute and refresh fully when you open them.</p>
+        </li>
+        <li class="feature">
+          <div class="feature-top"><svg class="glyph" aria-hidden="true"><use href="#g-windows"/></svg><p class="feature-status"><span class="status status-planned">Planned</span><span class="phase">Phase 3</span></p></div>
+          <h3>Multiple windows</h3>
+          <p>Open a repository in another window, or move a tab to a new one. Desktop Plus's multi-window code is already merged; working with tabs across windows is the Phase 3 work.</p>
+        </li>
+        <li class="feature">
+          <div class="feature-top"><svg class="glyph" aria-hidden="true"><use href="#g-merge"/></svg><p class="feature-status"><span class="status status-done"><svg class="icon" aria-hidden="true"><use href="#g-check"/></svg>Done</span><span class="phase">Phase 0</span></p></div>
+          <h3>Desktop Plus features included</h3>
+          <p>Desktop Plus, another fork of GitHub Desktop, is merged in as the base, with additions such as sign-in to several Git hosts and a commit graph.</p>
+          <p class="checked"><strong>Not yet:</strong> its features have not been tested one by one in this fork.</p>
+        </li>
+        <li class="feature">
+          <div class="feature-top"><svg class="glyph" aria-hidden="true"><use href="#g-side"/></svg><p class="feature-status"><span class="status status-done"><svg class="icon" aria-hidden="true"><use href="#g-check"/></svg>Done</span><span class="phase">Phase 1</span></p></div>
+          <h3>Runs beside GitHub Desktop</h3>
+          <p>Its own name, bundle ID, URL schemes, keychain names and data folder, so links, sign-ins and settings stay with the right app.</p>
+          <p class="checked"><strong>Checked:</strong> in isolated test launches next to a running GitHub Desktop, its link handlers and keychain items did not change. <strong>Not yet:</strong> sign-in and an installed build.</p>
+        </li>
+        <li class="feature">
+          <div class="feature-top"><svg class="glyph" aria-hidden="true"><use href="#g-import"/></svg><p class="feature-status"><span class="status status-done"><svg class="icon" aria-hidden="true"><use href="#g-check"/></svg>Done</span><span class="phase">Phase 1</span></p></div>
+          <h3>One-time repository import</h3>
+          <p>At first launch, if GitHub Desktop is closed, it copies your repository list from it, reading only and never writing. Later imports are a menu command.</p>
+          <p class="checked"><strong>Checked:</strong> between two test profiles. <strong>Not yet:</strong> from a real GitHub Desktop profile.</p>
+        </li>
+        <li class="feature">
+          <div class="feature-top"><svg class="glyph" aria-hidden="true"><use href="#g-noupload"/></svg><p class="feature-status"><span class="status status-done"><svg class="icon" aria-hidden="true"><use href="#g-check"/></svg>Done</span><span class="phase">Phase 1</span></p></div>
+          <h3>Nothing uploaded, no auto-update</h3>
+          <p>Auto-update, the update feed and usage-data upload are removed; you update by pulling and rebuilding. Usage statistics are still kept locally, and nothing is sent.</p>
+          <p class="checked"><strong>Checked:</strong> network logs of the test launches show no request to the update service.</p>
+        </li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="stage" id="demo" aria-labelledby="demo-title">
+    <div class="container">
+      <div class="stage-head">
+        <div>
+          <p class="chip chip-mock">Illustrative mock, not a screenshot</p>
+          <h2 id="demo-title">Try the layout</h2>
+          <p class="lead">A hand-built HTML model of the planned workspace, so you can try the idea before the app has it. The repositories are made up.</p>
+        </div>
+        <ul class="howto">
+          <li>Click a tab to show it in the focused pane.</li>
+          <li><span data-mod-click>&#8984;-click</span> a tab, or press Split right, to open it in a new pane beside the focused one. Up to three.</li>
+          <li>Drag a divider, or focus it and press the arrow keys. Panes keep a minimum width: 168&nbsp;px here, 480&nbsp;px planned for the app.</li>
+          <li>Simulate edits: visible panes update at once, background tabs at their next check.</li>
+        </ul>
+      </div>
+
+      <div class="mock" data-mock>
+        <div class="mock-titlebar">
+          <span class="mock-lights" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span class="mock-title">Illustrative mock, not a screenshot</span>
+        </div>
+        <div class="mock-body" data-mock-body>
+          <!-- Static two-pane picture for browsers without JavaScript. site.js replaces it with the interactive mock. -->
+          <ul class="mock-tabs mock-tabs-static">
+            <li class="mtab is-active"><svg class="icon" aria-hidden="true"><use href="#g-folder"/></svg><span class="mtab-name">storefront-web</span><span class="mtab-badges"><span class="mtab-count">3<span class="sr-only"> changed files</span></span><span class="mtab-live" title="Watched"><span class="sr-only">, watched</span></span></span></li>
+            <li class="mtab is-visible"><svg class="icon" aria-hidden="true"><use href="#g-folder"/></svg><span class="mtab-name">billing-api</span><span class="mtab-badges"><span class="mtab-count">2<span class="sr-only"> changed files</span></span><span class="mtab-live" title="Watched"><span class="sr-only">, watched</span></span></span></li>
+            <li class="mtab"><svg class="icon" aria-hidden="true"><use href="#g-folder"/></svg><span class="mtab-name">design-tokens</span><span class="mtab-badges"><span class="mtab-count">5<span class="sr-only"> changed files</span></span><span class="mtab-poll" title="Checked in the background"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/></svg><span class="sr-only">, checked in the background</span></span></span></li>
+            <li class="mtab"><svg class="icon" aria-hidden="true"><use href="#g-folder"/></svg><span class="mtab-name">infra-scripts</span><span class="mtab-badges"><span class="mtab-poll" title="Checked in the background"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/></svg><span class="sr-only">, checked in the background</span></span></span></li>
+          </ul>
+          <div class="mock-panes" style="grid-template-columns:minmax(0,1fr) 9px minmax(0,1fr)">
+            <section class="pane is-active" aria-label="Pane 1: storefront-web">
+              <div class="pane-head"><span class="pane-repo">storefront-web</span><span class="pane-branch"><svg class="icon" aria-hidden="true"><use href="#g-branch"/></svg>feature/cart-drawer</span><span class="pane-live">Live</span></div>
+              <div class="pane-body">
+                <p class="changes-title">3 changed files</p>
+                <ul class="changes">
+                  <li><span class="file is-current"><span class="fst fst-m" title="Modified">M</span><span class="fname">CartDrawer.tsx</span><span class="fdir">src/cart</span></span></li>
+                  <li><span class="file"><span class="fst fst-m" title="Modified">M</span><span class="fname">cart-drawer.css</span><span class="fdir">src/cart</span></span></li>
+                  <li><span class="file"><span class="fst fst-a" title="Added">A</span><span class="fname">CartDrawer.test.tsx</span><span class="fdir">src/cart</span></span></li>
+                </ul>
+                <div class="diff">
+                  <p class="diff-file">src/cart/CartDrawer.tsx</p>
+                  <div class="dl dl-hunk"><span class="dn" aria-hidden="true"></span><span class="dn" aria-hidden="true"></span><span class="ds"></span><code>@@ -12,3 +12,5 @@</code></div>
+                  <div class="dl"><span class="dn" aria-hidden="true">12</span><span class="dn" aria-hidden="true">12</span><span class="ds"></span><code>  const items = useCart()</code></div>
+                  <div class="dl dl-del"><span class="dn" aria-hidden="true">13</span><span class="dn" aria-hidden="true"></span><span class="ds"><span aria-hidden="true">-</span><span class="sr-only">removed: </span></span><code>  if (!open) return null</code></div>
+                  <div class="dl dl-add"><span class="dn" aria-hidden="true"></span><span class="dn" aria-hidden="true">13</span><span class="ds"><span aria-hidden="true">+</span><span class="sr-only">added: </span></span><code>  if (!open) {</code></div>
+                  <div class="dl dl-add"><span class="dn" aria-hidden="true"></span><span class="dn" aria-hidden="true">14</span><span class="ds"><span aria-hidden="true">+</span><span class="sr-only">added: </span></span><code>    return &lt;DrawerHandle count={items.length} /&gt;</code></div>
+                  <div class="dl dl-add"><span class="dn" aria-hidden="true"></span><span class="dn" aria-hidden="true">15</span><span class="ds"><span aria-hidden="true">+</span><span class="sr-only">added: </span></span><code>  }</code></div>
+                  <div class="dl"><span class="dn" aria-hidden="true">14</span><span class="dn" aria-hidden="true">16</span><span class="ds"></span><code>  return (</code></div>
+                </div>
+              </div>
+            </section>
+            <div class="splitter" aria-hidden="true"></div>
+            <section class="pane" aria-label="Pane 2: billing-api">
+              <div class="pane-head"><span class="pane-repo">billing-api</span><span class="pane-branch"><svg class="icon" aria-hidden="true"><use href="#g-branch"/></svg>fix/invoice-rounding</span><span class="pane-live">Live</span></div>
+              <div class="pane-body">
+                <p class="changes-title">2 changed files</p>
+                <ul class="changes">
+                  <li><span class="file is-current"><span class="fst fst-m" title="Modified">M</span><span class="fname">totals.py</span><span class="fdir">app/invoices</span></span></li>
+                  <li><span class="file"><span class="fst fst-m" title="Modified">M</span><span class="fname">test_totals.py</span><span class="fdir">tests</span></span></li>
+                </ul>
+                <div class="diff">
+                  <p class="diff-file">app/invoices/totals.py</p>
+                  <div class="dl dl-hunk"><span class="dn" aria-hidden="true"></span><span class="dn" aria-hidden="true"></span><span class="ds"></span><code>@@ -21,3 +21,4 @@</code></div>
+                  <div class="dl"><span class="dn" aria-hidden="true">21</span><span class="dn" aria-hidden="true">21</span><span class="ds"></span><code>  subtotal = sum(l.amount for l in lines)</code></div>
+                  <div class="dl dl-del"><span class="dn" aria-hidden="true">22</span><span class="dn" aria-hidden="true"></span><span class="ds"><span aria-hidden="true">-</span><span class="sr-only">removed: </span></span><code>  tax = subtotal * TAX_RATE</code></div>
+                  <div class="dl dl-add"><span class="dn" aria-hidden="true"></span><span class="dn" aria-hidden="true">22</span><span class="ds"><span aria-hidden="true">+</span><span class="sr-only">added: </span></span><code>  tax = (subtotal * TAX_RATE).quantize(</code></div>
+                  <div class="dl dl-add"><span class="dn" aria-hidden="true"></span><span class="dn" aria-hidden="true">23</span><span class="ds"><span aria-hidden="true">+</span><span class="sr-only">added: </span></span><code>      CENT, rounding=ROUND_HALF_UP)</code></div>
+                  <div class="dl"><span class="dn" aria-hidden="true">23</span><span class="dn" aria-hidden="true">24</span><span class="ds"></span><code>  return subtotal + tax</code></div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+      <p class="mock-status" data-mock-status role="status" aria-live="polite"></p>
+      <noscript><p class="mock-note">JavaScript is off, so this is a still picture of two panes. With JavaScript on you can switch tabs, split and resize.</p></noscript>
+    </div>
+  </section>
+
+  <section class="section" id="roadmap" aria-labelledby="roadmap-title">
+    <div class="container">
+      <div class="section-head">
+        <h2 id="roadmap-title">Where it stands</h2>
+        <p class="lead">Status on 2 December 2026, from the project's <a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max/blob/HEAD/docs/pro-max/PROGRESS.md">progress log</a>. The base is in place: Desktop Plus merged onto GitHub Desktop 3.7.1.</p>
+      </div>
+      <ol class="roadmap">
+        <li class="phase-step is-done">
+          <span class="phase-node" aria-hidden="true"><svg class="icon"><use href="#g-check"/></svg></span>
+          <p class="phase-num">Phase 1</p>
+          <h3>Identity and isolation</h3>
+          <p class="phase-state"><span class="status status-done">Done</span></p>
+          <p>Own name, URL schemes, keychain names, OAuth App and icon; no auto-update; a read-only repository import. The coexistence checks passed in the first isolated test launches, except one that was skipped because GitHub Desktop was running.</p>
+        </li>
+        <li class="phase-step is-next">
+          <span class="phase-node" aria-hidden="true">2</span>
+          <p class="phase-num">Phase 2</p>
+          <h3>Workspace</h3>
+          <p class="phase-state"><span class="status status-planned">Planned</span><span class="phase-next">Up next</span></p>
+          <p>Tabs, one to three split panes, live refresh of visible panes and background badges.</p>
+        </li>
+        <li class="phase-step">
+          <span class="phase-node" aria-hidden="true">3</span>
+          <p class="phase-num">Phase 3</p>
+          <h3>Multiple windows</h3>
+          <p class="phase-state"><span class="status status-planned">Planned</span></p>
+          <p>A repository open in several windows, and moving tabs between windows.</p>
+        </li>
+        <li class="phase-step">
+          <span class="phase-node" aria-hidden="true">4</span>
+          <p class="phase-num">Phase 4</p>
+          <h3>Design pass</h3>
+          <p class="phase-state"><span class="status status-planned">Planned</span></p>
+          <p>The tab bar and pane headers, designed after Fork and Arc and Safari tabs.</p>
+        </li>
+        <li class="phase-step">
+          <span class="phase-node" aria-hidden="true">5</span>
+          <p class="phase-num">Phase 5</p>
+          <h3>Verification and install</h3>
+          <p class="phase-state"><span class="status status-planned">Planned</span></p>
+          <p>End-to-end tests, a performance check and an installed build running beside GitHub Desktop.</p>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="section section-sunk" id="build" aria-labelledby="build-title">
+    <div class="container build-grid">
+      <div class="build-main">
+        <div class="section-head">
+          <h2 id="build-title">Build from source</h2>
+          <p class="lead">There is no download. To try what exists today, build it on your own Mac.</p>
+        </div>
+        <ol class="steps">
+          <li>
+            <h3>Get the code</h3>
+            <div class="code"><pre tabindex="0"><code>git clone https://github.com/ShakoBatiashvili/github-desktop-pro-max.git
+cd github-desktop-pro-max</code></pre><button class="copy js-only" type="button" aria-label="Copy the clone commands"><svg class="icon" aria-hidden="true"><use href="#g-copy"/></svg><span class="copy-label">Copy</span></button></div>
+          </li>
+          <li>
+            <h3>Install dependencies</h3>
+            <div class="code"><pre tabindex="0"><code>npm ci</code></pre><button class="copy js-only" type="button" aria-label="Copy the install command"><svg class="icon" aria-hidden="true"><use href="#g-copy"/></svg><span class="copy-label">Copy</span></button></div>
+          </li>
+          <li>
+            <h3>Optional: your own sign-in app</h3>
+            <p>GitHub sign-in uses an OAuth App that you register yourself on GitHub. Copy <code>.env.example</code> to <code>.env.local</code>, which git ignores, and put your app's client ID and secret there. The <a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max#signing-in-to-github-own-oauth-app">README</a> lists the settings. Without it the app still builds, and personal access tokens still work.</p>
+          </li>
+          <li>
+            <h3>Check and build</h3>
+            <div class="code"><pre tabindex="0"><code>npm run preflight
+npm run build:prod</code></pre><button class="copy js-only" type="button" aria-label="Copy the build commands"><svg class="icon" aria-hidden="true"><use href="#g-copy"/></svg><span class="copy-label">Copy</span></button></div>
+            <p>The preflight scans the tracked files for URL schemes, bundle IDs, hosts and names that belong to GitHub Desktop or Desktop Plus. The build scripts run it first and stop if it fails.</p>
+          </li>
+          <li>
+            <h3>Read before you launch</h3>
+            <p>So far the app has only been started in isolated, unpackaged test launches; the packaged app has never been launched or installed. The README's <a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max#build-and-run-on-macos">Build and run</a> section explains how to start it safely.</p>
+          </li>
+        </ol>
+      </div>
+      <aside class="build-side" aria-label="Requirements and why there is no download">
+        <div class="card">
+          <h3>Requirements</h3>
+          <ul class="ticks">
+            <li>macOS on Apple Silicon. Intel Macs, Windows and Linux are not supported.</li>
+            <li>Node.js 24.22.2, as pinned in the repository.</li>
+            <li>Python 3 and the Xcode Command Line Tools.</li>
+          </ul>
+        </div>
+        <div class="card card-why">
+          <h3>Why there is no download</h3>
+          <p>A build carries the OAuth client secret of whoever built it, written into its JavaScript, so sharing a build would share that secret. Builds are also only ad-hoc signed, not notarised by Apple. So each build stays on the Mac that made it.</p>
+        </div>
+        <a class="btn btn-secondary btn-block" href="https://github.com/ShakoBatiashvili/github-desktop-pro-max"><svg class="icon" aria-hidden="true"><use href="#g-code"/></svg>Open the repository</a>
+      </aside>
+    </div>
+    <p class="sr-only" role="status" aria-live="polite" data-copy-status></p>
+  </section>
+
+  <section class="section" id="faq" aria-labelledby="faq-title">
+    <div class="container faq-wrap">
+      <h2 id="faq-title">Questions</h2>
+      <div class="faq">
+        <details>
+          <summary>Is this an official GitHub app?</summary>
+          <p>No. It is an unofficial, personal fork. It is not affiliated with, endorsed by or supported by GitHub, and it is not a release of GitHub Desktop.</p>
+        </details>
+        <details>
+          <summary>Can it run next to GitHub Desktop?</summary>
+          <p>That is a design goal from the start. It has its own name, bundle ID, URL schemes, keychain names and data folder, and it never takes over GitHub Desktop's links. In isolated test launches next to a running GitHub Desktop, GitHub Desktop's link handlers and keychain items stayed the same. An installed build and sign-in have not been tried yet.</p>
+        </details>
+        <details>
+          <summary>Why is there no download?</summary>
+          <p>A build contains the OAuth client secret of the person who built it, so it must not be shared, and it is only ad-hoc signed. Build it yourself with your own OAuth App; the steps are <a href="#build">above</a>.</p>
+        </details>
+        <details>
+          <summary>Which platforms does it support?</summary>
+          <p>macOS on Apple Silicon only. Intel Macs, Windows and Linux are not supported, and the Windows and Linux packaging that came from Desktop Plus has been removed.</p>
+        </details>
+        <details>
+          <summary>Does it work yet?</summary>
+          <p>The fork builds and starts in isolated test launches. Tabs, split panes and multiple windows are planned and not built, so the demo on this page is a mock of the plan.</p>
+        </details>
+        <details>
+          <summary>What licence is it under?</summary>
+          <p>MIT, like GitHub Desktop and Desktop Plus, which are credited in the repository's notice file. "GitHub" and "GitHub Desktop" are trademarks of GitHub, Inc. and are not covered by the licence.</p>
+        </details>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="footer">
+  <div class="container footer-grid">
+    <div class="footer-brand">
+      <img src="assets/icon.svg" width="44" height="44" alt="" loading="lazy">
+      <div>
+        <p class="footer-name">GitHub Desktop Pro Max</p>
+        <p>An unofficial, personal fork for working in several repositories at once.</p>
+      </div>
+    </div>
+    <nav class="footer-links" aria-label="Project">
+      <ul>
+        <li><a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max">Repository</a></li>
+        <li><a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max#readme">README</a></li>
+        <li><a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max/blob/HEAD/docs/pro-max/PROGRESS.md">Progress log</a></li>
+        <li><a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max/blob/HEAD/LICENSE">Licence (MIT)</a></li>
+        <li><a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max/blob/HEAD/NOTICE.md">Notice</a></li>
+      </ul>
+    </nav>
+    <div class="footer-legal">
+      <p>Unofficial, and not affiliated with or endorsed by GitHub. Based on <a href="https://github.com/desktop/desktop">GitHub Desktop</a> (MIT, GitHub, Inc.) and <a href="https://github.com/desktop-plus/desktop-plus">Desktop Plus</a> (MIT). This project is MIT licensed. "GitHub" and "GitHub Desktop" are trademarks of GitHub, Inc.</p>
+      <p>This site sets no cookies and loads nothing from other servers.</p>
+    </div>
+  </div>
+</footer>
+</body>
+</html>
