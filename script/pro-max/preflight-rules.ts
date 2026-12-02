@@ -37,6 +37,18 @@ export interface IPreflightRule {
    * applied to file and directory names (see {@link findForbiddenPaths}).
    */
   readonly contentOnly?: boolean
+
+  /**
+   * Text that is allowed in one file: in files whose path matches `path` (a
+   * glob), every match of `pattern` is blanked out before the rule is applied,
+   * so exactly those places are not reported and nothing else in the file is
+   * exempt. Exempting a declaration by name is only worth anything because the
+   * path must match too.
+   */
+  readonly exemptions?: ReadonlyArray<{
+    readonly path: string
+    readonly pattern: RegExp
+  }>
 }
 
 export interface IPreflightHit {
@@ -108,27 +120,58 @@ const nameSeparator = '(?:[\\s_-]|(?<=\\s)(?:\\/\\/|\\*|#)(?=\\s))*'
 
 // The service names that GitHub Desktop stores its secrets under. A fork that
 // reuses them reads, overwrites and deletes the sign-ins of the real app.
-// Three shapes are reported, none of them inside a comment (and only below
+// Four shapes are reported, none of them inside a comment (and only below
 // app/src, see the rule):
 //   - a service name as such: a literal that starts `GitHub Desktop - ` or
 //     `GitHub Desktop Dev - `, in any kind of quotes;
 //   - the development name `GitHub Desktop Dev` as a literal of its own, which
 //     only exists to be picked by `__DEV__ ? ... : ...`;
-//   - the bare name `GitHub Desktop` given to the secure store (the first
-//     argument of keytar's calls) or to a variable named like a service, a
-//     keychain or the app's name. Other literals with the bare name, the
-//     importer's process and directory names for one, are fine.
-const secureStoreCalls =
-  '(?:setPassword|getPassword|deletePassword|findPassword|findCredentials)'
+//   - the bare name: a string literal that is exactly `GitHub Desktop`, wherever
+//     it is (an argument of keytar, of a wrapper around it, a constant of any
+//     name, an array element, a return value). The one place that has a good
+//     reason for it is the importer, which looks for the real app by that name;
+//     its two constants are exempt in that file only (see the rule);
+//   - a constant that is named like a service, a keychain, a prefix or the
+//     app's name, in any case and with or without underscores (`SERVICE`,
+//     `SERVICE_NAME`, `KEYCHAIN_SERVICE`, `APP_NAME`, `prefix`, `NAME`), and
+//     whose value starts with the real app's name without being ours.
+
+/** `service` as a pattern that ignores case: `[Ss][Ee][Rr]...`. */
+const anyCase = (word: string) =>
+  [...word].map(c => `[${c.toUpperCase()}${c.toLowerCase()}]`).join('')
+
+// The words that make a name a likely home for a service name.
+const serviceLikeWords = [
+  anyCase('service'),
+  anyCase('keychain'),
+  anyCase('keyring'),
+  anyCase('prefix'),
+  `${anyCase('app')}_?${anyCase('name')}`,
+]
+
+const serviceLikeName =
+  `(?:[\\w$]*(?:${serviceLikeWords.join('|')})[\\w$]*` + `|${anyCase('name')})`
 
 const legacyKeychainNamePattern = new RegExp(
   [
     `['"\`]GitHub Desktop(?: Dev)? - `,
     `['"]GitHub Desktop Dev['"]`,
-    `\\b${secureStoreCalls}\\s*\\(\\s*['"\`]GitHub Desktop['"\`]`,
-    `\\b[\\w$]*(?:[Ss]ervice|[Kk]eychain|[Kk]eyring|[Aa]ppName)[\\w$]*\\s*(?:(?::[^=;\\n]+)?=|:)\\s*(?:[^;\\n]*\\?\\s*)?['"\`]GitHub Desktop['"\`]`,
+    '([\'"`])GitHub Desktop\\1',
+    // Reported at the literal, whichever line the constant's name is on.
+    `['"\`](?<=\\b${serviceLikeName}\\s*(?:(?::[^=;\\n]+)?=|:)\\s*(?:[^;\\n]*\\?\\s*)?['"\`])GitHub Desktop(?! Pro Max)`,
   ].join('|')
 )
+
+// The importer finds the real GitHub Desktop by its process name and by the
+// name of its profile folder, so these two declarations hold the bare name for
+// good reason. They are exempt in that one file, spelled exactly like this.
+const importerExemptions = [
+  {
+    path: 'app/src/main-process/profile-import.ts',
+    pattern:
+      /\bconst\s+SourceApp(?:Process|Directory)Name\s*=\s*(['"`])GitHub Desktop\1/,
+  },
+]
 
 export const defaultRules: ReadonlyArray<IPreflightRule> = [
   {
@@ -197,6 +240,7 @@ export const defaultRules: ReadonlyArray<IPreflightRule> = [
     paths: ['app/src/**'],
     ignoreComments: true,
     contentOnly: true,
+    exemptions: importerExemptions,
   },
 ]
 
@@ -338,6 +382,11 @@ export function blankComments(content: string): string {
   return out.join('')
 }
 
+/** Replaces every match of `pattern` with spaces (line breaks stay). */
+function blankMatches(text: string, pattern: RegExp): string {
+  return text.replace(pattern, match => match.replace(/[^\r\n]/g, ' '))
+}
+
 /** Whether a rule is limited to some paths, and this is not one of them. */
 function isOutOfScope(
   scopes: ReadonlyArray<RegExp> | undefined,
@@ -361,6 +410,10 @@ export function findForbiddenStrings(
     pattern: withGlobalFlag(r.pattern),
     scopes: r.paths?.map(globToRegExp),
     ignoreComments: r.ignoreComments === true,
+    exemptions: (r.exemptions ?? []).map(e => ({
+      path: globToRegExp(e.path),
+      pattern: withGlobalFlag(e.pattern),
+    })),
   }))
   const hits: IPreflightHit[] = []
 
@@ -371,7 +424,13 @@ export function findForbiddenStrings(
 
     let lineStarts: ReadonlyArray<number> | undefined
     let withoutComments: string | undefined
-    for (const { id, pattern, scopes, ignoreComments } of compiled) {
+    for (const {
+      id,
+      pattern,
+      scopes,
+      ignoreComments,
+      exemptions,
+    } of compiled) {
       if (isOutOfScope(scopes, path)) {
         continue
       }
@@ -380,6 +439,11 @@ export function findForbiddenStrings(
       if (ignoreComments) {
         withoutComments ??= blankComments(content)
         text = withoutComments
+      }
+      for (const exemption of exemptions) {
+        if (exemption.path.test(path)) {
+          text = blankMatches(text, exemption.pattern)
+        }
       }
 
       const seen = new Set<number>()

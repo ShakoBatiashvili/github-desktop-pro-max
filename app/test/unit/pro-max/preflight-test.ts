@@ -346,6 +346,29 @@ describe('preflight', () => {
         "const keychainName: string = 'GitHub Desktop'",
         "const config = { service: 'GitHub Desktop' }",
         "const url = 'https://example.com'; const app = 'GitHub Desktop Dev'",
+        // The bare name in any position, not only where a keychain call is.
+        "storeSecret('GitHub Desktop', login, token)",
+        "const SERVICE = 'GitHub Desktop'",
+        "const SERVICE_NAME = 'GitHub Desktop'",
+        "const KEYCHAIN_SERVICE = 'GitHub Desktop'",
+        "const APP_NAME = 'GitHub Desktop'",
+        "const prefix = 'GitHub Desktop'",
+        "const NAME = 'GitHub Desktop'",
+        "const label = 'GitHub Desktop'",
+        'const label = "GitHub Desktop"',
+        'const label = `GitHub Desktop`',
+        "const names = ['GitHub Desktop', 'other']",
+        "return 'GitHub Desktop'",
+        "export default 'GitHub Desktop'",
+        "const SourceAppProcessName = 'GitHub Desktop'",
+        "const SourceAppDirectoryName = 'GitHub Desktop'",
+        // Constants named like a service, a prefix or a name, with a value
+        // that merely starts with the name of the real app.
+        "const SERVICE = 'GitHub Desktop SSH'",
+        "const KEYCHAIN_SERVICE_NAME = 'GitHub Desktop-credentials'",
+        "const keyringPrefix = 'GitHub Desktop: '",
+        "const config = { NAME: 'GitHub Desktop token' }",
+        "let appName: string = 'GitHub Desktop (dev)'",
       ]
 
       for (const code of flagged) {
@@ -390,14 +413,17 @@ describe('preflight', () => {
 
       const notFlagged: ReadonlyArray<[string, string]> = [
         ['the comment in lib/pro-max/keychain.ts', keychainComment],
-        // The importer's own constants, copied verbatim from profile-import.ts.
         [
-          'the importer process name',
-          "const SourceAppProcessName = 'GitHub Desktop'",
+          'a name that starts like the real app but is ours',
+          "const SERVICE = 'GitHub Desktop Pro Max'",
         ],
         [
-          'the importer directory name',
-          "const SourceAppDirectoryName = 'GitHub Desktop'",
+          'a variable named like a service with our prefix',
+          "const SERVICE_NAME = 'GitHub Desktop Pro Max Dev'",
+        ],
+        [
+          'a message that mentions the real app',
+          "const NAME = 'The Desktop app'",
         ],
         ['a user-facing message', "message: 'GitHub Desktop is running.',"],
         ['JSX text', '<p>GitHub Desktop will plan your changes</p>'],
@@ -428,6 +454,78 @@ describe('preflight', () => {
           assert.deepStrictEqual(ruleIds(sshStorage, code), [], code)
         })
       }
+
+      describe("the importer's constants", () => {
+        const importer = 'app/src/main-process/profile-import.ts'
+        // Copied verbatim from profile-import.ts, the only bare literals of
+        // the real app's name that app/src is allowed to have.
+        const declarations = [
+          "const SourceAppProcessName = 'GitHub Desktop'",
+          "const SourceAppDirectoryName = 'GitHub Desktop'",
+        ]
+
+        it('are not flagged in profile-import.ts', () => {
+          for (const declaration of declarations) {
+            assert.deepStrictEqual(ruleIds(importer, declaration), [])
+          }
+          assert.deepStrictEqual(
+            ruleIds(importer, declarations.join('\n\n')),
+            []
+          )
+        })
+
+        it('are flagged in any other file, so the exception cannot be borrowed', () => {
+          for (const declaration of declarations) {
+            for (const path of [
+              sshStorage,
+              'app/src/main-process/profile-import-glue.ts',
+              'app/src/main-process/main.ts',
+              'app/src/lib/profile-import.ts',
+            ]) {
+              assert.deepStrictEqual(
+                ruleIds(path, declaration),
+                ['legacy-keychain-name'],
+                `${path}: ${declaration}`
+              )
+            }
+          }
+        })
+
+        it('are not an exception for other bare literals in profile-import.ts', () => {
+          const hits = scan(
+            importer,
+            [
+              declarations[0],
+              "const SERVICE = 'GitHub Desktop'",
+              declarations[1],
+              "keytar.getPassword('GitHub Desktop', login)",
+            ].join('\n')
+          )
+
+          assert.deepStrictEqual(
+            hits.map(h => h.line),
+            [2, 4]
+          )
+        })
+
+        it('are only exempt when declared as the constants are, not renamed', () => {
+          assert.deepStrictEqual(
+            ruleIds(importer, "const SourceAppName = 'GitHub Desktop'"),
+            ['legacy-keychain-name']
+          )
+          assert.deepStrictEqual(
+            ruleIds(importer, "let SourceAppProcessName = 'GitHub Desktop'"),
+            ['legacy-keychain-name']
+          )
+        })
+
+        it('do not make the file exempt from the other shapes', () => {
+          assert.deepStrictEqual(
+            ruleIds(importer, "const k = 'GitHub Desktop Dev'"),
+            ['legacy-keychain-name']
+          )
+        })
+      })
 
       it('only applies below app/src', () => {
         const code =
