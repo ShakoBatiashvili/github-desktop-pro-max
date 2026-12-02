@@ -1,109 +1,121 @@
 {
-  "fill" : {
-    "linear-gradient" : [
-      "display-p3:0.96863,0.76471,0.07451,1.00000",
-      "srgb:0.91373,0.70980,0.00000,1.00000"
+  "fill": {
+    "linear-gradient": [
+      "srgb:1.00000,0.66667,0.30196,1.00000",
+      "srgb:0.72157,0.20784,0.02353,1.00000"
     ],
-    "orientation" : {
-      "start" : {
-        "x" : 0.5,
-        "y" : 0
+    "orientation": {
+      "start": {
+        "x": 0.388,
+        "y": 0
       },
-      "stop" : {
-        "x" : 0.5,
-        "y" : 0.7
+      "stop": {
+        "x": 0.612,
+        "y": 1
       }
     }
   },
-  "groups" : [
+  "groups": [
     {
-      "blur-material" : 0.5,
-      "layers" : [
+      "layers": [
         {
-          "image-name" : "git-branch-plus.svg",
-          "name" : "lucide-git-branch-plus",
-          "position" : {
-            "scale" : 36,
-            "translation-in-points" : [
+          "image-name": "badge.svg",
+          "name": "badge",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
               0,
               0
             ]
           }
         }
       ],
-      "name" : "foreground",
-      "opacity-specializations" : [
-        {
-          "appearance" : "tinted",
-          "value" : 1
-        }
-      ],
-      "shadow" : {
-        "kind" : "neutral",
-        "opacity" : 0.5
+      "name": "badge",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.35
       },
-      "specular" : true,
-      "translucency-specializations" : [
-        {
-          "value" : {
-            "enabled" : true,
-            "value" : 0.5
-          }
-        },
-        {
-          "appearance" : "tinted",
-          "value" : {
-            "enabled" : true,
-            "value" : 0.9
-          }
-        }
-      ]
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
     },
     {
-      "layers" : [
+      "layers": [
         {
-          "fill-specializations" : [
-            {
-              "appearance" : "dark",
-              "value" : {
-                "solid" : "srgb:1.00000,1.00000,1.00000,1.00000"
-              }
-            }
-          ],
-          "glass" : false,
-          "image-name" : "2 – Layer 3.svg",
-          "name" : "grid"
+          "image-name": "pane-c.svg",
+          "name": "pane-c",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          }
         }
       ],
-      "name" : "background",
-      "opacity-specializations" : [
-        {
-          "value" : 0.4
-        },
-        {
-          "appearance" : "dark",
-          "value" : 0.2
-        },
-        {
-          "appearance" : "tinted",
-          "value" : 0.2
-        }
-      ],
-      "shadow" : {
-        "kind" : "neutral",
-        "opacity" : 0.5
+      "name": "pane-c",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.35
       },
-      "specular" : false,
-      "translucency" : {
-        "enabled" : false,
-        "value" : 0.5
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "image-name": "pane-b.svg",
+          "name": "pane-b",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          }
+        }
+      ],
+      "name": "pane-b",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.35
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "image-name": "pane-a.svg",
+          "name": "pane-a",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          }
+        }
+      ],
+      "name": "pane-a",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.35
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
       }
     }
   ],
-  "supported-platforms" : {
-    "circles" : [
-      "watchOS"
-    ],
-    "squares" : "shared"
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
   }
 }
