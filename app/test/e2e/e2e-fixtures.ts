@@ -28,6 +28,22 @@ import { getProductName } from '../../package-info'
 const projectRoot = path.resolve(__dirname, '..', '..', '..')
 const userDataDir = path.join(os.tmpdir(), 'github-desktop-pw-e2e')
 const fakeHomeDir = path.join(os.tmpdir(), 'github-desktop-pw-fake-home')
+// The app imports the repository list from the directory PROMAX_IMPORT_SOURCE
+// names. The tests give it a copy of the fake profile in
+// script/pro-max/fixtures, never the real GitHub Desktop profile. The copy sits
+// next to the user data directory rather than inside it (or around it): the
+// importer refuses profiles that overlap in either direction.
+const importFixtureDir = path.join(
+  projectRoot,
+  'script',
+  'pro-max',
+  'fixtures',
+  'github-desktop-profile'
+)
+const importSourceDir = path.join(
+  os.tmpdir(),
+  'github-desktop-pw-import-source'
+)
 const installedAppExecutablePath = process.env.DESKTOP_E2E_APP_PATH
 // `packaged` is the default because CI runs the suite against packaged or
 // installed production artifacts. `unpackaged` exists for local iteration so
@@ -87,6 +103,24 @@ function getE2ELaunchOptions() {
   }
 }
 
+/** Throws if one of the two directories is the other or inside it. */
+function assertSeparateDirectories(first: string, second: string) {
+  const isInside = (child: string, parent: string) => {
+    const relative = path.relative(parent, child)
+    return (
+      relative !== '..' &&
+      !relative.startsWith(`..${path.sep}`) &&
+      !path.isAbsolute(relative)
+    )
+  }
+
+  if (isInside(first, second) || isInside(second, first)) {
+    throw new Error(
+      `The e2e user data directory (${first}) and the import source (${second}) must not overlap.`
+    )
+  }
+}
+
 // ── Helpers exposed to tests ────────────────────────────────────────
 
 export async function dismissMoveToApplicationsDialog(page: Page) {
@@ -130,10 +164,17 @@ export const test = base.extend<{}, E2EFixtures>({
       fs.rmSync(fakeHomeDir, { recursive: true, force: true })
       fs.mkdirSync(fakeHomeDir, { recursive: true })
 
+      assertSeparateDirectories(userDataDir, importSourceDir)
+      fs.rmSync(importSourceDir, { recursive: true, force: true })
+      fs.cpSync(importFixtureDir, importSourceDir, { recursive: true })
+
       const app = await electron.launch({
         ...launchOptions,
         env: {
           ...process.env,
+          // After the spread, so that a PROMAX_IMPORT_SOURCE in the environment
+          // that started the tests cannot point the app anywhere else.
+          PROMAX_IMPORT_SOURCE: importSourceDir,
           GIT_CONFIG_GLOBAL: path.join(fakeHomeDir, '.gitconfig'),
           GIT_CONFIG_SYSTEM: path.join(fakeHomeDir, '.gitconfig-system'),
           XDG_CONFIG_HOME: path.join(fakeHomeDir, '.config'),
