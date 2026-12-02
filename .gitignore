@@ -19,3 +19,8 @@ junit*.xml
 *.swp
 tslint-rules/
 playwright-videos/
+
+# Pro Max: local secrets (OAuth client ID/secret live in .env.local; never commit)
+.env
+.env.*
+!.env.example

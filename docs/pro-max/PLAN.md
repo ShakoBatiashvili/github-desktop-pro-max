@@ -48,8 +48,12 @@ GitHub Desktop without either app affecting the other.
   `repositoryViewRef`, and modal and foldout state.
 - **Nothing watches working trees.** Upstream and Plus refresh on window focus, after actions, and every 15 minutes for list
   badges (only `lib/tailer.ts` uses `fs.watch`, for logs). Live panes need a new refresh layer.
-- **Plus conflicts with "keep GitHub Desktop working" in two ways**: it registers GitHub Desktop's own URL schemes
-  (`x-github-client`, `github-mac`) and copies GitHub Desktop's whole profile on first launch. Phase 1 fixes both.
+- **An unmodified Plus build is unsafe to launch on this machine.** On `app.on('ready')` it unconditionally calls
+  `setAsDefaultProtocolClient` for `x-github-client` and `github-mac` (GitHub Desktop's own schemes), so a single launch would
+  take over "Open in GitHub Desktop" links. Its packaged bundle also declares those schemes in `Info.plist`. Its legacy-profile
+  migration looks in the **real** `~/Library/Application Support/GitHub Desktop` even when `--user-data-dir` points at a temp
+  folder (it copies; it does not write to the original), and its keychain prefix is its own. Hence the hard rule in section 3:
+  **no build or launch of anything until Phase 1's static preflight passes.**
 - **Plus's OAuth redirect is `https://desktop-plus.org/oauth`** and its Bitbucket, GitLab, Gitea and Codeberg sign-ins use
   OAuth apps registered by Plus's maintainer. We replace the GitHub path with our own app. The other hosts stay in the code but
   their OAuth buttons are inactive until we register apps for them; personal-access-token sign-in remains.
@@ -64,6 +68,9 @@ GitHub Desktop without either app affecting the other.
   **"the focused pane's repository"**, so upstream and Plus code keeps working unchanged.
 - **Sync recipe** (documented in `docs/pro-max/SYNC.md`): merge `upstream` and `plus` periodically; a failing merge is
   resolved in the hooks, not in the new files.
+- **Hard safety rule (from the review of this plan):** no `yarn start`, `build:dev`, `build:prod` or e2e run, and no `.app` on disk,
+  until Phase 1's `script/pro-max/preflight.sh` passes. After that, **every launch is isolated**: a temp `--user-data-dir`, a fake
+  `HOME`/`XDG_CONFIG_HOME`, and the importer pointed at a fixture (or disabled). No test or run ever reads the real GitHub Desktop profile.
 
 ## 4. Workspace architecture (the headline feature)
 
@@ -90,29 +97,35 @@ Window
 
 Each phase ends with a commit tagged `promax-pN`, a push, and its acceptance checks run and recorded in `docs/pro-max/PROGRESS.md`.
 
-### Phase 0: Base and green build
+### Phase 0: Base (merge, install, compile, unit tests only. **No build, no launch**)
 
 - **T0.1** Create `pro-max/main`; add the `plus` remote; merge `plus/main` (expected fast-forward). Record base SHAs in `docs/pro-max/BASES.md`.
   *Accept*: history of both upstream and Plus is present; the tree equals Plus's tree at that commit.
-- **T0.2** `yarn install` (Node 24.22.2 per `.node-version`), `yarn build:dev`, `yarn test:unit`. Record the baseline (any failing tests are listed, not "fixed" unless related to our work).
-- **T0.3** Launch the unpackaged app through Plus's Playwright harness (`app/test/e2e`) and get its launch test passing.
-- **T0.4** Push `pro-max/main` and make it the fork's default branch.
+- **T0.2** `yarn install` (Node 24.22.2 per `.node-version`), TypeScript compile and lint, `yarn test:unit` (Jest, no Electron). Record the baseline (failing tests are listed, not "fixed" unless related to our work).
+- **T0.3** Push `pro-max/main` and make it the fork's default branch. (`.env*` is already git-ignored; see the first commit after this plan.)
+- Phase 0 never runs `yarn start`, `build:dev`, `build:prod` or the e2e suite (see the hard safety rule in section 3).
 
-### Phase 1: Identity, isolation and de-Plus
+### Phase 1: Identity, isolation and de-Plus (ends with the first safe launch)
 
-- **T1.1** Rename: `productName` "GitHub Desktop Pro Max", `bundleID` `com.shakobatiashvili.GitHubDesktopProMax`, package name `github-desktop-pro-max`, author, CLI shim names.
+Order matters: T1.1 to T1.8 are code changes only; T1.9 is the gate; only then does anything run.
+
+- **T1.1** Rename: `productName` "GitHub Desktop Pro Max", `bundleID` `com.shakobatiashvili.GitHubDesktopProMax`, package name `github-desktop-pro-max`, author, CLI shim names. (This also makes `userData` differ from GitHub Desktop's.)
 - **T1.2** Own icon set (generated SVG to `.icns` via `iconutil`); remove every GitHub or Plus logo and image asset.
-- **T1.3** URL schemes: drop `x-github-client`, `github-mac`, `x-github-desktop-auth` and `x-github-desktop-dev-auth`; register `x-github-desktop-pro-max-client` and `x-github-desktop-pro-max-auth`.
-- **T1.4** Keychain service prefix "GitHub Desktop Pro Max" (so signing out in one app never removes the other's tokens).
-- **T1.5** OAuth: replace the `desktop-plus.org` redirect with our own app. Client ID and secret come from `.env.local` (git-ignored), injected at build time; add a pre-commit guard that rejects them. Non-GitHub OAuth buttons are disabled; PAT sign-in stays.
+- **T1.3** URL schemes: remove `x-github-client`, `github-mac`, `x-github-desktop-auth` and `x-github-desktop-dev-auth` from **both** the `app.on('ready')` `setAsDefaultProtocolClient` loop in `main.ts` **and** the `protocols` block in `script/build.ts`. Register one client scheme `x-github-desktop-pro-max-client` and **one** auth scheme `x-github-desktop-pro-max-auth`, used by dev and production builds alike (removing the upstream dev/prod split), so a single OAuth App callback works in every build.
+- **T1.4** Keychain service prefix "GitHub Desktop Pro Max" (dev builds get a distinct `... Dev` suffix) so signing out in one app never removes the other's tokens.
+- **T1.5** OAuth: replace the `desktop-plus.org` redirect with our own app. Client ID and secret come from `.env.local` (git-ignored), loaded by the build script and injected at build time; add a pre-commit guard that rejects them. Non-GitHub OAuth buttons are disabled; PAT sign-in stays.
 - **T1.6** Updates and network: disable the auto-updater entirely, and remove or neutralize every call to `central.github.com` (update feed, short-lived-token feature flag) and any Plus or `desktop-plus.org` call other than what T1.5 replaces.
-- **T1.7** Restricted first-run import: copy only what we need from GitHub Desktop's profile (repositories, groups, pins), never accounts, tokens, GUIDs or preferences, and never write to the source. If GitHub Desktop is running, defer the import and offer File > "Import repositories from GitHub Desktop...".
+- **T1.7** Restricted import replacing `migrate-config-dir.ts`: the legacy-name list becomes only `GitHub Desktop`; it copies only what we need (repositories, groups, pins), never accounts, tokens, GUIDs or preferences, and opens the source read-only. The source directory comes from `PROMAX_IMPORT_SOURCE` (tests always point it at a fixture copy of a profile); in real use it defaults to the real profile and **only runs when GitHub Desktop is not running**. Otherwise it defers and offers File > "Import repositories from GitHub Desktop...". It never runs under `--user-data-dir` test launches unless pointed at a fixture.
 - **T1.8** Remove non-Mac packaging and release workflows; add `README` (what this is, how to build, how to sync) and `NOTICE` crediting GitHub Desktop and Desktop Plus (MIT).
-- *Accept (coexistence proof, scripted in `script/pro-max/verify-coexistence.sh`)*:
-  (a) GitHub Desktop's `~/Library/Application Support/GitHub Desktop` is byte-identical before and after launching Pro Max (directory hash);
-  (b) `lsregister` shows `x-github-client` still handled by GitHub Desktop;
+- **T1.9 (gate)** `script/pro-max/preflight.sh`: a static check that fails if source, `script/build.ts`, `app/package.json` or any built `Info.plist` still contains `x-github-client`, `github-mac`, `x-github-desktop-auth`, `x-github-desktop-dev-auth`, `com.github.GitHubClient`, `central.github.com`, `desktop-plus.org`, `GitHub Desktop Plus`, or Plus's keychain prefix. Every build, start and e2e wrapper script calls it first and refuses to continue on failure.
+- **T1.10** First launch, isolated: temp `--user-data-dir`, fake `HOME`/`XDG_CONFIG_HOME` (Plus's e2e fixtures already do both), fixture import source; capture a `lsregister -dump` snapshot of the `x-github-client` and `github-mac` handlers **before** and compare **after**.
+- *Accept (coexistence proof, `script/pro-max/verify-coexistence.sh`, never hard-fails on environmental noise)*:
+  (a) importer unit tests against a fixture profile prove no writes to the source (read-only fixture directory), no account or token copied;
+  (b) `lsregister` snapshot: `x-github-client` and `github-mac` still handled by GitHub Desktop, unchanged by our launch;
   (c) a net-log of a full launch shows no request to `central.github.com` or `desktop-plus.org`;
-  (d) both apps run at the same time; (e) no GitHub or Plus keychain item is created or modified.
+  (d) both apps run at the same time (the real one is normally already open);
+  (e) no GitHub or Plus keychain item is created or modified (attribute-only `security` queries, no secrets read);
+  (f) *optional, only when GitHub Desktop is not running*: directory hash of the real profile before and after. If it is running (the usual case), this is recorded as "skipped: GitHub Desktop running", not as a failure, because that app writes logs and IndexedDB constantly.
 
 ### Phase 2: Workspace core
 
@@ -153,7 +166,8 @@ Each phase ends with a commit tagged `promax-pN`, a push, and its acceptance che
 
 - Unit tests (Jest, existing `script/test.mjs`) for reducers, persistence, refresher logic.
 - End-to-end via Plus's Playwright harness: real Electron app, real temp git repos, screenshots.
-- Scripted coexistence proof (Phase 1) re-run at the end against the packaged app.
+- Scripted coexistence proof (Phase 1) re-run at the end against the packaged app, plus the preflight gate before every build.
+- Every launch is isolated (temp user-data dir, fake HOME, fixture import source); the real GitHub Desktop profile is never read by tests.
 - Anything I cannot see or verify myself (visual taste, OAuth against GitHub) is reported as such, not claimed.
 
 ## 7. Risks
@@ -170,8 +184,10 @@ Each phase ends with a commit tagged `promax-pN`, a push, and its acceptance che
 
 1. **A GitHub OAuth App**, created whenever you like (about 2 minutes): GitHub > Settings > Developer settings > OAuth Apps > New.
    Homepage URL: `https://github.com/ShakoBatiashvili/github-desktop-pro-max`. Authorization callback URL:
-   `x-github-desktop-pro-max-auth://oauth`. Then put `DESKTOP_OAUTH_CLIENT_ID` and `DESKTOP_OAUTH_CLIENT_SECRET` in
-   `github-desktop-pro-max/.env.local`. Without them everything else is built and tested; only live GitHub sign-in is unverified.
+   `x-github-desktop-pro-max-auth://oauth` (the **one** callback is used by dev and production builds, so a single app is enough).
+   Then put `DESKTOP_OAUTH_CLIENT_ID` and `DESKTOP_OAUTH_CLIENT_SECRET` in `github-desktop-pro-max/.env.local`
+   (`.env.example` shows the format; `.env*` is git-ignored). Without them everything else is built and tested; only live
+   GitHub sign-in is unverified.
 2. **Review of Phase 4's screenshots** once they exist.
 3. Keep the original GitHub Desktop installed; I never modify it.
 
