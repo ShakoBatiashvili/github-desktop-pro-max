@@ -439,7 +439,7 @@ Hook placement in `app-store.ts` (search by symbol):
 
 ### Task 15c: Services for every visible repository and the live refresher
 
-**Added after the 15a audit (controller, 3 December 2026; see `docs/pro-max/SELECTION-AUDIT.md`):** (1) BUG to fix here: `refreshRepositoryCore` calls `updateCurrentTutorialStep(repository)` for ANY refreshed repository and overwrites the global onboarding-tutorial step once unfocused panes are refreshed; guard it with `isSelectedRepository(repository)` and add a test. (2) Task 14 carry-overs: call `setVisible` BEFORE `setBackground` when a tab moves from background to a pane (or always pass every tab repository to `setBackground`, visible wins); `refreshFull` and `readBadge` must always settle (a hung `refreshFull` disables live refresh for that repository); the store must not call `setVisible`/`setBackground` synchronously from inside a refresher callback. (3) `onPullRequestChanged` needs no change (audit). (4) `currentMergeTreePromise` (`app-store.ts` ~884, 2314-2335) is a single in-flight promise shared by all repositories: `updateCompareToBranch` sets `mergeStatus: Loading` for its repository and then returns the other repository's promise, leaving its `mergeStatus` Loading forever. `refreshRepositoryCore` reaches it through `_initializeCompare`, and the window-focus refresh of every visible pane makes two Compare-mode panes hit it. Key the promise by repository id and add a test with two repositories. `currentCommitFilterPromise` (~885, 2720-2755) has the same shape but only serializes: note it, fix only if the test shows a problem.
+**Added after the 15a audit (controller, 3 December 2026; see `docs/pro-max/SELECTION-AUDIT.md`):** (1) BUG to fix here: `refreshRepositoryCore` calls `updateCurrentTutorialStep(repository)` for ANY refreshed repository and overwrites the global onboarding-tutorial step once unfocused panes are refreshed; guard it with `isSelectedRepository(repository)` and add a test. (2) Task 14 carry-overs: call `setVisible` BEFORE `setBackground` when a tab moves from background to a pane (or always pass every tab repository to `setBackground`, visible wins); `refreshFull` and `readBadge` must always settle (a hung `refreshFull` disables live refresh for that repository); the store must not call `setVisible`/`setBackground` synchronously from inside a refresher callback. (3) `onPullRequestChanged` needs no change (audit). (4) `currentMergeTreePromise` (`app-store.ts` ~884, 2314-2335) is a single in-flight promise shared by all repositories: `updateCompareToBranch` sets `mergeStatus: Loading` for its repository and then returns the other repository's promise, leaving its `mergeStatus` Loading forever. `refreshRepositoryCore` reaches it through `_initializeCompare`, and the window-focus refresh of every visible pane makes two Compare-mode panes hit it. Key the promise by repository id and add a test with two repositories. `currentCommitFilterPromise` (~885, 2720-2755) has the same shape but only serializes: note it, fix only if the test shows a problem. (5) Upstream race found in 15b, made likelier by refreshing many repositories: `updateStashEntryCountMetric` can reach a `fatalError` when a repository is removed while its refresh is in flight; guard it (return when the repository is gone from the state cache) with a test. (6) 15b made the branch-protection rulesets cache per account and dropped it only on sign-out, so an edited ruleset is not re-fetched until sign-out or restart; consider a short TTL (about 10 minutes) here if it is cheap, otherwise leave it in the ledger.
 
 **Files:** Modify: `app/src/lib/stores/helpers/repository-live-refresher.ts` (G1), `app/test/unit/repository-live-refresher-test.ts`, `app/src/lib/stores/pull-request-coordinator.ts`, `app/src/lib/stores/app-store.ts`, `app/src/lib/app-state.ts`, `app/src/ui/index.tsx`. Create: `app/test/unit/stores/pull-request-coordinator-sync-test.ts`, `app/test/unit/stores/app-store-workspace-services-test.ts`.
 
@@ -711,9 +711,899 @@ Scenarios (one `test.describe.serial`, `test` from `@playwright/test`, repositor
 
 ## Phase 3: Multiple windows
 
-### Task 19: Windows and workspaces
+**Phase 3 integration rulings (controller, 3 December 2026).** Task 19 was re-planned in detail from the merged code (11 tasks 19a-19k, all after Task 18; interface assumptions about Tasks 15b-18 are marked "re-verify after Task 18"). Decisions: (1) relaunch restores every window that was open at quit, with tabs, panes, bounds and focus; a window the user closed stays closed; (2) crash or forced exit restore like a quit, no crash-loop guard; after an import relaunch only slot 0 opens; (3) a window opened for a repository starts with only that repository; (4) a tab move is two-phase: the target takes the tab first and the source drops it only on "opened" or "focused"; on failure the tab stays and an error shows; (5) the only tab of a window can move into another existing window, which then closes the emptied window; "Move to New Window" is disabled for it; (6) while 2+ windows are open the tab strip shows even with one tab and its close button closes the window; (7) drag-out (19j, the LAST task) uses the cursor position from the main process and is best-effort: if e2e cannot reach it, ship the context-menu moves and list drag-out as owner-verified; (8) the repository list and accounts sync live through a 250 ms main-process relay that carries only a notification kind (no tokens or data through IPC; each window re-reads its own storage); preferences do not sync; (9) unsaved commit drafts do not move with a tab; (10) double background work for a repository open in two windows is accepted. Task 19e is security-sensitive: the final review gives it an explicit security pass.
 
-Plus's window code is already merged (`windows` map in `main.ts`, IPC `open-repository-in-new-window`). Confirm each window has its own workspace state and restore key (`promax.workspace.<windowId>`); add "Move to new window" to the tab context menu and drag-out-of-strip; the repository leaves the source window's tabs; check what Plus syncs across windows (accounts, preferences) and add the repository list if missing. E2E: repository open in two windows; move a tab both ways; accounts and repository list consistent. Tag `promax-p3`.
+### Task 19a: Pure helpers for windows, sessions, routing and tab moves
+
+Goal: every rule Phase 3 needs in the main process and the renderer, as pure, tested functions. No wiring.
+
+**Files:**
+- Modify: `app/src/lib/workspace/window-slot.ts`, `app/test/unit/workspace/window-slot-test.ts`.
+- Create: `app/src/lib/workspace/window-session.ts`, `app/src/lib/workspace/window-routing.ts`, `app/src/lib/workspace/tab-move.ts`, `app/src/lib/workspace/window-placement.ts`.
+- Test: `app/test/unit/workspace/window-session-test.ts`, `app/test/unit/workspace/window-routing-test.ts`, `app/test/unit/workspace/tab-move-test.ts`, `app/test/unit/workspace/window-placement-test.ts`.
+
+**Interfaces:**
+```ts
+// window-slot.ts (additions; existing exports unchanged)
+export const MaxWorkspaceSlot = 99
+/** How a window starts its workspace.
+ *  'launch'  = the first window of a launch: restores its slot; when that is empty, falls back like upstream (last selected, first, first unsnoozed).
+ *  'restore' = another window of the last session: restores its slot; never falls back.
+ *  'empty'   = a window opened for a repository: removes its slot's saved workspace and starts empty; never falls back. */
+export type WorkspaceRestoreMode = 'launch' | 'restore' | 'empty'
+export interface IWindowLaunchOptions {
+  readonly slot: number
+  readonly mode: WorkspaceRestoreMode
+  /** Only for the launch window: the slots whose saved workspaces survive; every other `promax.workspace.<0..99>` is removed. Null otherwise. */
+  readonly keepSlots: ReadonlyArray<number> | null
+}
+/** `ws=<slot>&wsmode=<mode>`, then `&keep=<a>.<b>...` (ascending, unique) when keepSlots is not null. No leading `#` or `&`. */
+export function windowLaunchHashParameters(options: IWindowLaunchOptions): string
+/** Reads a whole hash such as `#lc=US&ws=1&wsmode=restore`. Slot as parseWorkspaceSlot. wsmode absent or not one of the three: 'launch' for slot 0, else 'empty' (the Phase 2 behaviour).
+ *  keep: /(?:^#|&)keep=(\d{1,2}(?:\.\d{1,2})*)(?:&|$)/, read only when mode is 'launch'; absent or invalid -> null. */
+export function parseWindowLaunchOptions(hash: string): IWindowLaunchOptions
+/** The keys among `keys` of the form `promax.workspace.<one or two digits>` whose slot is not in keepSlots. Other keys are never returned. */
+export function staleWorkspaceKeys(keys: Iterable<string>, keepSlots: ReadonlyArray<number>): ReadonlyArray<string>
+
+// window-session.ts
+export interface IWindowSession {
+  /** Slots of the windows that are open (or were open when the app last stopped), ascending, unique, 0..MaxWorkspaceSlot. */
+  readonly openSlots: ReadonlyArray<number>
+  /** The slot of the window that had focus when the app last quit, or null. Always one of openSlots. */
+  readonly focusedSlot: number | null
+}
+export const emptyWindowSession: IWindowSession                       // frozen { openSlots: [], focusedSlot: null }
+/** Never throws. Accepts only { version: 1, openSlots: number[], focusedSlot?: number | null }; drops slots that are not integers in 0..99, duplicates; sorts; drops a focusedSlot that is not open. Anything else -> emptyWindowSession. */
+export function parseWindowSession(json: string | null): IWindowSession
+export function serializeWindowSession(s: IWindowSession): string     // JSON.stringify({ version: 1, openSlots, focusedSlot })
+export function withWindowOpened(s: IWindowSession, slot: number): IWindowSession   // same object when already listed
+export function withWindowClosed(s: IWindowSession, slot: number): IWindowSession   // same object when not listed; focusedSlot -> null if it was that slot
+export function withFocusedSlot(s: IWindowSession, slot: number | null): IWindowSession  // null when slot is not open; same object when unchanged
+export interface IWindowRestorePlan {
+  /** Slots to open, ascending; the first is the launch window. Never empty. */
+  readonly slots: ReadonlyArray<number>
+  /** Slot to focus once every restored window has loaded, or null. */
+  readonly focusSlot: number | null
+}
+/** importPending -> { slots: [0], focusSlot: null }. No open slots -> { slots: [0], focusSlot: null }. Else { slots: openSlots, focusSlot: focusedSlot }. */
+export function planWindowRestore(s: IWindowSession, options: { readonly importPending: boolean }): IWindowRestorePlan
+
+// window-routing.ts
+export interface IWindowRoutingCandidate {
+  readonly windowId: number
+  /** The focused pane's repository path (the window's selected repository), or null. */
+  readonly activePath: string | null
+  /** The repository paths of every tab of the window. */
+  readonly tabPaths: ReadonlyArray<string>
+}
+/** The window to handle "open the repository at targetPath", or null when none has it (the caller then keeps the upstream behaviour).
+ *  A path matches when, after `normalize`, the target equals it or starts with `<path><separator>`.
+ *  Rank: a matching activePath beats a matching tab; then the longest matching path; then candidate order (the caller lists the most recently focused window first). */
+export function pickWindowForRepositoryPath(candidates: ReadonlyArray<IWindowRoutingCandidate>, targetPath: string,
+  normalize: (path: string) => string, separator: string): number | null
+
+// window-placement.ts
+export interface IRect { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+export const CascadeOffsetPx = 28
+/** Bounds for a new window, with the opener's size. With `at` (a drop point) the top-left is at (at.x - 120, at.y - 12); without it the opener moved by CascadeOffsetPx right and down.
+ *  Then moved back inside workArea; a window larger than the work area goes to the work area's top-left. */
+export function placeNewWindow(opener: IRect, at: { readonly x: number; readonly y: number } | null, workArea: IRect): IRect
+
+// tab-move.ts (imports IRect)
+export type MoveTabTarget =
+  | { readonly kind: 'new-window'; readonly at: { readonly x: number; readonly y: number } | null }
+  | { readonly kind: 'window'; readonly windowId: number }
+export interface IMoveTabRequest { readonly repositoryId: number; readonly path: string; readonly target: MoveTabTarget }
+/** What the target window did with a tab it was asked to adopt. */
+export type AdoptTabResult = 'opened' | 'focused' | 'failed'
+/** What the source window learns. */
+export type MoveTabResult = AdoptTabResult | 'target-gone' | 'timed-out'
+export function isAdoptTabResult(value: unknown): value is AdoptTabResult
+/** Only 'opened' and 'focused' remove the tab from the source window. */
+export function shouldReleaseSourceTab(result: MoveTabResult): boolean
+/** null for 'opened' and 'focused'; otherwise the error text shown to the user:
+ *  'target-gone' -> 'The other window closed before it could take the tab. The tab stays here.'
+ *  'timed-out'   -> 'The other window did not respond. The tab stays here.'
+ *  'failed'      -> 'The tab could not be moved. It stays here.' */
+export function moveTabFailureMessage(result: MoveTabResult): string | null
+/** Another window, as the main process lists it for "Move to Window". */
+export interface IMoveTabTargetWindow { readonly windowId: number; readonly slot: number; readonly activeRepositoryName: string | null; readonly tabCount: number }
+/** Sorted by slot. `Window <slot+1>: <name>` + ` and <tabCount-1> more` when tabCount > 1; `Window <slot+1>` when name is null. */
+export function moveTargetLabels(targets: ReadonlyArray<IMoveTabTargetWindow>): ReadonlyArray<{ readonly windowId: number; readonly label: string }>
+/** Where a tab dragged out of the strip was released, as resolved by the main process. */
+export type TabDropTarget =
+  | { readonly kind: 'source' }
+  | { readonly kind: 'window'; readonly windowId: number }
+  | { readonly kind: 'outside'; readonly x: number; readonly y: number }
+export interface IDropWindow { readonly windowId: number; readonly bounds: IRect; readonly isVisible: boolean }
+/** `windows` front to back (the caller lists the most recently focused first). The first visible window whose bounds contain the cursor
+ *  (left/top edge inside, right/bottom edge outside) decides: the source -> 'source', another -> 'window'; none -> 'outside' with the cursor. */
+export function tabDropTarget(cursor: { readonly x: number; readonly y: number }, sourceWindowId: number,
+  windows: ReadonlyArray<IDropWindow>): TabDropTarget
+/** 'source' -> null; 'outside' -> { kind: 'new-window', at: cursor } unless tabCount < 2 (null); 'window' -> { kind: 'window', windowId }. */
+export function moveTargetForDrop(drop: TabDropTarget, tabCount: number): MoveTabTarget | null
+/** A tab whose repository is cloning or missing cannot move (same rule as 16b's "Open in New Window"). */
+export function canMoveTab(view: { readonly isCloning: boolean; readonly isMissing: boolean }): boolean
+/** canMoveTab and at least two tabs (Decision 5). */
+export function canMoveTabToNewWindow(tabCount: number, view: { readonly isCloning: boolean; readonly isMissing: boolean }): boolean
+```
+
+- [ ] **Step 1: Tests first.**
+  - `window-slot-test.ts` (add):
+    - `windowLaunchHashParameters writes the slot, the mode and the kept slots`: `{ slot: 0, mode: 'launch', keepSlots: [2, 0, 2] }` -> `'ws=0&wsmode=launch&keep=0.2'`; `{ slot: 3, mode: 'empty', keepSlots: null }` -> `'ws=3&wsmode=empty'`.
+    - `parseWindowLaunchOptions reads what windowLaunchHashParameters writes`: for each mode, `parse('#lc=US&' + write(o))` deep-equals `o` (with `keepSlots: null` for the non-launch modes).
+    - `parseWindowLaunchOptions keeps the Phase 2 behaviour without wsmode`: `'#lc=US&ws=0'` -> `{ slot: 0, mode: 'launch', keepSlots: null }`; `'#lc=US&ws=2'` -> `{ slot: 2, mode: 'empty', keepSlots: null }`; `'#ws=1&wsmode=bogus'` -> `{ slot: 1, mode: 'empty', keepSlots: null }`.
+    - `keep is read only for the launch window`: `'#ws=1&wsmode=restore&keep=0.1'` -> keepSlots `null`; `'#ws=0&wsmode=launch&keep=0.1'` -> `[0, 1]`; `'#ws=0&wsmode=launch&keep=0.x'` -> `null`; `'#ws=0&wsmode=launch&keep=100'` -> `null`.
+    - `the locale regex still reads lc with the new parameters`: `'#lc=US&ws=1&wsmode=restore&keep=0.1'.match(/lc=([A-Z]{2})/)?.[1] === 'US'`.
+    - `staleWorkspaceKeys keeps listed slots and ignores other keys`: keys `['promax.workspace.0', 'promax.workspace.1', 'promax.workspace.7', 'promax.workspace.x', 'promax.workspace.100', 'pinned-repositories']`, keep `[0, 7]` -> `['promax.workspace.1']`.
+  - `window-session-test.ts`:
+    - `parse returns the empty session for null, malformed JSON, another version or a wrong shape`: `null`, `'{'`, `'{"version":2,"openSlots":[0]}'`, `'{"version":1,"openSlots":"0"}'` each deep-equal `emptyWindowSession`.
+    - `parse drops invalid slots and duplicates and sorts`: `'{"version":1,"openSlots":[3,1,1,-1,100,2.5,"4"],"focusedSlot":3}'` -> `{ openSlots: [1, 3], focusedSlot: 3 }`.
+    - `parse drops a focused slot that is not open`: `focusedSlot: 5` with `openSlots: [0]` -> `null`.
+    - `serialize round-trips`: `{ openSlots: [0, 2], focusedSlot: 2 }`.
+    - `withWindowOpened adds a slot once and keeps the order`: `[0, 2]` + 1 -> `[0, 1, 2]`; + 2 -> the same object.
+    - `withWindowClosed removes the slot and its focus`: `{ [0, 1], 1 }` close 1 -> `{ [0], null }`; close 5 -> the same object.
+    - `withFocusedSlot ignores a slot that is not open`.
+    - `the plan restores every open slot and the saved focus`: `{ [0, 2], 2 }` -> `{ slots: [0, 2], focusSlot: 2 }`.
+    - `the plan opens slot 0 alone for an empty session`: -> `{ slots: [0], focusSlot: null }`.
+    - `the plan opens slot 0 alone after an import`: `{ [1, 2], 2 }` with `importPending: true` -> `{ slots: [0], focusSlot: null }`.
+    - `the plan keeps a session without slot 0`: `{ [1, 3], null }` -> `{ slots: [1, 3], focusSlot: null }`. (The launch window then takes slot 1; slot 0 is not opened.)
+  - `window-routing-test.ts` (normalize `p => p.replace(/\/+$/, '')`, separator `'/'`):
+    - `an active path wins over a background tab`: w1 `{ activePath: '/r/a', tabPaths: ['/r/a'] }`, w2 `{ activePath: '/r/b', tabPaths: ['/r/b', '/r/a'] }`, target `/r/a` -> 1, whichever order the candidates come in.
+    - `a background tab routes to its window`: target `/r/c` with w2 tabs `['/r/b', '/r/c']` -> 2.
+    - `a folder inside a repository routes to that repository`: `/r/c/src` -> 2.
+    - `the most specific repository wins`: w1 tabs `['/r']`, w2 tabs `['/r/nested']`, target `/r/nested/x` -> 2.
+    - `the first candidate wins a tie`.
+    - `a path that only shares a prefix does not match`: `/r/ab` against tab `/r/a` -> null.
+    - `no candidates or no match gives null`.
+  - `window-placement-test.ts` (work area `{ x: 0, y: 25, width: 2560, height: 1415 }`):
+    - `cascades from the opener`: opener `{ 100, 100, 1200, 800 }` -> `{ 128, 128, 1200, 800 }`.
+    - `places the window under the drop point`: opener `{ 100, 100, 1200, 800 }`, at `{ 1300, 400 }` -> `{ x: 1180, y: 388, width: 1200, height: 800 }`.
+    - `a drop near the right edge keeps the window on screen`: same opener, at `{ 2500, 400 }` -> `{ x: 1360, y: 388, width: 1200, height: 800 }`.
+    - `moves the window back into the work area`: opener `{ 1400, 700, 1200, 800 }` -> `{ x: 1360, y: 640, width: 1200, height: 800 }`.
+    - `a window larger than the work area goes to its top-left`: opener `{ 0, 0, 3000, 2000 }` -> `{ x: 0, y: 25, width: 3000, height: 2000 }`.
+  - `tab-move-test.ts`:
+    - `only opened and focused release the source tab`: all five results.
+    - `failure messages`: `moveTabFailureMessage('opened') === null`, and the three texts above exactly.
+    - `isAdoptTabResult accepts only the three results`: `'opened'`, `'focused'`, `'failed'` -> true; `'timed-out'`, `1`, `null` -> false.
+    - `labels name the window, its repository and the other tabs`: `[{ windowId: 7, slot: 1, activeRepositoryName: 'repo-a', tabCount: 3 }, { windowId: 4, slot: 0, activeRepositoryName: 'repo-b', tabCount: 1 }, { windowId: 9, slot: 2, activeRepositoryName: null, tabCount: 0 }]` -> `[{ 4, 'Window 1: repo-b' }, { 7, 'Window 2: repo-a and 2 more' }, { 9, 'Window 3' }]`.
+    - `the drop goes to the first visible window under the cursor`: source 1 `{ 0, 0, 800, 600 }`, window 2 `{ 700, 0, 800, 600 }`, cursor `{ 750, 10 }`. Order `[1, 2]` -> `{ kind: 'source' }`; order `[2, 1]` -> `{ kind: 'window', windowId: 2 }`.
+    - `a hidden window does not take the drop`: window 2 invisible, cursor `{ 1000, 10 }` -> `{ kind: 'outside', x: 1000, y: 10 }`.
+    - `the right and bottom edges are outside`: cursor `{ 800, 600 }`, only the source -> outside.
+    - `moveTargetForDrop`: source -> null; outside with 1 tab -> null; outside with 2 tabs -> `{ kind: 'new-window', at: { x, y } }`; window 5 with 1 tab -> `{ kind: 'window', windowId: 5 }`.
+    - `canMoveTabToNewWindow needs two tabs and a movable repository`.
+
+  **Check:** `npm run test:unit -- <each file>` fails only on the new tests ("not a function" or assertion errors).
+- [ ] **Step 2: Implement** the four new modules and the `window-slot.ts` additions. **Check:** every file above passes.
+- [ ] **Step 3: Verify.** tsc (both), `npm run lint:src`, `npm run test:unit`, `npm run preflight`. **Check:** all exit 0; the full-suite pass count is the previous count plus the new tests.
+- [ ] **Step 4: Commit** `feat(workspace): add pure helpers for windows, sessions, routing and tab moves` (trailer).
+
+### Task 19b: Each window starts its workspace by its launch mode (renderer)
+
+Goal:
+- The renderer reads its launch mode from the hash.
+- A window that is not the launch window never selects a repository by itself.
+- The launch window removes stale workspace keys and is the only one to show launch prompts.
+
+With no `wsmode` in the hash (the main process before 19c), slot 0 behaves as in Phase 2. A slot ≠ 0 defaults to `'empty'`: it clears its key as in Phase 2, and it also no longer falls back to the last selected repository. This is the fix for conflict 5.
+
+**Files:**
+- Modify: `app/src/lib/stores/app-store.ts`, `app/src/lib/app-state.ts`, `app/src/ui/index.tsx`, `app/src/ui/app.tsx`, `app/test/helpers/app-store-workspace-harness.ts` (RV, 15b).
+- Create: `app/test/unit/stores/app-store-window-launch-test.ts`.
+
+**Interfaces:**
+```ts
+// app-store.ts (RV: 15b constructor, restoreWorkspace, updateRepositorySelectionAfterRepositoriesChanged)
+constructor(/* 12 upstream parameters */, workspaceSlot: number = 0,
+  restoreMode: WorkspaceRestoreMode = workspaceSlot === 0 ? 'launch' : 'empty')
+private readonly restoreMode: WorkspaceRestoreMode
+/** True in a 'restore' or 'empty' window until a repository is first selected there: no automatic selection meanwhile. */
+private suppressFallbackSelection: boolean
+// app-state.ts, IAppState
+/** Whether this window is the first window of the launch (restoreMode 'launch'). */
+readonly isLaunchWindow: boolean
+// harness (RV): createWorkspaceAppStore(options?: { readonly workspaceSlot?: number; readonly restoreMode?: WorkspaceRestoreMode })
+```
+Changes:
+- `restoreWorkspace`: `'empty'` -> `localStorage.removeItem(workspaceStorageKey(slot))`, and the workspace stays empty. `'launch'` and `'restore'` -> the 15b slot 0 path (deserialize, then `resizePanes`), for any slot.
+- `updateRepositorySelectionAfterRepositoriesChanged`: after the 15b match and the workspace's active repository, run the upstream fallback only when `!this.suppressFallbackSelection`.
+- `_selectRepository`: for a non-null repository, set `this.suppressFallbackSelection = false` before the 15b workspace hook.
+- `getState()`: `isLaunchWindow: this.restoreMode === 'launch'`.
+- `ui/index.tsx`:
+  - `const windowLaunch = parseWindowLaunchOptions(location.hash)` replaces 15b's `parseWorkspaceSlot(location.hash)`.
+  - Right after the import-reset `try` block: when `windowLaunch.keepSlots !== null`, remove every `staleWorkspaceKeys(<all localStorage keys>, windowLaunch.keepSlots)` key, in its own `try`/`catch` with `log.error('Could not remove stale workspace keys', e)`.
+  - Pass `windowLaunch.slot, windowLaunch.mode` as the 13th and 14th `AppStore` arguments.
+- `app.tsx` `performDeferredLaunchActions`: show the `MoveToApplicationsFolder` popup and call `setOnOpenBanner()` only when `this.state.isLaunchWindow`. Emoji, stats and LFS filters run as now.
+
+- [ ] **Step 1: Harness option** `restoreMode`, passed as the 14th argument when given (RV). **Check:** the 15b tests in `app-store-workspace-test.ts` still pass unchanged. That includes "a window slot other than 0 starts empty and clears its saved workspace": the default mode for slot ≠ 0 is `'empty'`.
+- [ ] **Step 2: Tests first** in `app-store-window-launch-test.ts`.
+
+  Setup:
+  - `localStorage.clear()` in `beforeEach`.
+  - A local helper `simulateLaunch(h)` replays startup:
+    1. `await h.appStore._selectRepository(null)`
+    2. `h.appStore['workspace'] = emptyWorkspace`
+    3. `h.appStore['restoreWorkspace'](await h.repositoriesStore.getAll())`
+    4. `h.appStore['updateRepositorySelectionAfterRepositoriesChanged']()`
+    5. Settle the un-awaited select. Use the same wait the 15b test file uses after `updateRepositorySelectionAfterRepositoriesChanged` (RV).
+
+  Tests:
+  - `the launch window falls back to the last selected repository when nothing is saved`: slot 0 `'launch'`; add A and B; `localStorage.removeItem('promax.workspace.0')`; `localStorage.setItem('last-selected-repository-id', String(B.id))`; `simulateLaunch`. Then `getState().selectedState?.repository.id === B.id` and the tabs are `[B]`.
+  - `a restored window restores its own slot`: slot 2 `'restore'`; save `serializeWorkspace(<tabs A, B, active B>)` under `promax.workspace.2`; `simulateLaunch`. Then 2 tabs, selected B.
+  - `a restored window with nothing saved stays empty`: slot 2 `'restore'`; last selected = A; `simulateLaunch`. Then `selectedState === null` and `workspace === emptyWorkspace`.
+  - `a window opened for a repository removes its saved workspace and stays empty`: slot 1 `'empty'`; `promax.workspace.1` holds a workspace; `simulateLaunch`. Then `localStorage.getItem('promax.workspace.1') === null` and `selectedState === null`.
+  - `adding repositories does not select one in a window opened for a repository`: slot 1 `'empty'`; add A and B through the harness. Then `selectedState === null`.
+  - `a window opened for a repository shows only what is opened in it`: slot 1 `'empty'`; last selected = A; `_selectRepository(B, false)`. Then the tabs are `[B]`.
+  - `after its first repository a window falls back like upstream`: slot 1 `'empty'`; add A and B; `_selectRepository(B)`; `repositoriesStore.removeRepository(B)`. Then selected `A.id` (last selected B is gone, so the first repository) and the tabs are `[A]`.
+  - `isLaunchWindow is true only in the launch window`: modes launch / restore / empty -> true / false / false.
+
+  **Check:** the file fails (assertion errors); all other suites are unchanged.
+- [ ] **Step 3: Implement** the store, the state, `ui/index.tsx` and `app.tsx`. **Check:** the Step 2 file and `app-store-workspace-test.ts` pass; tsc exit 0.
+- [ ] **Step 4: Verify.** tsc (both), `npm run lint:src`, `npm run test:unit -- app/test/unit/stores/app-store-indicators-test.ts`, `npm run test:unit`, `npm run preflight`. **Check:** all exit 0.
+- [ ] **Step 5: Commit** `feat(workspace): start each window's workspace by its launch mode` (trailer).
+
+### Task 19c: Window lifecycle in the main process (session, restore, bounds)
+
+Goal: the main process remembers which window slots are open, restores all of them at launch (launch window first), places new windows sensibly, and gives every slot its own saved bounds.
+
+**Files:**
+- Create: `app/src/main-process/window-session-file.ts`, `app/src/main-process/window-restore.ts`.
+- Test: `app/test/unit/main-process/window-session-file-test.ts`, `app/test/unit/main-process/window-restore-test.ts`.
+- Modify: `app/src/main-process/app-window.ts` (RV, 15b), `app/src/main-process/main.ts` (RV, 15b).
+
+**Interfaces:**
+```ts
+// window-session-file.ts (fs only, no electron import; the caller passes app.getPath('userData'))
+export const WindowSessionFileName = '.promax-window-session.json'
+/** Missing, unreadable or invalid -> emptyWindowSession. Never throws. */
+export function readWindowSession(userDataDir: string): IWindowSession
+/** Writes `<name>.tmp` with writeFileSync, then renameSync over the file. Logs (log.error) and swallows errors. */
+export function writeWindowSession(userDataDir: string, s: IWindowSession): void
+
+// window-restore.ts (no electron import)
+export interface ICreateWindowOptions {
+  readonly mode: WorkspaceRestoreMode
+  readonly slot?: number                          // default: lowestFreeSlot(open slots and reserved slots)
+  readonly keepSlots?: ReadonlyArray<number>      // launch window only
+  readonly placement?: IRect | null               // 'empty' windows: explicit bounds (drop point)
+}
+export interface IRestorableWindow {
+  readonly workspaceSlot: number
+  onDidLoad(fn: () => void): void
+  onClosed(fn: () => void): void
+  revealAndFocus(): void
+}
+export interface IWindowRestoreDeps {
+  createWindow(options: ICreateWindowOptions): IRestorableWindow
+  /** Slots planned but not created yet; slot allocation for other new windows skips them. */
+  readonly reservedSlots: Set<number>
+}
+/** Creates the launch window at once: { mode: 'launch', slot: plan.slots[0], keepSlots: plan.slots }; puts plan.slots[1..] in reservedSlots.
+ *  When the launch window has loaded, creates each other slot in ascending order with { mode: 'restore', slot }, deleting it from reservedSlots first.
+ *  When every one of them has loaded or closed, calls revealAndFocus on the window of plan.focusSlot if it is still open. Returns the launch window. */
+export function restoreWindows(plan: IWindowRestorePlan, deps: IWindowRestoreDeps): IRestorableWindow
+
+// app-window.ts (RV: 15b constructor)
+public constructor(public readonly launch: IWindowLaunchOptions, placement: IRect | null = null)
+public get workspaceSlot(): number                         // this.launch.slot
+public getBounds(): Electron.Rectangle
+// windowStateKeeper({ file: launch.slot === 0 ? 'window-state.json' : `window-state-${launch.slot}.json`, defaultWidth, defaultHeight, maximize: false })
+// placement !== null: x/y/width/height come from placement, and shouldMaximizeOnShow = false; savedWindowState.manage(window) still runs
+// loadURL hash: `#lc=${encodeURIComponent(localeCountryCode)}&${windowLaunchHashParameters(this.launch)}`
+
+// main.ts
+function createWindow(options: ICreateWindowOptions, onWindowDidLoad?: OnDidLoadFn): AppWindow
+let windowSession: IWindowSession = emptyWindowSession
+const reservedSlots = new Set<number>()
+/** Set by before-quit, handleUncaughtException and restart-app; cleared by cancel-quitting. No session writes while set. */
+let isSessionFrozen = false
+function saveWindowSession(next: IWindowSession): void      // no-op when frozen or next === windowSession; else assign and writeWindowSession
+```
+Main-process behaviour:
+- `ready`:
+  1. Read `const session = readWindowSession(app.getPath('userData'))`.
+  2. Plan with `planWindowRestore(session, { importPending: isImportStateResetPending() })`.
+  3. Save `{ openSlots: plan.slots, focusedSlot: null }`.
+  4. `restoreWindows(plan, { createWindow: o => createWindow(o), reservedSlots })` replaces the plain `createWindow()`.
+- `createWindow`:
+  - `slot = options.slot ?? lowestFreeSlot([...windows' slots, ...reservedSlots])`.
+  - `launch = { slot, mode: options.mode, keepSlots: options.keepSlots ?? null }`.
+  - For mode `'empty'` with no `placement`, the bounds are `placeNewWindow(opener.getBounds(), null, screen.getDisplayMatching(openerBounds).workArea)`, where `opener = getTargetWindow()`. With no opener there is no placement.
+  - `saveWindowSession(withWindowOpened(windowSession, slot))`.
+  - In `onClosed`: `saveWindowSession(withWindowClosed(windowSession, slot))`. Frozen sessions ignore it.
+- `app.on('before-quit')`: first `saveWindowSession(withFocusedSlot(windowSession, <slot of lastFocusedWindowId's window> ?? null))`, then `isSessionFrozen = true`.
+- `handleUncaughtException`: `isSessionFrozen = true` before it destroys the windows.
+- `ipcMain.on('restart-app')`: `isSessionFrozen = true` before `app.relaunch()`.
+- `ipcMain.on('cancel-quitting')`: also `isSessionFrozen = false`.
+- Existing callers:
+  - `open-repository-in-new-window` and `handleCLIAction` with `forceNewWindow` -> `createWindow({ mode: 'empty' }, ...)`.
+  - `activate` with no windows -> `createWindow({ mode: 'launch' })` (no keepSlots, so no key removal).
+- `pendingOnDidLoadFns` is unchanged. The launch window loads first, so it receives the queued CLI or URL actions, as today.
+
+- [ ] **Step 1: Tests first.**
+  - `window-session-file-test.ts` (a temp dir from `fs.mkdtempSync(path.join(os.tmpdir(), 'promax-session-'))`, removed in `afterEach`):
+    - `reads the empty session when the file is missing`.
+    - `writes and reads back a session` (`{ [0, 2], 2 }`).
+    - `reads the empty session from a corrupt file` (file text `not json`).
+    - `leaves no temporary file behind` (`readdirSync` lists only the session file).
+    - `a failed write does not throw` (directory `<tmp>/missing/deeper`).
+  - `window-restore-test.ts` (fake windows record `onDidLoad` and `onClosed` callbacks and count `revealAndFocus`):
+    - `opens only the launch window until it has loaded`: plan `{ slots: [0, 2, 5], focusSlot: 2 }` -> one create with `{ mode: 'launch', slot: 0, keepSlots: [0, 2, 5] }`; `reservedSlots` is `{2, 5}`.
+    - `opens the other windows after the launch window has loaded`: fire its load -> creates `{ mode: 'restore', slot: 2 }`, then `{ mode: 'restore', slot: 5 }`; `reservedSlots` is empty.
+    - `focuses the saved window once every window has loaded`: no focus after slot 2 loads; one `revealAndFocus` on slot 2's window after slot 5 loads.
+    - `a window that closes before it loads does not block the focus`: slot 5 closes instead -> slot 2 is focused.
+    - `a focused slot whose window closed is not focused`.
+    - `a single-window plan reserves nothing and focuses nothing`.
+    - `the launch window can be a slot other than 0`: plan `{ slots: [1, 3], focusSlot: null }` -> first create `{ mode: 'launch', slot: 1, keepSlots: [1, 3] }`.
+
+  **Check:** both files fail first.
+- [ ] **Step 2: Implement** both modules. **Check:** both files pass.
+- [ ] **Step 3: `AppWindow`** launch options, per-slot state file, placement, `getBounds`. **Check:** tsc exit 0; a code search of `app-window.ts` finds `window-state-${` and `windowLaunchHashParameters(`.
+- [ ] **Step 4: `main.ts`** changes as listed. **Check:**
+  - tsc exit 0.
+  - A code search of `main.ts` finds no `createWindow()` without options and no `new AppWindow(` outside `createWindow`.
+  - `isSessionFrozen = true` appears in `before-quit`, `handleUncaughtException` and the `restart-app` handler.
+  - `git diff --stat` shows no change under `app/src/main-process/profile-import*`.
+- [ ] **Step 5: Verify.** tsc (both), `npm run lint:src`, `npm run test:unit`, `npm run preflight`. **Check:** all exit 0. (No launch in this task; Task 19k scenarios 7-8 run it.)
+- [ ] **Step 6: Commit** `feat(windows): restore every window of the last session and give each its own bounds` (trailer).
+
+### Task 19d: Keep the repository list in step across windows
+
+Goal: a repository added, removed, renamed or re-associated in one window appears in every other window within about a second. This goes through a coalesced relay in the main process, and a reload never echoes back.
+
+**Files:**
+- Create: `app/src/lib/workspace/shared-state-sync.ts`.
+- Test: `app/test/unit/workspace/shared-state-sync-test.ts`.
+- Modify: `app/src/lib/stores/repositories-store.ts`, `app/test/unit/repositories-store-test.ts`, `app/src/lib/ipc-shared.ts`, `app/test/unit/ipc-contract-test.ts`, `app/src/ui/main-process-proxy.ts`, `app/src/main-process/main.ts`, `app/src/ui/index.tsx`.
+
+**Interfaces:**
+```ts
+// shared-state-sync.ts
+export type SharedStateKind = 'repositories' | 'accounts'
+export const SharedStateNotifyDelayMs = 250
+export function isSharedStateKind(value: unknown): value is SharedStateKind
+export interface INotifierTimers<H> { setTimeout(fn: () => void, ms: number): H; clearTimeout(handle: H): void }
+export interface ICoalescedNotifier { notify(kind: SharedStateKind): void; dispose(): void }
+/** The first notify of a kind starts a timer of delayMs; further notifies of that kind before it fires are merged; then send(kind) once. */
+export function createCoalescedNotifier<H>(send: (kind: SharedStateKind) => void, delayMs: number, timers: INotifierTimers<H>): ICoalescedNotifier
+
+// ipc-shared.ts, RequestChannels
+'notify-shared-state-changed': (kind: SharedStateKind) => void   // renderer -> main
+'shared-state-changed': (kind: SharedStateKind) => void          // main -> every other window
+
+// repositories-store.ts
+/** Re-reads every repository (another window changed the database) and emits them. Not a local change. */
+public reload(): void
+/** Called after this window changed the repositories database (every path that calls emitUpdatedRepositories). Never for reload(). */
+public onDidChangeLocally(fn: () => void): Disposable
+// implementation: the current body of emitUpdatedRepositories becomes private queueEmit(); emitUpdatedRepositories() = queueEmit() + emitter.emit('did-change-locally'); reload() = queueEmit()
+
+// main-process-proxy.ts
+export const notifySharedStateChanged = sendProxy('notify-shared-state-changed', 1)
+
+// main.ts
+ipcMain.on('notify-shared-state-changed', (event, kind) => {
+  if (!isSharedStateKind(kind)) { return }
+  for (const window of getAppWindows()) {
+    if (window.webContents !== event.sender && !window.webContents.isDestroyed()) {
+      ipcWebContents.send(window.webContents, 'shared-state-changed', kind)
+    }
+  }
+})
+
+// ui/index.tsx
+const sharedStateNotifier = createCoalescedNotifier(notifySharedStateChanged, SharedStateNotifyDelayMs,
+  { setTimeout: (fn, ms) => window.setTimeout(fn, ms), clearTimeout: handle => window.clearTimeout(handle) })
+repositoriesStore.onDidChangeLocally(() => sharedStateNotifier.notify('repositories'))
+ipcRenderer.on('shared-state-changed', (_, kind) => { if (kind === 'repositories') { repositoriesStore.reload() } })
+```
+
+- [ ] **Step 1: Tests first.**
+  - `shared-state-sync-test.ts` (a recording fake for the timers):
+    - `the first notify of a kind sends after the delay`: nothing is sent before the timer fires; then `['repositories']`.
+    - `notifies within the delay are merged`: 3 notifies -> 1 send.
+    - `each kind is sent on its own`: `repositories` and `accounts` -> 2 sends, one of each.
+    - `a notify after the send starts a new delay`: 2 sends in total.
+    - `dispose cancels a pending send`.
+    - `isSharedStateKind accepts only the two kinds`: `'repositories'`, `'accounts'` -> true; `'preferences'`, `1`, `null` -> false.
+  - `repositories-store-test.ts` (add). A second store `new RepositoriesStore(new TestRepositoriesDatabase())` without `reset()` shares the database, like a second window.
+    - `local changes are reported`: `addRepository`, `updateRepositoryAlias`, `removeRepository` -> the `onDidChangeLocally` count is 3.
+    - `reload emits what another store wrote`: the other store adds `/other/repo`; `repositoriesStore.reload()`; the next `onDidUpdate` list contains `/other/repo`.
+    - `a reload is never a local change`: count 0 after `reload()`. This pins the no-echo rule: a broadcast reload can never broadcast again.
+    - `upserting unchanged GitHub metadata is not a local change` (in the existing `updating a GitHub repository` describe, with its `endpoint` and `apiRepo`): first `upsertGitHubRepository(endpoint, apiRepo)` -> count 1; the same call again -> still 1. This pins R6: the background refresh in each window must not start a broadcast ping-pong.
+  - `ipc-contract-test.ts`: add `'notify-shared-state-changed'` and `'shared-state-changed'` to the request channel list.
+
+  **Check:** the new tests fail; the contract test fails to compile until the channels exist.
+- [ ] **Step 2: Implement** the module, the store methods, the channels, the proxy, the main-process relay and the renderer wiring. **Check:** Step 1 files pass; tsc exit 0; a code search finds no `ipcRenderer` or `ipcMain` import from `electron` in the changed files.
+- [ ] **Step 3: Verify.** tsc (both), `npm run lint:src`, `npm run test:unit`, `npm run preflight`. **Check:** all exit 0.
+- [ ] **Step 4: Commit** `feat(windows): keep the repository list in step across windows` (trailer).
+
+### Task 19e: Adopt accounts signed in or out in other windows
+
+Goal:
+- A sign-in or sign-out in one window shows in every other window without a relaunch.
+- Reloading never writes, so it never echoes.
+- Reloading never disturbs live credential sessions.
+
+**Files:**
+- Modify: `app/src/lib/stores/accounts-store.ts`, `app/src/ui/index.tsx`.
+- Create: `app/test/unit/accounts-store-window-sync-test.ts`.
+
+**Interfaces:**
+```ts
+// accounts-store.ts
+/**
+ * Brings this window's accounts in line with what other windows persisted. Adopts `users` entries whose key this window
+ * has not loaded: it reads their credential as loadFromStore does, then `credentials.restore`, and adds the key to `ownUserKeys`.
+ * Forgets accounts this window knows that are gone from `users` (forgetAccountsRemovedElsewhere).
+ * Never writes `users`, secure storage or `commit-identity-settings`; never calls `credentials.restore` for a key that is loaded;
+ * never deletes an unreadable or unusable credential (that window owns it).
+ * Skips entries that loadFromStore would migrate (legacy credential fields, no apiType, an old GHE endpoint) until the next launch.
+ * Calls run one after another. Emits onDidUpdate only when the list of account keys or tokens changed.
+ */
+public reloadFromStorage(): Promise<void>
+/** Called after this window wrote `users` (end of save()). Not called by reloadFromStorage. */
+public onDidPersist(fn: () => void): Disposable
+
+// ui/index.tsx (after 19d's wiring)
+accountsStore.onDidPersist(() => sharedStateNotifier.notify('accounts'))
+// in the 'shared-state-changed' listener:
+//   kind === 'accounts' -> accountsStore.reloadFromStorage().catch(e => log.error('Could not reload the accounts changed in another window', e))
+```
+
+- [ ] **Step 1: Tests first** in `accounts-store-window-sync-test.ts`. Reuse the two-window setup of `account-token-lifecycle-test.ts`: `setup()` and `window(data, secure)` give two `AccountsStore` over one `InMemoryStore` and one `AsyncInMemoryStore`. Copy the helpers, or move them to `app/test/helpers/accounts-two-windows.ts` and import them in both files.
+  - `adopts an account another window signed in`: first adds `account`; second opens; first adds `other`; `await second.reloadFromStorage()`. Then `second.getAll()` deep-equals `[account, other]` sorted as the store sorts, and `other`'s token is the one first stored.
+  - `forgets an account another window removed`: first adds `account`; second opens; `first.removeAccount(account)`; `second.reloadFromStorage()`. Then `second.getAll()` is `[]`.
+  - `reloading writes nothing`: spies on `data.setItem`, `secure.setItem` and `secure.deleteItem` show 0 calls during `reloadFromStorage()`.
+  - `emits only when the accounts changed`: a reload with a new account -> 1 update; a second reload -> 0.
+  - `skips an account whose credential cannot be read yet`: `secure.getItem` returns null for `other` -> not adopted, and nothing is deleted; once it is readable, the next reload adopts it.
+  - `a reload started during another reload runs after it`: two calls without awaiting -> both resolve; `other` is in the list exactly once.
+  - `an adopted account removed in this window disappears from the other`: second adopts `other`; `second.removeAccount(other)`; `first.reloadFromStorage()` -> first lacks `other`.
+  - `saving notifies onDidPersist and reloading does not`: `addAccount` -> 1; `reloadFromStorage` -> still 1.
+
+  **Check:** the file fails first (TypeError: not a function).
+- [ ] **Step 2: Implement.** Factor the per-entry credential read of `loadFromStore` into a private helper that both use; `loadFromStore`'s behaviour is unchanged. **Check:**
+  - The Step 1 file passes.
+  - `npm run test:unit -- app/test/unit/account-token-lifecycle-test.ts`, `npm run test:unit -- app/test/unit/accounts-store-test.ts` and `npm run test:unit -- app/test/unit/credential-sessions-test.ts` pass unchanged.
+- [ ] **Step 3: Wire** `ui/index.tsx`. **Check:** tsc exit 0.
+- [ ] **Step 4: Verify.** tsc (both), `npm run lint:src`, `npm run test:unit`, `npm run preflight`. **Check:** all exit 0.
+- [ ] **Step 5: Commit** `feat(windows): adopt accounts signed in or out in other windows` (trailer).
+
+### Task 19f: The main process knows every window's tabs (routing, window list, window count)
+
+Goal:
+- Each window reports its tabs to the main process.
+- Opening a repository from the CLI, Finder or a second instance goes to the window that has it.
+- The main process answers "which other windows exist" and tells every window how many windows are open.
+
+**Files:**
+- Modify: `app/src/lib/workspace/window-routing.ts`, `app/test/unit/workspace/window-routing-test.ts`, `app/src/lib/ipc-shared.ts`, `app/test/unit/ipc-contract-test.ts`, `app/src/ui/main-process-proxy.ts`, `app/src/main-process/app-window.ts`, `app/src/main-process/main.ts`, `app/src/ui/app.tsx`, `docs/pro-max/SELECTION-AUDIT.md`.
+
+**Interfaces:**
+```ts
+// window-routing.ts (additions)
+export interface IWindowWorkspaceSummary {
+  /** alias ?? name of the focused pane's repository, or null. */
+  readonly activeRepositoryName: string | null
+  /** Paths of the repositories of every tab, strip order; tabs of unknown repositories are skipped; cloning repositories give their clone path. */
+  readonly tabRepositoryPaths: ReadonlyArray<string>
+}
+export const emptyWindowWorkspaceSummary: IWindowWorkspaceSummary
+/** With no tabs (the upstream one-repository path), the selected repository alone. */
+export function buildWindowWorkspaceSummary(workspace: IWorkspaceState,
+  repositories: ReadonlyArray<Repository | CloningRepository>, selected: Repository | CloningRepository | null): IWindowWorkspaceSummary
+export function isSameWindowWorkspaceSummary(a: IWindowWorkspaceSummary, b: IWindowWorkspaceSummary): boolean
+
+// ipc-shared.ts
+// RequestChannels:
+'set-window-workspace-summary': (summary: IWindowWorkspaceSummary) => void   // renderer -> main
+'window-count-changed': (count: number) => void                               // main -> every loaded window
+// RequestResponseChannels:
+'get-move-tab-targets': () => Promise<ReadonlyArray<IMoveTabTargetWindow>>    // the other loaded, visible windows, ascending slot
+
+// main-process-proxy.ts
+export const setWindowWorkspaceSummary = sendProxy('set-window-workspace-summary', 1)
+export const getMoveTabTargets = invokeProxy('get-move-tab-targets', 0)
+
+// app-window.ts
+public get workspaceSummary(): IWindowWorkspaceSummary          // emptyWindowWorkspaceSummary until set
+public setWorkspaceSummary(summary: IWindowWorkspaceSummary): void
+
+// main.ts
+const focusOrder = new Array<number>()     // window ids, most recently focused first; 'browser-window-focus' moves an id to the front; onClosed removes it
+function windowsByFocus(): ReadonlyArray<AppWindow>   // loaded windows: focusOrder first, then the rest in creation order
+// findWindowForRepositoryPath(rawTargetPath) keeps its name and caller (handleCLIAction); body:
+//   pickWindowForRepositoryPath(windowsByFocus().map(w => ({ windowId: w.id, activePath: w.selectedRepositoryPath,
+//     tabPaths: w.workspaceSummary.tabRepositoryPaths })), rawTargetPath, normalizeRepositoryPath, Path.sep) -> windows.get(id) ?? null
+function broadcastWindowCount(): void      // windows.size to every loaded window; called after each window's did-load and in onClosed
+// handlers: 'set-window-workspace-summary' -> getAppWindowFromWebContents(event.sender)?.setWorkspaceSummary(summary)
+//           'get-move-tab-targets' -> windowsByFocus().filter(w => w.webContents !== event.sender && w.isVisible())
+//              .map(w => ({ windowId: w.id, slot: w.workspaceSlot, activeRepositoryName: w.workspaceSummary.activeRepositoryName,
+//                           tabCount: w.workspaceSummary.tabRepositoryPaths.length })) sorted by slot
+```
+`app.tsx`: in `componentDidMount` and `componentDidUpdate`, compute `buildWindowWorkspaceSummary(this.state.workspace, this.state.repositories, this.state.selectedState?.repository ?? null)`. Send it with `setWindowWorkspaceSummary` when it differs (`isSameWindowWorkspaceSummary`) from the last one sent. The upstream `set-window-selected-repository` channel stays as it is: it remains the `activePath` source.
+
+- [ ] **Step 1: Tests first** in `window-routing-test.ts` (add):
+  - `the summary lists tab paths in strip order and names the active repository`: tabs A, B, selected B -> `{ activeRepositoryName: 'repo-b', tabRepositoryPaths: [A.path, B.path] }`.
+  - `the summary uses the alias as the name`.
+  - `without tabs the summary is the selected repository`: empty workspace, selected A -> `{ 'repo-a', [A.path] }`; nothing selected -> `emptyWindowWorkspaceSummary`.
+  - `the summary skips tabs of unknown repositories`.
+  - `summaries compare by value`.
+
+  Then add the three channels to `ipc-contract-test.ts`. **Check:** the new tests fail first.
+- [ ] **Step 2: Implement** the pure additions, the channels, the proxies, `AppWindow`, `main.ts` and `app.tsx`. **Check:**
+  - Step 1 passes; tsc exit 0.
+  - A code search of `main.ts` finds `pickWindowForRepositoryPath(` inside `findWindowForRepositoryPath`.
+  - `broadcastWindowCount()` is called in `createWindow`'s did-load handler and in `onClosed`.
+- [ ] **Step 3: Audit.** In `docs/pro-max/SELECTION-AUDIT.md`, set the Task column of rows A01, W01, W02, W03 and W04 to `19f` and add one line to each saying how it is resolved. **Check:** a search of the file finds no `none (Phase 3)` left.
+- [ ] **Step 4: Verify.** tsc (both), `npm run lint:src`, `npm run test:unit`, `npm run preflight`. **Check:** all exit 0.
+- [ ] **Step 5: Commit** `feat(windows): route repositories to the window that has their tab` (trailer).
+
+### Task 19g: Moving a tab between windows (protocol)
+
+Goal:
+- A tab moves to an existing or a new window. The target window adopts it first, and the source releases it only after the target has confirmed.
+- Every failure leaves the tab where it was.
+
+**Files:**
+- Create: `app/src/main-process/tab-move-coordinator.ts`.
+- Test: `app/test/unit/main-process/tab-move-coordinator-test.ts`, `app/test/unit/stores/app-store-tab-move-test.ts`.
+- Modify: `app/src/lib/ipc-shared.ts`, `app/test/unit/ipc-contract-test.ts`, `app/src/ui/main-process-proxy.ts`, `app/src/main-process/main.ts`, `app/src/lib/stores/app-store.ts`, `app/src/ui/dispatcher/dispatcher.ts`, `app/src/ui/index.tsx`.
+
+**Interfaces:**
+```ts
+// tab-move-coordinator.ts (type-only imports from electron, as authenticated-image-token-resolver.ts)
+export const AdoptTabTimeoutMs = 15_000
+export interface ITabMoveWindow { readonly id: number; readonly webContents: WebContents }
+export interface ITabMoveCoordinatorDeps {
+  /** A loaded window by id, or null. */
+  findWindow(windowId: number): ITabMoveWindow | null
+  /** Creates an 'empty' window (placed at `at` when given, next to the source otherwise) and resolves once it has loaded; null if it closed first. */
+  openWindow(source: WebContents, at: { readonly x: number; readonly y: number } | null): Promise<ITabMoveWindow | null>
+  /** Closes a window the coordinator opened for a move that did not succeed. */
+  closeWindow(window: ITabMoveWindow): void
+  readonly timeoutMs?: number      // default AdoptTabTimeoutMs
+}
+export function createTabMoveCoordinator(deps: ITabMoveCoordinatorDeps): {
+  /** Never rejects. Window target equal to the source -> 'failed'. Unknown window, or a new one that closed before loading -> 'target-gone'.
+   *  Sends 'adopt-tab'(requestId, repositoryId, path) to the target. Target 'destroyed' before answering -> 'target-gone';
+   *  no answer within timeoutMs -> 'timed-out'. A window opened for the move is closed unless the result is 'opened' or 'focused'. */
+  move(source: WebContents, request: IMoveTabRequest): Promise<MoveTabResult>
+  /** The target's answer. Ignored unless it comes from the window that was asked, for a pending request. A value that fails isAdoptTabResult counts as 'failed'. */
+  acceptAdoptResult(sender: WebContents, requestId: number, result: unknown): void
+}
+
+// ipc-shared.ts
+// RequestChannels:
+'adopt-tab': (requestId: number, repositoryId: number, path: string) => void     // main -> target renderer
+'adopted-tab': (requestId: number, result: AdoptTabResult) => void                // target renderer -> main
+// RequestResponseChannels:
+'move-tab-to-window': (request: IMoveTabRequest) => Promise<MoveTabResult>        // source renderer -> main
+
+// main-process-proxy.ts
+export const moveTabToWindow = invokeProxy('move-tab-to-window', 1)
+export const sendAdoptedTab = sendProxy('adopted-tab', 2)
+
+// app-store.ts
+private readonly movingTabIds = new Set<TabId>()
+private moveTabToWindowProxy: (request: IMoveTabRequest) => Promise<MoveTabResult> = moveTabToWindow   // seam for tests
+private closeWindowProxy: () => void = closeWindow                                                       // seam for tests
+/** Target side. Finds the repository by id. When this.repositories lacks it, reads the database once:
+ *  this.setRepositories(await this.repositoriesStore.getAll()); this.updateRepositorySelectionAfterRepositoriesChanged().
+ *  'failed' when the id is still unknown or normalizePath(repository.path) !== normalizePath(path).
+ *  If it already has a tab: _selectRepository(it) -> 'focused'. Else _selectRepository(it) -> 'opened' (the 15b hook opens a tab in the active pane). */
+public async _adoptWorkspaceTab(repositoryId: number, path: string): Promise<AdoptTabResult>
+/** Source side. 'failed' (proxy not called) when the tab is unknown, already moving, or its repository cannot move (canMoveTab).
+ *  Otherwise asks the main process; on shouldReleaseSourceTab(result), _releaseWorkspaceTab(tabId). Returns the result. */
+public async _moveWorkspaceTab(tabId: TabId, target: MoveTabTarget): Promise<MoveTabResult>
+/** Like 15b _closeWorkspaceTab but allowed to close the last tab. When the workspace is then empty: _selectRepository(null), then this.closeWindowProxy(). */
+private async _releaseWorkspaceTab(tabId: TabId): Promise<void>
+
+// dispatcher.ts
+public moveTabToWindow(tabId: TabId, target: MoveTabTarget): Promise<MoveTabResult>
+public adoptTab(repositoryId: number, path: string): Promise<AdoptTabResult>
+
+// ui/index.tsx
+ipcRenderer.on('adopt-tab', (_, requestId, repositoryId, path) => {
+  dispatcher.adoptTab(repositoryId, path)
+    .catch(e => { log.error('Could not adopt a tab from another window', e); return 'failed' as const })
+    .then(result => sendAdoptedTab(requestId, result))
+})
+
+// main.ts
+const tabMoveCoordinator = createTabMoveCoordinator({
+  findWindow: id => { const w = windows.get(id); return w !== undefined && w.isLoaded ? w : null },
+  openWindow: (source, at) => new Promise(resolve => {
+    // placement: at === null ? undefined (createWindow cascades) : placeNewWindow(<source window>.getBounds(), at, screen.getDisplayNearestPoint(at).workArea)
+    // createWindow({ mode: 'empty', placement }, w => resolve(w)); onClosed before did-load -> resolve(null)
+  }),
+  closeWindow: w => windows.get(w.id)?.closeWindow(),
+})
+ipcMain.handle('move-tab-to-window', (event, request) => tabMoveCoordinator.move(event.sender, request))
+ipcMain.on('adopted-tab', (event, requestId, result) => tabMoveCoordinator.acceptAdoptResult(event.sender, requestId, result))
+```
+
+- [ ] **Step 1: Coordinator tests first** in `tab-move-coordinator-test.ts`. Fake windows are `{ id, webContents }`, where the web contents is an `EventEmitter` with `send = mock.fn()` and `isDestroyed = () => false`, as in `authenticated-image-token-resolver-test.ts`.
+  - `asks an existing window and resolves with its answer`: `send` gets `['adopt-tab', 0, 7, '/r/a']`; `acceptAdoptResult(target, 0, 'opened')` -> `'opened'`.
+  - `ignores answers from other windows and for unknown requests`.
+  - `an unknown target window resolves target-gone`.
+  - `a target destroyed before answering resolves target-gone`: emit `'destroyed'`.
+  - `no answer within the timeout resolves timed-out`: `timeoutMs: 1`.
+  - `a late answer after the timeout is ignored`: no throw; a later move gets a fresh request id.
+  - `moving to the source window fails`.
+  - `a new window is opened and asked`: `openWindow` resolves a fake; answer `'opened'` -> `'opened'`; `closeWindow` not called.
+  - `a new window that does not adopt is closed again`: answer `'failed'` -> `'failed'`; `closeWindow` called once with that window.
+  - `a new window that closes before loading resolves target-gone`.
+  - `an invalid answer counts as failed`: `acceptAdoptResult(target, 0, 'bogus')`.
+
+  **Check:** fails first, then passes after implementing the module.
+- [ ] **Step 2: Store tests first** in `app-store-tab-move-test.ts`. Use the 15b harness (RV). Add `moveTabToWindow` and `closeWindow` to the harness's `main-process-proxy` module mock if it lists its exports (RV). Set `appStore['moveTabToWindowProxy']` to a recording fake that returns a chosen result, and `appStore['closeWindowProxy']` to a counter.
+  - `adopting opens a tab in the active pane`: A open; adopt `(B.id, B.path)` -> `'opened'`; tabs `[A, B]`; active pane shows B; selected B.
+  - `adopting a repository that already has a tab focuses it`: tabs A, B with A active; adopt B -> `'focused'`; 2 tabs; selected B.
+  - `adopting reads the database once for an id it does not know`: a second `new RepositoriesStore(new TestRepositoriesDatabase())` adds `/r/new` (another window). Adopt `(itsId, '/r/new')` -> `'opened'`, and that repository is in `getState().repositories`.
+  - `adopting with another path or an unknown id fails`: `(B.id, '/elsewhere')` -> `'failed'`; `(999, '/r/x')` -> `'failed'`; tabs unchanged.
+  - `a move the target accepted releases the source tab`: tabs A, B; move B with the fake answering `'opened'`. Then tabs `[A]`, and the request deep-equals `{ repositoryId: B.id, path: B.path, target: { kind: 'window', windowId: 3 } }`.
+  - `a focused answer also releases the source tab`.
+  - `a failed, gone or timed-out move keeps the tab`: each of the three answers -> tabs `[A, B]`.
+  - `moving the only tab to another window closes this window`: tabs `[A]`, answer `'opened'` -> `workspace === emptyWorkspace`, `selectedState === null`, `closeWindowProxy` called once.
+  - `a second move of the same tab while one runs fails`: the fake returns a pending promise; the second call returns `'failed'`; the fake was called once.
+  - `cloning and missing repositories cannot move`: -> `'failed'`; fake not called.
+
+  **Check:** fails first.
+- [ ] **Step 3: Implement** the store methods, the dispatcher, the channels and proxies (and add the three channels to `ipc-contract-test.ts`), the `main.ts` coordinator and handlers, and the `ui/index.tsx` listener. **Check:** Steps 1-2 pass; tsc exit 0.
+- [ ] **Step 4: Verify.** tsc (both), `npm run lint:src`, `npm run test:unit`, `npm run preflight`. **Check:** all exit 0.
+- [ ] **Step 5: Commit** `feat(windows): move a tab to another window once that window has taken it` (trailer).
+
+### Task 19h: Move from the tab context menu; the strip with one tab when windows share tabs
+
+Goal:
+- The tab context menu offers "Move to New Window" and "Move to Window ▸ <other windows>".
+- The strip shows a single tab while 2 or more windows are open; that tab's close button closes the window.
+- A failed move shows its message.
+
+**Files:**
+- Modify: `app/src/ui/workspace/workspace-context-menu.ts` (RV, 16b), `app/test/unit/workspace/workspace-context-menu-test.ts`, `app/src/ui/workspace/workspace-view.ts` (RV, 16a), `app/test/unit/workspace/workspace-view-test.ts`, `app/test/unit/stores/app-store-tab-move-test.ts`, `app/src/lib/app-state.ts`, `app/src/lib/stores/app-store.ts`, `app/src/ui/dispatcher/dispatcher.ts`, `app/src/ui/index.tsx`, `app/src/ui/app.tsx`.
+
+**Interfaces:**
+```ts
+// workspace-context-menu.ts (RV: 16b buildTabContextMenu(view, tabCount, actions: { openInNewWindow, close }))
+export interface ITabContextMenuActions {
+  readonly openInNewWindow: () => void
+  readonly moveToNewWindow: () => void
+  readonly moveToWindow: (windowId: number) => void
+  readonly close: () => void
+}
+export function buildTabContextMenu(view: IWorkspaceTabView, tabCount: number,
+  moveTargets: ReadonlyArray<{ readonly windowId: number; readonly label: string }>, actions: ITabContextMenuActions): ReadonlyArray<IMenuItem>
+// [ 'Open in New Window' (enabled: canMoveTab(view)),
+//   'Move to New Window' (enabled: canMoveTabToNewWindow(tabCount, view)),
+//   'Move to Window' (submenu: one item per target with its label; enabled: canMoveTab(view) && moveTargets.length > 0; no submenu when empty),
+//   separator,
+//   'Close Tab' (enabled: tabCount >= 2) ]
+// Labels are title case (macOS only). No menu item carries a MenuIDs id.
+
+// workspace-view.ts (RV: 16a shouldShowTabStrip(workspace))
+/** tabs >= 2, or tabs >= 1 while windowCount >= 2 (Decision 6). */
+export function shouldShowTabStrip(workspace: IWorkspaceState, windowCount: number): boolean
+
+// app-state.ts, IAppState
+/** Open app windows, as told by the main process; 1 until told. */
+readonly windowCount: number
+// app-store.ts
+public _setWindowCount(count: number): void          // ignores values that are not integers >= 1; emits only on change
+// dispatcher.ts
+public setWindowCount(count: number): void
+// ui/index.tsx
+ipcRenderer.on('window-count-changed', (_, count) => dispatcher.setWindowCount(count))
+```
+`app.tsx` changes:
+- The tab strip's `onContextMenu(tabId)`:
+  1. `const targets = moveTargetLabels(await getMoveTabTargets())`.
+  2. `showContextualMenu(buildTabContextMenu(view, tabs.length, targets, { openInNewWindow: (16b), moveToNewWindow: () => this.moveTab(tabId, { kind: 'new-window', at: null }), moveToWindow: id => this.moveTab(tabId, { kind: 'window', windowId: id }), close: (16b) }))`.
+- `private async moveTab(tabId: TabId, target: MoveTabTarget)`: `const result = await this.props.dispatcher.moveTabToWindow(tabId, target)`; then `const message = moveTabFailureMessage(result)`; when it is not null, `this.props.dispatcher.postError(new Error(message))`.
+- The strip's close action on the only tab calls `closeWindow()` from `main-process-proxy`. With 2 or more tabs it calls `dispatcher.closeTab` (16b).
+- Every `shouldShowTabStrip(ws)` call becomes `shouldShowTabStrip(ws, this.state.windowCount)`.
+
+- [ ] **Step 1: Tests first.**
+  - `workspace-context-menu-test.ts`: update the 16b tests to the new signature, then add:
+    - `lists Open in New Window, Move to New Window, Move to Window and Close Tab`: labels in this order, with a separator before Close Tab.
+    - `Move to New Window needs two tabs`.
+    - `Move to Window lists the other windows and calls back with the window id`: targets `[{ 4, 'Window 1: repo-b' }, { 7, 'Window 2: repo-a and 2 more' }]`; the submenu labels equal those; the second item's action calls `moveToWindow(7)`.
+    - `Move to Window is disabled when no other window is open`.
+    - `the move items are disabled for cloning and missing repositories`.
+  - `workspace-view-test.ts`: `the strip shows one tab while another window is open`: (1 tab, 2 windows) -> true; (1, 1) -> false; (0, 2) -> false; (2, 1) -> true.
+  - `app-store-tab-move-test.ts` (add): `the window count is in the state and ignores invalid values`: 2 -> 2; then 0 -> still 2; then 1.5 -> still 2.
+
+  **Check:** fail first.
+- [ ] **Step 2: Implement** the menu, the view rule, state, store, dispatcher, `ui/index.tsx` and `app.tsx`. **Check:** Step 1 passes; tsc exit 0; a code search finds no `shouldShowTabStrip(` call with one argument.
+- [ ] **Step 3: Verify.** tsc (both), `npm run lint:src`, `npm run test:unit`, `npm run preflight`. **Check:** all exit 0.
+- [ ] **Step 4: Commit** `feat(windows): move tabs from the tab context menu and show the strip while windows share tabs` (trailer).
+
+### Task 19i: Window > Move Tab to New Window
+
+Goal: the Window menu gains a "Move Tab to New Window" item for the active tab. It is enabled with two or more tabs and a movable repository, and it disables itself like every menu item while a dialog is open.
+
+**Files:**
+- Modify: `app/src/models/menu-ids.ts`, `app/src/main-process/menu/menu-event.ts`, `app/src/main-process/menu/build-default-menu.ts`, `app/src/lib/menu-update.ts`, `app/src/lib/workspace/workspace-menu-state.ts` (RV, 16b), `app/test/unit/workspace/workspace-menu-state-test.ts`, `app/test/unit/main-process/menu-test.ts`, `app/src/ui/app.tsx`.
+
+**Interfaces:**
+```ts
+// menu-ids.ts and menu-event.ts: add 'move-tab-to-new-window' to both unions
+// build-default-menu.ts, darwin Window menu, after the 16b close item:
+//   [ minimize, zoom, close (CmdOrCtrl+Alt+Shift+W, 16b), separator,
+//     { label: 'Move Tab to New Window', id: 'move-tab-to-new-window', click: emit('move-tab-to-new-window') },
+//     separator, front ]
+// workspace-menu-state.ts (RV: 16b getWorkspaceMenuState(s), IWorkspaceMenuState)
+export interface IWorkspaceMenuState { /* 16b fields */ readonly moveTabToNewWindow: boolean }
+export function getWorkspaceMenuState(s: IWorkspaceState, activeTabMovable: boolean): IWorkspaceMenuState
+// moveTabToNewWindow: s.tabs.length >= 2 && activeTabMovable
+// menu-update.ts: 'move-tab-to-new-window' in allMenuIds; activeTabMovable = the selected repository is a Repository and not missing
+// app.tsx onMenuEvent: case 'move-tab-to-new-window': const id = activeTabId(ws); if (id !== null) this.moveTab(id, { kind: 'new-window', at: null })
+```
+
+- [ ] **Step 1: Tests first.**
+  - `workspace-menu-state-test.ts`: `move tab to new window needs two tabs and a movable active repository`. Cases: (2 tabs, movable) -> true; (1 tab, movable) -> false; (2 tabs, not movable) -> false. Update the 16b calls to pass `true`.
+  - `menu-test.ts`:
+    - `the Window menu has Move Tab to New Window without an accelerator`: find id `move-tab-to-new-window` in the darwin template; `accelerator` is undefined. Skip off darwin, as the other darwin-only tests do.
+    - The 16b test `each workspace accelerator is used exactly once` still passes.
+
+  **Check:** fail first.
+- [ ] **Step 2: Implement.** **Check:** Step 1 passes; tsc exit 0; `npm run test:unit -- app/test/unit/main-process/menu-test.ts` passes.
+- [ ] **Step 3: Verify.** tsc (both), `npm run lint:src`, `npm run test:unit`, `npm run preflight`. **Check:** all exit 0.
+- [ ] **Step 4: Commit** `feat(windows): add Window > Move Tab to New Window` (trailer).
+
+### Task 19j: Drag a tab out of the strip
+
+Goal: a tab dropped outside its own window moves:
+- over another app window, to that window;
+- over empty space, to a new window at the drop point (not for the only tab).
+
+Drops inside the source window keep the 16b behaviour (reorder, split).
+
+**Files:**
+- Modify: `app/src/ui/workspace/workspace-tab-strip.tsx` (RV, 16b), `app/src/ui/workspace/workspace.tsx` (RV, 16b), `app/test/unit/ui/workspace-tab-strip-test.tsx`, `app/test/unit/ui/workspace-drop-test.tsx`, `app/src/lib/ipc-shared.ts`, `app/test/unit/ipc-contract-test.ts`, `app/src/ui/main-process-proxy.ts`, `app/src/main-process/main.ts`, `app/src/ui/app.tsx`.
+
+**Interfaces:**
+```ts
+// ipc-shared.ts, RequestResponseChannels
+'resolve-tab-drop': () => Promise<TabDropTarget>
+// main.ts: tabDropTarget(screen.getCursorScreenPoint(), <sender window id>,
+//   windowsByFocus().map(w => ({ windowId: w.id, bounds: w.getBounds(), isVisible: w.isVisible() && !w.isMinimized() })))
+//   (AppWindow gets isMinimized already; add nothing else)
+// main-process-proxy.ts
+export const resolveTabDrop = invokeProxy('resolve-tab-drop', 0)
+// WorkspaceTabStrip props (RV: 16b) += onTabDragEnd: (tabId: TabId) => void   // from each tab's onDragEnd
+//   dragstart: dataTransfer.setData(TabDragMimeType, tabId) is the ONLY setData call; effectAllowed = 'move'
+//   (no text/plain or text/uri-list, so Finder, Terminal and editors refuse the drop and the gesture stays a tab move)
+// Workspace props (RV: 16b) += onTabDraggedOut: (tabId: TabId) => void
+//   Workspace keeps dropHandledHere: false on its strip's dragstart, true in its reorder drop and split-zone drop handlers;
+//   on onTabDragEnd(tabId) it calls onTabDraggedOut(tabId) only when dropHandledHere is false.
+//   It accepts tab drags from other windows: onDragOver on .workspace with TabDragMimeType in dataTransfer.types while no local
+//   drag runs -> preventDefault and dropEffect = 'move'; onDrop then -> preventDefault only (the source window moves the tab).
+//   The strip's reorder drop ignores tab ids it does not render.
+// app.tsx
+private onTabDraggedOut = async (tabId: TabId) => {
+  const target = moveTargetForDrop(await resolveTabDrop(), this.state.workspace.tabs.length)
+  if (target !== null) { await this.moveTab(tabId, target) }
+}
+```
+
+- [ ] **Step 1: Tests first.** Use `fireEvent` with a `dataTransfer` stub that records `setData` and exposes `types`, as in the 16b tests.
+  - `workspace-tab-strip-test.tsx`:
+    - `dragstart sets only the tab type`: exactly one `setData` call, with `TabDragMimeType`.
+    - `dragend reports the tab`: `onTabDragEnd` is called with its id.
+  - `workspace-drop-test.tsx`:
+    - `a drag that ends without a drop here is dragged out`: dragstart then dragend -> `onTabDraggedOut(id)`.
+    - `a drag that ends after a reorder drop is not dragged out`.
+    - `a drag that ends after a split-zone drop is not dragged out`.
+    - `a tab dragged in from another window is accepted on dragover`: no local dragstart; dragover with `types: [TabDragMimeType]` -> `defaultPrevented` is true.
+    - `a drop from another window neither reorders nor splits`: `onReorder` and `splitTab` are not called.
+  - Add `'resolve-tab-drop'` to `ipc-contract-test.ts`.
+
+  **Check:** fail first.
+- [ ] **Step 2: Implement** the components, the channel, the proxy, the main-process handler and the `app.tsx` handler. **Check:** Step 1 passes; tsc exit 0.
+- [ ] **Step 3: Verify.** tsc (both), `npm run lint:src`, `npm run test:unit`, `npm run preflight`. **Check:** all exit 0. Real cross-window dragging cannot be automated. 19k lists it for the owner's manual check.
+- [ ] **Step 4: Commit** `feat(windows): drag a tab out of the strip to move it to another or a new window` (trailer).
+
+### Task 19k: Phase 3 end-to-end tests and acceptance record
+
+Goal: prove the Phase 3 acceptance in the real app, under the isolation wrapper:
+- the same repository in two windows;
+- a move to a new window and back;
+- the repository list kept consistent;
+- routing;
+- restore of every window;
+- a closed window not restored.
+
+Then record the results.
+
+**Files:**
+- Create: `app/test/e2e/windows.e2e.ts`, `app/test/e2e/windows-helpers.ts`.
+- Modify: `app/test/e2e/workspace-helpers.ts` (RV, Task 18: `savedWorkspace(page)` gets a `slot` parameter, default 0), `docs/pro-max/PROGRESS.md`.
+
+**Interfaces:**
+```ts
+// workspace-helpers.ts (RV: 18)
+export async function savedWorkspace(page: Page, slot: number = 0): Promise<unknown>   // JSON.parse(localStorage.getItem(`promax.workspace.${slot}`))
+
+// windows-helpers.ts
+export const WindowsUserDataDir: string      // path.join(os.tmpdir(), 'github-desktop-pw-e2e-windows'): not the fixture's dir, not Task 18's
+/** parseWorkspaceSlot(new URL(page.url()).hash). Windows are told apart by slot, never by the order of 'window' events. */
+export function windowSlotOf(page: Page): number
+export function pageForSlot(app: ElectronApplication, slot: number): Page | undefined
+/** Polls app.windows() until `count` pages are open (and app.evaluate counts as many visible BrowserWindows); fails after timeoutMs. */
+export async function waitForWindowCount(app: ElectronApplication, count: number, timeoutMs?: number): Promise<void>   // default 30_000
+/** Runs `action` and resolves with the window it opens, once `.workspace-tab` or `#desktop-app-container` content is visible. */
+export async function nextWindow(app: ElectronApplication, action: () => Promise<void>): Promise<Page>
+/** One-shot patch of Menu.prototype.popup in the main process (test code only): the next popup clicks the item reached through
+ *  `labels` (exact label, or starts-with for the last one) and restores the original popup. With no match it calls the popup's callback. */
+export async function chooseNextContextMenuItem(app: ElectronApplication, labels: ReadonlyArray<string>): Promise<void>
+export async function tabNames(page: Page): Promise<ReadonlyArray<string>>   // .workspace-tab[data-repository-name] in DOM order
+/** app.evaluate(({ app }, argv) => app.emit('second-instance', {}, argv, process.cwd()), ['electron', ...args]): the real handler, no second process. */
+export async function emitSecondInstance(app: ElectronApplication, args: ReadonlyArray<string>): Promise<void>
+export async function workspaceKeys(page: Page): Promise<ReadonlyArray<string>>   // localStorage keys starting with 'promax.workspace.', sorted
+```
+Use Task 18's `launchIsolatedApp`, `createTempRepository`, `completeWelcomeFlow`, `addLocalRepository`, `emitMenuEvent` and `tabFor` (RV) for the git identity, the welcome flow and repository creation. Do not write identities or addresses in this spec.
+
+Scenarios: one `test.describe.serial`. Repositories `repo-a` to `repo-d` live under a fresh temp root. `beforeAll` launches with `launchIsolatedApp({ userDataDir: WindowsUserDataDir, freshUserData: true })` and no `cliOpen`. Window w1 is slot 0.
+1. `Open in New Window opens a window with only that repository`:
+   - Run the welcome flow; add repo-a, repo-b and repo-c in w1; click repo-a's tab.
+   - `w2 = nextWindow(() => emitMenuEvent(w1, 'open-new-window'))`.
+   - Expect `windowSlotOf(w2) === 1` and `tabNames(w2)` = `['repo-a']`. The strip is visible because 2 windows are open.
+   - Expect `tabNames(w1)` = `['repo-a', 'repo-b', 'repo-c']`.
+   - Expect no `button:has-text("Not Now")` in w2 within 3 s (19b).
+2. `Move Tab to New Window moves the tab`:
+   - Click repo-b's tab in w1; `w3 = nextWindow(() => emitMenuEvent(w1, 'move-tab-to-new-window'))`.
+   - Expect slot 2 and `tabNames(w3)` = `['repo-b']`.
+   - Expect `tabNames(w1)` = `['repo-a', 'repo-c']`, polled with `expect.poll` up to 5 s.
+3. `moving the only tab back closes the emptied window`:
+   - `chooseNextContextMenuItem(app, ['Move to Window', 'Window 1'])`; right-click `tabFor(w3, 'repo-b')`.
+   - Expect w3's `close` event within 10 s, `tabNames(w1)` to contain `repo-b`, and `waitForWindowCount(app, 2)`.
+4. `a repository added in one window appears in the other`:
+   - `addLocalRepository(w2, repo-d)` -> `tabNames(w2)` = `['repo-a', 'repo-d']`.
+   - `emitMenuEvent(w1, 'choose-repository')` -> `w1.locator('.repository-list-item').filter({ hasText: 'repo-d' })` visible within 5 s; press Escape.
+5. `removing a repository in one window closes its tab in the other`:
+   - In w2 open repo-c (choose-repository, filter `repo-c`, Enter).
+   - `emitMenuEvent(w2, 'remove-repository')`; in `dialog#confirm-remove-repository` click the `Remove` button.
+   - Expect `tabNames(w1)` without `repo-c` within 5 s.
+6. `a repository open in another window is routed there`:
+   - Click repo-a's tab in w1, so repo-b is a background tab there. Bring w2 to front.
+   - `emitSecondInstance(app, ['--cli-open=' + <repo-b path>])`.
+   - Expect `tabFor(w1, 'repo-b')` to have `aria-selected="true"` within 5 s, `tabNames(w2)` unchanged, and 2 windows.
+7. `relaunch restores every window with its tabs, panes and widths`:
+   - Record `savedWorkspace(page, slot)` and `tabNames(page)` for slots 0 and 1.
+   - `app.close()` (this runs `app.quit()`).
+   - Relaunch with `freshUserData: false`; `waitForWindowCount(app, 2)`.
+   - Per slot: the saved workspace deep-equals the recorded one, and the tab names are equal.
+   - Log the time from the launch call to both windows showing `.workspace-tab` (R8).
+8. `a window closed before quitting is not restored and its saved workspace is removed`:
+   - Close the slot 1 window through `app.evaluate(({ BrowserWindow }) => ...)`: close the window whose `webContents.getURL()` contains `ws=1&`. Then `waitForWindowCount(app, 1)`.
+   - `app.close()`; relaunch.
+   - Expect exactly 1 window, its slot is 0, and `workspaceKeys(w1)` = `['promax.workspace.0']`.
+
+Not automated, listed for the owner in PROGRESS.md:
+- dragging a tab onto another window and onto the desktop (19j);
+- Cmd+` cycling and the Window menu list on macOS;
+- a sign-in in one window showing in the other (19e is unit-tested only).
+
+- [ ] **Step 1: Helpers.** `windows-helpers.ts` and the `savedWorkspace` slot parameter. **Check:** `npx tsc --noEmit -p tsconfig.json` exit 0.
+- [ ] **Step 2: Spec** `windows.e2e.ts` as specified. **Check:** `npm run lint:src` exit 0.
+- [ ] **Step 3: Build** outside the wrapper: `npm run test:e2e:build:unpackaged`. **Check:** exit 0. Do not open `out/`. The fixture fails with "E2E app not found" when the build is missing.
+- [ ] **Step 4: Run** under the wrapper:
+  1. `script/pro-max/run-isolated.sh npm run test:e2e:run:unpackaged -- app/test/e2e/windows.e2e.ts`
+  2. `script/pro-max/run-isolated.sh npm run test:e2e:run:unpackaged -- app/test/e2e/workspace.e2e.ts`
+  3. `script/pro-max/run-isolated.sh npm run test:e2e:run:unpackaged -- app/test/e2e/app-launch.e2e.ts`
+
+  **Check:** all report every test passed. A failure is investigated, not retried blindly; scenario 3 fails first if the popup patch does not reach `MenuItem.click`. In that case, report the Electron behaviour and do not change app code to suit the test.
+- [ ] **Step 5: Full checks.** tsc (both), `npm run lint:src`, `npm run test:unit`, `npm run preflight`. **Check:** all exit 0.
+- [ ] **Step 6: Record** in `docs/pro-max/PROGRESS.md`:
+  - pass or fail per scenario;
+  - the restore time from scenario 7;
+  - the owner's manual checks listed above;
+  - the known limits: Decisions 7, 8, 9 and 10.
+
+  **Check:** the entry is present.
+- [ ] **Step 7: Commit** `test(windows): add the Phase 3 end-to-end scenarios` (trailer). Do not push or tag. The controller tags `promax-p3` and pushes after the review.
 
 ---
 
@@ -731,17 +1621,337 @@ Implement the design in `_workspace.scss` and the workspace components; capture 
 
 ## Phase 5: Hardening and install
 
-### Task 22: E2E, performance and large-repository fallback
-Complete e2e coverage of Phase 2-3 acceptance; open 10 repositories and record idle CPU and open file handles (`lsof`) in `PROGRESS.md`; test a repository with 100k files to confirm the polling fallback.
+**Phase 5 integration rulings (controller, 3 December 2026).** Tasks 22-25 were re-planned in detail (12 tasks, in this execution order: 22a, 22b, 22c, 22d, 23a, 24a, 24b, 25a, 25b, 23b, 23c, 25c). Decisions: D1 the draft PR goes into a frozen branch `pro-max/review-base` (pushed by the controller after a scan) and is created with `--repo ShakoBatiashvili/github-desktop-pro-max` explicit and base != head verified, never into desktop/desktop; D2 review and fixes come before the production build so the owner is needed once; D3 URL-scheme registration is skipped only under `--user-data-dir` (isolated launches never register the Pro Max schemes; dev sign-in keeps working); D4 the first launch of the installed app is ONE continuous owner session and an owner checklist, never an agent step (the owner decides whether to quit the real GitHub Desktop for the first import); D5 (deviates from the earlier "three independent reviewers") the final review is TWO parallel read-only opus reviewers: (1) whole-branch correctness and quality, triaging ALL deferred minors in the ledger; (2) a security review (accounts adopt/forget across windows in 19e, keychain names, the restricted importer, the IPC relay, secrets and identity in tracked files, the push scan); D6-D10 no fault-injection hook, CPU/descriptor/memory targets with hard limits in 22d, delete the git-ignored `dist/` after install (it inlines the OAuth secret), keep the dead win32 dependencies, X02 / duplicate DOM ids / commit drafts documented not fixed. Also in the final report: drag from the repository list to split is not in v1 (tab drag and Cmd+click are).
 
-### Task 23: Production build and install
-Run `npm run preflight`, then the production build (ad-hoc signed, macOS only); install `/Applications/GitHub Desktop Pro Max.app`; run beside the original; run `verify-coexistence.sh` against the packaged app. Never modify the original.
+### Task 22a: Phase 5 entry check and the push-protection bypass repository (X03)
 
-### Task 24: Docs and sync proof
-`docs/pro-max/SYNC.md` (how to merge `upstream` and `plus`), README "How to use"; a dry-run `git merge --no-commit upstream/development` and `plus/main` recorded in `PROGRESS.md`.
+**Files:** Modify: `app/src/models/popup.ts`, `app/src/ui/dispatcher/error-handlers.ts`, `app/src/ui/app.tsx`, `app/src/ui/dispatcher/dispatcher.ts`, `app/src/lib/stores/app-store.ts`, `app/src/ui/secret-scanning/push-protection-error-dialog.tsx`, `docs/pro-max/SELECTION-AUDIT.md`. Test (create): `app/test/unit/stores/app-store-push-protection-test.ts`, `app/test/unit/error-handlers-push-protection-test.ts`, `app/test/unit/ui/push-protection-error-dialog-test.tsx`.
 
-### Task 25: Final review and PR
-Whole-branch review (code review skill, three independent reviewers), fix findings, push, open a draft PR into the default branch; list owner actions in `PROGRESS.md`.
+**Interfaces:**
+```ts
+// models/popup.ts
+| { type: PopupType.PushProtectionError; secrets: ReadonlyArray<ISecretScanResult>; repository: Repository | null }
+// BypassPushProtection is unchanged: its callback closes over the repository.
+
+// error-handlers.ts, secretScanningPushProtectionErrorHandler
+dispatcher.showPopup({ type: PopupType.PushProtectionError, secrets,
+  repository: e.metadata.repository instanceof Repository ? e.metadata.repository : null })
+
+// push-protection-error-dialog.tsx props
+readonly repository: Repository | null
+readonly bypassPushProtection: (repository: Repository | null, secret: ISecretScanResult)
+  => Promise<IAPICreatePushProtectionBypassResponse | null>   // called as this.props.bypassPushProtection(this.props.repository, secret)
+
+// app.tsx
+private openBypassPushProtection = (repository: Repository | null, secret: ISecretScanResult) => Promise<IAPICreatePushProtectionBypassResponse | null>
+private bypassPushProtection = (repository: Repository | null, secret: ISecretScanResult, reason: BypassReasonType)
+  => Promise<IAPICreatePushProtectionBypassResponse | null>   // dispatcher.createPushProtectionBypass(repository, reason, secret.id, secret.bypassURL)
+// case PopupType.PushProtectionError renders repository={popup.repository}
+
+// dispatcher.ts
+public async createPushProtectionBypass(repository: Repository | null, reason: BypassReasonType, placeholderId: string, bypassURL: string)
+  : Promise<IAPICreatePushProtectionBypassResponse | null>
+// app-store.ts
+public async _createPushProtectionBypass(repository: Repository | null, reason: BypassReasonType, placeholderId: string, bypassURL: string)
+  : Promise<IAPICreatePushProtectionBypassResponse | null>
+// null or no GitHub repository: log.error('[_createPushProtectionBypass] - No GitHub repository for the failed push') and return null.
+// Never falls back to this.selectedRepository.
+```
+
+- [ ] **Step 0: Entry check (RV).** `git tag -l 'promax-p*'` lists p1-p4; `git grep -n "getMode\|onModeChange" app/src/lib/stores/helpers/repository-live-refresher.ts`; `git grep -n "data-mode" app/src/ui`; `ls app/test/e2e/workspace-helpers.ts app/test/e2e/windows-helpers.ts`; `git grep -n "export async function launchIsolatedApp\|export async function nextWindow\|export function paneFor\|export async function savedWorkspace" app/test/e2e`. **Check:** all present; differences from the quoted names listed in the report. A missing tag or file: stop and report.
+- [ ] **Step 1: Confirm the metadata.** Read the push path in `app-store.ts` (`_push` and the error wrapping it uses). **Check:** the report cites the line where push errors become `ErrorWithMetadata` with `repository`. If push errors carry no repository: stop and report (the fix would need it added there first).
+- [ ] **Step 2: Tests first.**
+  - `app-store-push-protection-test.ts` (construct the AppStore as `app-store-workspace-test.ts` does): `bypass uses the repository of the failed push, not the focused one` (selected = repository 1 on github.com; `mock.method(appStore, '_ensureRepositoryAccount', async r => { seen.push(r.id); return undefined })`; call with repository 2 that has a GitHub repository; expect resolved `null` and `seen` deep-equal `[2]`); `bypass without a repository logs and returns null` (`null` -> `null`, `_ensureRepositoryAccount` not called, `log.error` called once with a message containing `No GitHub repository for the failed push`).
+  - `error-handlers-push-protection-test.ts`: `the push protection popup carries the repository of the failed push` (an `ErrorWithMetadata` whose underlying `GitError` has `gitError: DugiteError.PushWithSecretDetected` and a remote message that `extractSecretScanningResults` parses into one secret; construct the `GitError` as existing tests do, `git grep -n "new GitError(" app/test`; dispatcher stub records `showPopup`; expect the popup's `repository` to be the metadata's repository and the handler to return `null`); `a cloning repository in the metadata gives a popup without a repository` (`CloningRepository` -> `repository === null`).
+  - `push-protection-error-dialog-test.tsx` (RTL): `the push protection dialog passes its repository to the bypass` (render with repository R and one secret, click that secret's bypass control, expect the prop called once with `(R, secret)`).
+  **Check:** each file fails only on the new tests (type errors count as failing).
+- [ ] **Step 3: Implement** the interfaces. **Check:** the three files pass; `git grep -n "selectedRepository" app/src/lib/stores/app-store.ts` shows no use inside `_createPushProtectionBypass`.
+- [ ] **Step 4: Audit.** In `SELECTION-AUDIT.md`: R31 and X03 -> "fixed (Task 22a)"; X02 -> "none (product decision: notifications follow the focused repository; README Known limitations)"; every duplicate-id row and m2 -> "accepted (Decision 10, accessibility only)". **Check:** `grep -c "none (Phase 5)" docs/pro-max/SELECTION-AUDIT.md` is 0.
+- [ ] **Step 5: Verify.** tsc (both), `npm run lint:src`, `npm run test:unit`, `npm run preflight`. **Check:** all exit 0; pass count = previous + 5.
+- [ ] **Step 6: Commit** `fix(workspace): bypass push protection in the repository whose push failed` (body: X03, audit rows closed; the trailer).
+
+### Task 22b: Acceptance matrix and the hardening e2e scenarios
+
+**Files:** Create: `app/test/e2e/hardening.e2e.ts`. Modify: `app/test/e2e/workspace-helpers.ts`, `docs/pro-max/PROGRESS.md`.
+
+**Interfaces:**
+```ts
+// workspace-helpers.ts
+export const HardeningUserDataDir: string   // path.join(os.tmpdir(), 'github-desktop-pw-e2e-hardening'): not the fixture's, Task 18's or 19k's
+/** setSize(1600, 1000); webContents.setZoomFactor(round(innerWidthAtZoom1 / cssPx, 2)); waits two animation frames; returns window.innerWidth. */
+export async function setCssContainerWidth(app: ElectronApplication, page: Page, cssPx: number): Promise<number>
+/** Visible .workspace-pane elements in DOM order, with the bounding box of their common parent. */
+export async function visiblePaneBoxes(page: Page): Promise<{
+  readonly containerWidth: number
+  readonly panes: ReadonlyArray<{ readonly name: string; readonly x: number; readonly width: number }>
+}>
+```
+
+Scenarios (`hardening.e2e.ts`, one `test.describe.serial`; repositories `repo-a`, `repo-b`, `repo-c` under a fresh temp root made with `createTempRepository`; `beforeAll` launches `launchIsolatedApp({ userDataDir: HardeningUserDataDir, freshUserData: true })`, completes the welcome flow and adds the three repositories):
+1. `an unreadable saved workspace starts with one pane` (H1a): split so 2 panes show; `page.evaluate(() => localStorage.setItem('promax.workspace.0', '{not json'))`; after 2 s expect the key still equals `'{not json'`; close; relaunch with `freshUserData: false`. Expect exactly one visible `[id="repository"]`, no crash dialog, and after one click on the repository list `savedWorkspace(page)` parses. If 2 panes come back, fail with `the saved workspace was rewritten during quit; the corrupt-restore path was not exercised`.
+2. `a saved workspace with unknown, duplicate and extra entries restores a valid layout` (H1b): split to 2 panes; take `savedWorkspace(page)`; mutate it: add a tab for repository id 999999, duplicate the first tab entry, add a 4th pane, set every width to 0.9; write it back; same 2 s guard; relaunch. Expect at most 3 visible panes, names a subset of {repo-a, repo-b, repo-c} without duplicates, every pane width >= 479, pane boxes do not overlap, and the re-saved workspace has no repository id 999999 (after one pane click).
+3. `a narrow window shows fewer panes, never overlapping or narrower than 480 px` (H2): 3 panes at `setCssContainerWidth(1600)`; record `savedWorkspace(page)` widths; for 1000 and then 900: expect visible count = `min(3, max(1, floor(containerWidth / 480)))`, no overlap, each width >= 479; back to 1600: 3 visible and the saved widths deep-equal the recorded ones. A mismatch in the widths is reported (product question), not fixed in the test.
+4. `the same repository added through a symlink focuses its existing tab` (H3): `symlinkSync(repo-a, <root>/link-a)`; `addLocalRepository(page, <root>/link-a)`. Expect `tabFor(page, 'repo-a')` count 1, no `.workspace-tab[data-repository-name="link-a"]`, `paneFor(page, 'repo-a')` has `workspace-pane--active`. A failure is a product defect: stop and report.
+5. `a finished clone replaces its tab in place` (H4): `git clone --bare <repo-c> <root>/remote-c.git` (isolated git config); `emitMenuEvent(page, 'clone-repository')`; URL tab, `file://<root>/remote-c.git`, local path `<root>/clone-c`; record the strip index of the new tab; expect, within 60 s, `tabFor(page, 'clone-c')` count 1 at the same index and its pane showing `[id="repository"]`. If the dialog rejects a `file://` URL: `test.fixme(true, 'the clone dialog does not accept file:// URLs: <message>')` and the matrix cites the 15a/15b unit tests instead.
+
+- [ ] **Step 1: Matrix.** In `PROGRESS.md` add "Phase 5 acceptance matrix": one row per *Accept* item of PLAN.md §5 Phase 2 (4) and Phase 3 (3) and per `review-focus.md` item (5); columns: criterion | test (file › exact name, from `grep -n "test(" app/test/e2e/*.e2e.ts`, or unit test names) | mode | result. **Check:** 12 rows; every row names a test or says "manual (23c)".
+- [ ] **Step 2: Helpers and spec** as specified. **Check:** `npx tsc --noEmit -p tsconfig.json` and `npm run lint:src` exit 0.
+- [ ] **Step 3: Build** [I] `npm run test:e2e:build:unpackaged` (outside the wrapper; do not open `out/`). **Check:** exit 0.
+- [ ] **Step 4: Run** [I] `script/pro-max/run-isolated.sh npm run test:e2e:run:unpackaged -- app/test/e2e/hardening.e2e.ts`, then the whole directory: `script/pro-max/run-isolated.sh npm run test:e2e:run:unpackaged`. **Check:** every test passes or is a recorded `fixme`; the opt-in specs of 22c/22d report skipped; failures are investigated, not retried blindly.
+- [ ] **Step 5: Record** the results in the matrix (date, unpackaged). **Check:** no empty result cell.
+- [ ] **Step 6: Verify** tsc (both), `npm run lint:src`, `npm run test:unit`, `npm run preflight`. **Check:** all exit 0.
+- [ ] **Step 7: Commit** `test(workspace): add the hardening scenarios and the Phase 5 acceptance matrix` (the trailer).
+
+### Task 22c: Large repositories and the polling fallback
+
+**Files:** Create: `script/pro-max/make-large-repository.mjs`, `app/test/unit/pro-max/make-large-repository-test.ts`, `app/test/unit/repository-fs-watch-emfile-test.ts`, `app/test/helpers/watch-emfile-child.ts`, `app/test/unit/pro-max/large-repository-watch-test.ts`, `app/test/e2e/large-repository.e2e.ts`, `docs/pro-max/LARGE-REPO-TEST.md`. Modify: `docs/pro-max/PROGRESS.md`.
+
+**Interfaces:**
+```
+node script/pro-max/make-large-repository.mjs <absolute target> [--files 100000] [--per-directory 100] [--storm-files 10000] [--reuse]
+  files/d0000/f000000.txt ... with unique contents ("file <n>\n"); directory names avoid every DefaultIgnoredSegments entry
+  git init -b main, add, commit; branch "storm" changes the first --storm-files files ("storm <n>\n")
+  git runs with GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1 and the placeholder identity that createTempRepository uses
+  marker: <target>/.git/promax-large-repository.json = {"files":N,"perDirectory":P,"stormFiles":S}
+  refuses (exit 1): a relative target; a non-empty target without --reuse; --reuse with a different marker;
+                    a target inside "Library/Application Support" (any case) of $HOME OR of os.userInfo().homedir
+                    (under run-isolated.sh $HOME is fake, so the real home is checked too), or inside this repository
+  --reuse with a matching marker: prints "reused <target>", exit 0
+  prints one JSON line {"target","files","directories","seconds"}; exit 2 on bad arguments
+  export function isInsideProtected(target: string, homes: ReadonlyArray<string>): boolean   // pure; main() runs only when invoked directly
+```
+```ts
+// app/test/helpers/watch-emfile-child.ts (run by the test as: /bin/sh -c 'ulimit -n 256 && exec "$0" --import tsx "$1"' <node> <this file>)
+// 1. two temp roots A (control) and B; RepositoryLiveRefresher with createFsWatch, real timers, refreshFull counting calls per id,
+//    readBadge -> { changedFiles: 0, ahead: 0, behind: 0 }, log and onModeChange recorded
+// 2. setVisible([A]); controlMode = getMode(1)
+// 3. open /dev/null until EMFILE (cap 100_000); probe Fs.watch(B, { recursive: true, persistent: false }) and record {code, errno, syscall, message}
+// 4. setVisible([A, B]); c0 = refreshFull count of 2; wait 10_500 ms; modeAfter = getMode(2); c1 = count of 2
+// 5. close the descriptors, dispose, print one JSON line {controlMode, fdsOpened, probe, modeAfter, c0, c1, logs}, exit 0
+```
+
+Tests:
+- `make-large-repository-test.ts` (spawns the script on `--files 250 --per-directory 100 --storm-files 20` under a temp dir): `creates the requested number of files in directories of the requested size` (`git ls-files` count 250; 3 directories); `creates a storm branch that changes the requested number of files` (`git diff --name-only main storm` count 20); `refuses a non-empty target without --reuse` (exit 1, nothing added); `reuses a target made with the same parameters` (exit 0, stdout starts `reused `); `refuses a target inside Application Support` (`HOME=<tmp>/home`, target `<tmp>/home/Library/Application Support/x`: exit 1, target not created); `isInsideProtected checks every home it is given` (pure import of the .mjs: `('/h1/Library/Application Support/x', ['/h0', '/h1'])` -> true, `('/h1/library/application support/x', ['/h1'])` -> true, `('/h1/Library/Application Supportx', ['/h1'])` -> false, `('/h2/x', ['/h0', '/h1'])` -> false; no test ever targets the real home); `uses no global or system git configuration` (`HOME` with a `.gitconfig` setting `commit.gpgsign = true` and `core.hooksPath = /nonexistent`: still exit 0).
+- `repository-fs-watch-emfile-test.ts` (macOS only, `{ skip, timeout: 40_000 }`, runs the child once in `before` and first asserts `fdsOpened <= 256` with the message `ulimit did not lower the descriptor limit`): `the control repository watched before the limit stays live` (`controlMode === 'live'`); `a watch that fails with EMFILE throws the documented signature` (`probe.code === 'EMFILE'`, `probe.syscall === 'watch'`, `probe.errno === -24`, `probe.message` matches `/^EMFILE: too many open files, watch '/`); `a repository whose watcher fails with EMFILE falls back to polling every 10 s` (`modeAfter === 'polling'`, `c1 >= c0 + 1`, a log line contains `The watcher of repository 2 failed, polling every 10000 ms instead`). If the real signature differs (for example the failure arrives through `onError`), report it before changing an assertion.
+- `large-repository-watch-test.ts` (skip unless `PROMAX_LARGE_REPO === '1'` on macOS; target `PROMAX_LARGE_REPO_PATH` or `$TMPDIR/promax-large-repository`, made with `--reuse`): `watching a 100k-file repository costs at most 5 file descriptors` (`readdirSync('/dev/fd').length` before and 2 s after `createFsWatch()(root, …)`; no `onError`); `a write in a 100k-file repository is reported within 2 s` (refresher with real timers; write `files/d0500/new.txt`; `refreshFull` within 2_000 ms; remove the file); `a 10k-file storm coalesces into a bounded number of refreshes` (`git checkout storm` timed as stormMs, then 7 s; refreshFull count between 1 and `ceil(stormMs / 5000) + 2`; `git checkout main`).
+- `large-repository.e2e.ts` (skip unless `PROMAX_LARGE_REPO === '1'`; `test.setTimeout(600_000)`): `a 100k-file repository opens live next to a small one` (add a small temp repository and the large one, split; `paneFor(large).locator('.workspace-pane-header__live')` has `data-mode="live"` within 60 s); `the renderer holds at most 50 more descriptors with the large repository open` (`lsof -n -P -F ft -p <renderer pid>` before adding the large repository and after it is live); `a write appears in the large repository's pane within 30 s` (records the time; above 5 s = WARN in the record); `pane focus stays under 1 s during a 10k-file checkout` (start `git checkout storm` in the background, click the other pane's header, time to `.workspace-pane--active` moving).
+
+- [ ] **Step 1: Tests first** for the script and the EMFILE child (the child file is written in this step; its refresher wiring is the code under test). **Check:** `npm run test:unit -- app/test/unit/pro-max/make-large-repository-test.ts` fails (script missing).
+- [ ] **Step 2: Implement** the script. **Check:** both unit files pass; the EMFILE file passes on this Mac (its three tests are the polling-fallback proof).
+- [ ] **Step 3: Opt-in runs** [I]: `node script/pro-max/make-large-repository.mjs "$TMPDIR/promax-large-repository"` (record the JSON line); `PROMAX_LARGE_REPO=1 npm run test:unit -- app/test/unit/pro-max/large-repository-watch-test.ts`; `npm run test:e2e:build:unpackaged`; `PROMAX_LARGE_REPO=1 script/pro-max/run-isolated.sh npm run test:e2e:run:unpackaged -- app/test/e2e/large-repository.e2e.ts`. **Check:** all pass, or a breached ceiling is reported with the numbers (Risk R6; the controller rules).
+- [ ] **Step 4: Owner script** `LARGE-REPO-TEST.md`: make the fixture (or pick a big repository of your own); open it in the installed app next to a small one; what to look at (live dot vs polling ring in the pane header, Activity Monitor CPU, `lsof -p <pid> | wc -l` for the Pro Max renderer); write a file and time it; `git checkout storm` and click between panes; what to report; cleanup (`rm -rf` of the fixture, remove it from the app). No step touches GitHub Desktop. **Check:** every step has an expected result.
+- [ ] **Step 5: Record** in PROGRESS.md "Large repositories": fixture size and build time, the EMFILE signature as observed, the three opt-in results, the e2e numbers, and the proof chain for the fallback (EMFILE child test -> 15c mode tests -> 16a `data-mode` tests, by exact test name from `git grep`). **Check:** entry present with numbers.
+- [ ] **Step 6: Verify** tsc (both), `npm run lint:src`, `npm run test:unit`, `npm run preflight`. **Check:** all exit 0; the opt-in tests report skipped in the full run.
+- [ ] **Step 7: Commit** `test(live-refresh): prove the polling fallback and measure a 100k-file repository` (the trailer).
+
+### Task 22d: Idle cost with ten repositories
+
+**Files:** Create: `app/test/e2e/perf-helpers.ts`, `app/test/unit/pro-max/perf-helpers-test.ts`, `app/test/e2e/performance.e2e.ts`. Modify: `docs/pro-max/PROGRESS.md`.
+
+**Interfaces:**
+```ts
+// perf-helpers.ts (pure: no Playwright import)
+export type Verdict = 'PASS' | 'WARN' | 'FAIL'
+/** Output of `lsof -n -P -F ft -p <pid>`: counts the `f` lines; groups by the following `t` line. */
+export function parseLsofFields(output: string): { readonly total: number; readonly byType: Readonly<Record<string, number>> }
+/** `ps -o time=` values: "M:SS.ss", "H:MM:SS", "D-HH:MM:SS" -> seconds. */
+export function parsePsCpuTime(value: string): number
+/** (after - before) CPU seconds per wall second, in percent of one core, rounded to 0.01. */
+export function cpuPercentOfOneCore(cpuSecondsBefore: number, cpuSecondsAfter: number, wallMs: number): number
+/** value <= target: PASS; <= ceiling: WARN; else FAIL. */
+export function verdict(value: number, target: number, ceiling: number): Verdict
+/** "| metric | value unit | target | ceiling | verdict |" */
+export function formatPerfRow(metric: string, value: number, unit: string, target: number, ceiling: number): string
+```
+
+Thresholds (Decision 7):
+
+| Metric | How measured | Target (PASS) | Ceiling (FAIL above) | Why |
+|---|---|---|---|---|
+| Idle CPU, all app processes | Σ `cpu.cumulativeCPUUsage` from `app.getAppMetrics()` (fallback `ps -o time= -p <pids>`) over 120 s, two windows, the higher one | ≤ 2 % of one core | 10 % | At rest the 3 visible repositories cost nothing (FSEvents is event-driven) and the 7 background tabs cost one `git status` each per 60 s, run by git outside the app. 2 % leaves room for Chromium timers kept awake by `--disable-renderer-backgrounding`; 10 % means a loop (the Task 14 carry-over: a refresh writing a watched file). |
+| git CPU (estimate, recorded only) | mean CPU of 10 runs of `git status --no-optional-locks` on repo-01 × 7 per 60 s | ≤ 0.5 % | none | git children are not in `getAppMetrics`. |
+| Descriptors, 10 vs 1 repository | Σ over app pids of `parseLsofFields(...).total` | Δ ≤ 30 | Δ ≤ 200 | No descriptor per directory or file with FSEvents; at most a few per visible watcher, none per background tab: 30 = 3 per repository. A leak per directory or per poll shows in the hundreds. |
+| Descriptor drift at idle | same, t0 and t0 + 300 s (5 background rounds) | Δ ≤ 5 | Δ ≤ 10 | Polls open and close git pipes; growth over 5 rounds is a leak. |
+| Renderer memory, 1 -> 3 visible panes | `memory.workingSetSize` of the `Tab` process | Δ ≤ 200 MB | Δ ≤ 400 MB | Each pane mounts a full repository view (changes, diff, history). |
+| Total memory, 10 repositories, 3 panes | Σ `workingSetSize` | ≤ 1.0 GB | ≤ 2.0 GB | Electron's main, GPU, utility and renderer plus the panes. |
+| Restart with 3 panes | launch -> 3 visible `[id="repository"]`, against a 1-repository relaunch | ≤ 1.5 × baseline + 1 s | ≤ 3 × baseline + 5 s | 3 panes refresh in parallel; roughly flat is expected. |
+| Pane focus, 10 repositories | click a pane header -> `.workspace-pane--active` moves, 15 clicks | median ≤ 200 ms | max ≤ 2 s | 200 ms is the Phase 2 R3 rule for the full `_selectRepository` path. |
+| Same repository in two windows (Phase 3 R7) | Δ CPU and Δ descriptors after `open-new-window` on repo-01 | recorded only | the CPU ceiling above | Two watchers, fetchers and PR updaters by design (Phase 3 Decision 10). |
+
+Spec (`performance.e2e.ts`, skip unless `PROMAX_PERF === '1'`; `test.describe.serial`; `test.setTimeout(1_200_000)` each; 10 repositories `repo-01`..`repo-10`, 200 files each, made with `createTempRepository` plus files; results appended to `PROMAX_PERF_OUT` as JSON and printed as `formatPerfRow` lines):
+1. `baseline with one repository`: fresh user data, welcome flow, add repo-01; settle 60 s; descriptors, CPU (120 s), memory; close; relaunch (`freshUserData: false`) and time to one visible `[id="repository"]`.
+2. `ten repositories in three panes at idle`: add repo-02..repo-10; renderer memory with 1 pane; `ensureContainerWidth(1500)`; `emitMenuEvent('split-tab-right')` twice; settle 60 s; renderer memory with 3 panes; two 120 s CPU windows; descriptors.
+3. `no descriptor drift over five minutes`.
+4. `pane focus with ten repositories`.
+5. `restart with three panes`.
+6. `git status cost estimate`.
+7. `the same repository in two windows`: `nextWindow(app, () => emitMenuEvent(page, 'open-new-window'))` with repo-01 active; settle 60 s; CPU window; descriptors.
+Machine state recorded in the first test: `sw_vers -productVersion`, `sysctl -n machdep.cpu.brand_string`, `uptime`.
+
+- [ ] **Step 1: Tests first** `perf-helpers-test.ts`: `parseLsofFields counts every descriptor and groups them by type` (`"p123\nfcwd\ntDIR\nf0\ntCHR\nf1\ntCHR\nf20\ntREG\nf21\ntKQUEUE\n"` -> total 5, `{ DIR: 1, CHR: 2, REG: 1, KQUEUE: 1 }`); `parseLsofFields returns zero for empty output`; `parsePsCpuTime reads minutes, hours and days` (`"0:01.50"` -> 1.5, `"12:34.56"` -> 754.56, `"1:02:03"` -> 3723, `"2-01:00:00"` -> 176400); `cpuPercentOfOneCore is CPU seconds per wall second in percent` (1.0 -> 2.2 over 120_000 ms -> 1); `verdict is PASS up to the target, WARN up to the ceiling and FAIL above` (target 2, ceiling 10: 2 -> PASS, 2.01 -> WARN, 10 -> WARN, 10.01 -> FAIL). **Check:** fails (module missing).
+- [ ] **Step 2: Implement** `perf-helpers.ts` and the spec. **Check:** unit file passes; tsc and lint exit 0.
+- [ ] **Step 3: Run** [I] `npm run test:e2e:build:unpackaged`, then `PROMAX_PERF=1 PROMAX_PERF_OUT="$TMPDIR/promax-perf-unpackaged.json" script/pro-max/run-isolated.sh npm run test:e2e:run:unpackaged -- app/test/e2e/performance.e2e.ts`. Nothing else heavy runs meanwhile. **Check:** no FAIL; a WARN is reported with the number.
+- [ ] **Step 4: Record** PROGRESS.md "Performance (unpackaged)": the rows, machine state, whether `cumulativeCPUUsage` was populated or `ps` was used. **Check:** entry present.
+- [ ] **Step 5: Verify** tsc (both), `npm run lint:src`, `npm run test:unit`, `npm run preflight`. **Check:** all exit 0.
+- [ ] **Step 6: Commit** `test(perf): measure idle cost with ten repositories and three panes` (the trailer).
+
+### Task 23a: Pre-install hardening: scheme registration gate and the install script
+
+**Files:** Modify: `app/src/lib/pro-max/protocols.ts`, `app/src/main-process/main.ts`, `app/test/unit/pro-max/protocols-test.ts`. Create: `script/pro-max/install-app.sh`, `app/test/unit/pro-max/install-app-test.ts`.
+
+**Interfaces:**
+```ts
+// protocols.ts
+/** A test launch (--user-data-dir) never claims the URL schemes; npm start and the installed app do. */
+export function shouldRegisterProtocols(mode: { readonly hasUserDataDirSwitch: boolean }): boolean
+// main.ts, app.on('ready'):
+// if (shouldRegisterProtocols({ hasUserDataDirSwitch: app.commandLine.hasSwitch('user-data-dir') })) { possibleProtocols.forEach(...) }
+// else { log.info('Not registering the URL schemes in a --user-data-dir launch') }
+```
+```
+script/pro-max/install-app.sh [--dry-run] [<source.app>]     (bash 3.2; sourceable like run-isolated.sh)
+  source default: <repo root>/dist/GitHub Desktop Pro Max-darwin-arm64/GitHub Desktop Pro Max.app
+  target: ${PROMAX_INSTALL_DIR:-/Applications}/GitHub Desktop Pro Max.app   (PROMAX_INSTALL_DIR only for tests)
+  checks, in order (any failure: exit 1, nothing changed):
+    source is a directory named "GitHub Desktop Pro Max.app" with Contents/Info.plist
+    plutil -extract CFBundleIdentifier raw == com.shakobatiashvili.GitHubDesktopProMax
+    URL schemes (plutil -extract CFBundleURLTypes.<i>.CFBundleURLSchemes.<j> raw, looped) == exactly the two Pro Max schemes
+    codesign --verify --deep --strict <source> succeeds
+    pgrep -f "GitHub Desktop Pro Max.app/Contents/MacOS/" finds nothing ("quit GitHub Desktop Pro Max first")
+    an existing target has the Pro Max identifier (never touches another app)
+  --dry-run: prints what it would do, exit 0
+  install: mv existing target to ${TMPDIR}/promax-previous-install.<yyyymmddHHMMSS>.app; ditto <source> <target>;
+           codesign --verify --deep --strict <target>; CDHash of target == CDHash of source; xattr -p com.apple.quarantine <target> fails
+  never runs open, lsregister, spctl, xattr -d or codesign --sign; exit 2 on usage errors
+```
+
+- [ ] **Step 1: Tests first.**
+  - `protocols-test.ts`: `a launch without --user-data-dir registers the URL schemes`; `a launch with --user-data-dir does not register the URL schemes`.
+  - `install-app-test.ts` (macOS only; stand-ins on `PATH` for `codesign` (`FAKE_CODESIGN_VERIFY`, prints `CDHash=abc` for `-dvvv`), `pgrep` (`FAKE_PGREP`), `xattr` (`FAKE_QUARANTINE`); real `plutil` and `ditto`; fake bundles with an XML `Info.plist` and a stub executable; `PROMAX_INSTALL_DIR=<tmp>/Applications`, `TMPDIR=<tmp>/t`): `installs a Pro Max bundle into the install directory`; `moves an existing Pro Max install aside before copying`; `refuses a bundle with another identifier`; `refuses a bundle that declares a URL scheme other than the two Pro Max schemes`; `refuses to replace an installed app with another identifier`; `refuses while GitHub Desktop Pro Max is running`; `refuses a bundle whose signature does not verify`; `fails when the copied app carries a quarantine attribute`; `a dry run checks everything and changes nothing` (listing of the install directory identical); `refuses an unknown option with exit 2`.
+  **Check:** both files fail only on the new tests.
+- [ ] **Step 2: Implement.** **Check:** both files pass; `npm run preflight` exit 0 (no forbidden string in the script).
+- [ ] **Step 3: Verify** tsc (both), `npm run lint:src`, `npm run test:unit`, `npm run test:script`, `npm run preflight`. **Check:** all exit 0.
+- [ ] **Step 4: Commit** `feat(install): guard the install and stop test launches from claiming the URL schemes` (the trailer).
+
+### Task 24a: Sync dry run (no change to the trunk)
+
+**Files:** Modify: `docs/pro-max/PROGRESS.md` only.
+
+- [ ] **Step 0** [C], with the owner's go-ahead (network): `git fetch upstream development` and `git fetch plus main`. **Check:** `git rev-parse upstream/development plus/main` recorded; nothing else changed (`git status` clean).
+- [ ] **Step 1: Fingerprint** [I]: `T=$(mktemp -d)`; write to `$T/before.txt`: `git rev-parse HEAD pro-max/main development`, `git status --porcelain=v2 --branch`, `git stash list | wc -l`, `git worktree list --porcelain`, `git for-each-ref --format='%(refname) %(objectname)' refs/heads refs/tags`. **Check:** file written.
+- [ ] **Step 2: Counts and order** [I]: `git rev-list --count pro-max/main..upstream/development`, the same for `plus/main`; `git merge-base --is-ancestor upstream/development plus/main; echo $?`. **Check:** recorded.
+- [ ] **Step 3: Preview** [I]: `git -c rerere.enabled=false merge-tree --write-tree --name-only --messages pro-max/main plus/main`, then the same for `upstream/development` (exit 0 clean, 1 conflicts; blobs may be fetched lazily). **Check:** exit codes and conflict file lists recorded.
+- [ ] **Step 4: Rehearse** [I] in a throwaway worktree: `git worktree add --detach "$T/wt" pro-max/main`; `git -C "$T/wt" -c rerere.enabled=false -c gc.auto=0 merge --no-commit --no-ff plus/main`; record `git -C "$T/wt" diff --name-only --diff-filter=U` and the counts of `git -C "$T/wt" status --porcelain` XY codes; `git -C "$T/wt" merge --abort`; repeat for `upstream/development`; `git worktree remove --force "$T/wt"`; `git worktree prune`. If Step 2 counted 0 for both, rehearse once with the most recently committed upstream branch not in the trunk, labelled "stand-in": `git for-each-ref --sort=-committerdate --no-merged=pro-max/main --format='%(refname:short)' refs/remotes/upstream | grep -v -x -e upstream -e upstream/HEAD | head -1` (`upstream` is how `refs/remotes/upstream/HEAD` prints). **Check:** each merge result recorded; worktree gone from `git worktree list`.
+- [ ] **Step 5: Fingerprint again** into `$T/after.txt`; `diff "$T/before.txt" "$T/after.txt"`. **Check:** no difference (new objects in the object store are expected and not part of the fingerprint).
+- [ ] **Step 6: Record** PROGRESS.md "Sync dry run": date, SHAs, counts, preview and rehearsal conflict lists, stand-in label if used, fingerprint result, what was not proven (resolving the conflicts, building the merged tree). **Check:** entry present.
+- [ ] **Step 7: Commit** `docs(pro-max): record the upstream and Plus sync dry run` (the trailer).
+
+### Task 24b: SYNC.md and README "How to use"
+
+**Files:** Create: `docs/pro-max/SYNC.md`. Modify: `README.md` (new "How to use" section; "Keeping up with upstream and Desktop Plus" shortened to a link to SYNC.md; the "not dry-run yet" sentence replaced with the 24a result; Documentation list).
+
+SYNC.md content:
+1. Remotes, branches and tags: `origin` (the fork), `upstream`, `plus`; `pro-max/main` trunk; `development` mirror, fast-forwarded only by the owner (`git switch development && git merge --ff-only upstream/development`); `gh-pages` site worktree; `pro-max/review-base` (frozen, Decision 1); tags `promax-p1`..`promax-p5` (lightweight, on the trunk); short-lived `sync/<yyyy-mm-dd>` branches. Optional: `git remote set-url --push upstream DISABLE` and the same for `plus`.
+2. Before you start: clean tree; network (partial clone: merges fetch blobs); time for `npm ci`.
+3. Preview: `git fetch upstream development && git fetch plus main`; `git merge-tree --write-tree --name-only --messages pro-max/main plus/main` and the same for upstream.
+4. Merge on a branch: `git switch -c sync/<date> pro-max/main`; `git merge --no-ff plus/main`; resolve, checks; `git merge --no-ff upstream/development`; resolve, checks; then `git switch pro-max/main && git merge --ff-only sync/<date>`; delete the sync branch. Order rule: Plus first, because Pro Max is built on Plus and Plus regularly merges upstream; skip a merge whose ref is already an ancestor (`git merge-base --is-ancestor <ref> pro-max/main`).
+5. Conflict playbook, by file class: `app-store.ts`, `app.tsx`, `dispatcher.ts`, `app-state.ts`, `popup.ts` (take theirs, re-apply the Pro Max hooks; find them with `git log --oneline 6cba9e984..pro-max/main -- <file>`); identity in `package.json`, `app/package.json` (keep name, productName, bundleID; take their version and dependencies); `changelog.json` (keep ours); files Pro Max deleted (`.github/workflows/*`, `script/draft-release/*`, issue-triage files, Windows/Linux packaging): `git rm`; lockfiles (`package-lock.json`, `app/package-lock.json`: take theirs, re-apply the name fields, `npm install`; a returning `yarn.lock`: `git rm`, Pro Max uses npm); `script/build.ts` (keep the Pro Max protocols, signing and identity); `main.ts` protocols and G1; `api.ts` OAuth constants; `stats-store.ts`; `feature-flag.ts` (no `central.github.com`); `build-default-menu.ts` (tab and window items, Close shortcuts). Rule: a preflight hit is fixed by renaming, never by allowlisting.
+6. Checks after each merge: `npm ci`, tsc (both), `npm run lint:src`, `npm run test:unit`, `npm run test:script`, `npm run preflight`, then `npm run test:e2e:build:unpackaged` and `script/pro-max/run-isolated.sh npm run test:e2e:run:unpackaged`.
+7. Abort and recovery: `git merge --abort`; delete the sync branch; never reset or force-push `pro-max/main`.
+8. Hotspots: the 24a conflict lists, and churn since June 2026: upstream `app-store.ts` 144 commits, `changelog.json` 89, `app/package.json` 68, `app.tsx` 43, `dispatcher.ts` 34, `script/build.ts` 27, `app-state.ts` 25; deleted files upstream still changes: `issue-triage.lock.yml` 28, `ci.yml` 20, `issue-triage.md` 19; Plus `app-store.ts` 246, `app.tsx` 95, `dispatcher.ts` 85.
+
+README "How to use":
+- Install or update: quit the app; `npm ci`; `npm run build:prod`; `script/pro-max/install-app.sh --dry-run`, then `script/pro-max/install-app.sh`; no auto-update.
+- First launch: open it from Applications; the repository list is imported once if GitHub Desktop is not running, otherwise File > "Import Repositories from GitHub Desktop…" later; accounts are never imported.
+- Tabs, panes and windows: click = tab, Cmd+click = split, up to 3 panes, minimum 480 px each; the live dot and polling ring; Move to new window. Shortcuts: read from `app/src/main-process/menu/build-default-menu.ts` (`grep -n "accelerator"`) for the items added in 16b and 19h-19j; list only those.
+- After each rebuild macOS asks for keychain access ("Always Allow"), because an ad-hoc signature changes with every build.
+- Known limitations: notifications follow the focused repository; unsaved commit drafts stay in their window when a tab moves; `npm start` takes over the sign-in callback until the installed app is opened again; Apple Silicon only; the same repository in two windows costs double background work.
+- Uninstall: quit; move the app to the Trash; its data is in `~/Library/Application Support/GitHub Desktop Pro Max` and keychain items named `GitHub Desktop Pro Max …`; GitHub Desktop is not affected.
+- Claims about the installed app stay instructions until 23c records them.
+
+- [ ] **Step 1: Write** SYNC.md and the README changes. **Check:** every command in them is one this plan or PROGRESS.md ran or shows; every shortcut appears in `build-default-menu.ts`.
+- [ ] **Step 2: Verify** `npm run preflight`, `npm run lint:src`. **Check:** exit 0.
+- [ ] **Step 3: Commit** `docs(pro-max): add the sync playbook and How to use` (the trailer).
+
+### Task 25a: Final review and triage of the deferred minors
+
+**Files:** Create (git-ignored): `.superpowers/sdd/TASKS/review-6cba9e984..<head>.diff`, `.superpowers/sdd/TASKS/final-review.md`.
+
+- [ ] **Step 1** [C]: `git diff 6cba9e984..HEAD > .superpowers/sdd/TASKS/review-6cba9e984..<head>.diff`; `grep -n "minor (deferred" .superpowers/sdd/TASKS/progress.md > <scratch>/deferred.txt` (count N). **Check:** N recorded (23 lines at planning time).
+- [ ] **Step 2** [C] dispatch one opus reviewer, read-only, no subagents, no build or launch, never `.env.local`, `out/`, `dist/`. Inputs: the diff, PLAN.md, TASKS.md, SELECTION-AUDIT.md, PROGRESS.md, the ledger, `review-focus.md`, `deferred.txt`. Output `final-review.md`:
+  1. Findings: Critical / Important / Minor, each with file:line and a test or check that would prove the fix.
+  2. Triage table: one row per deferred line: `# | ledger line | category | verdict | reason | size`. Verdicts: FIX (25b), ACCEPT (stays, reason), OWNER (needs the owner), LATER (after Phase 5). Categories: preflight scanner precision; dead code and merge-size leftovers (win32, dead deps: Decision 9); test gaps, pins and mutants; docs accuracy; behaviour and UX edge cases (OAuth gate without `.env.local`, import notices, isolation switch order, refresher); shell-tool robustness; icon tooling; workspace numeric edge cases; upstream-team leftovers (`AGENTS.md`, prepare-team-pr, `.github/agents`, `.github/skills`); website (gh-pages, S3); identity (`NSHumanReadableCopyright`, repository description).
+  3. Cross-checks: no legacy scheme anywhere outside docs; keychain prefix; no request to forbidden hosts (static); SELECTION-AUDIT has no open row; README and site claims match PROGRESS.md.
+  **Check:** triage rows = N; every FIX row names files and a test.
+- [ ] **Step 3** [C] rules each verdict (accept or override) in the ledger. **Check:** one ruling line per row.
+
+### Task 25b: The fix wave
+
+**Files:** as the FIX rows and Critical/Important findings name.
+
+- [ ] **Step 1** [I] (one implementer): per category, tests first where behaviour changes, then the fix; one commit per category `fix(<area>): …` (the trailer). **Check:** each new test failed before its fix (red output in the report).
+- [ ] **Step 2: Verify** tsc (both), `npm run lint:src`, `npm run test:unit`, `npm run test:script`, `npm run preflight`; if UI or main-process code changed: `npm run test:e2e:build:unpackaged` and `script/pro-max/run-isolated.sh npm run test:e2e:run:unpackaged`. **Check:** all exit 0.
+- [ ] **Step 3** [C] scoped re-review (sonnet) of `git diff <25a head>..HEAD` against the rulings. **Check:** no Critical or Important open. This is a single fix wave: at most one follow-up, only for blocking re-review findings; anything beyond that is ruled by the controller.
+- [ ] **Step 4** [C] records the reviewed head SHA in the ledger. **Check:** the SHA 23b builds.
+
+### Task 23b: Production build and packaged checks (controller)
+
+**Files:** none tracked. Output directory `PROMAX_T23_OUT=$(mktemp -d)` (under `$TMPDIR`, not in the worktree).
+
+- [ ] **Step 1: Preconditions** [C]: `git status --porcelain` empty and `git rev-parse HEAD` = the 25b SHA; `uname -m` and `node -p process.arch` = `arm64`; `node -v` = `v24.22.2`; `env | cut -d= -f1 | grep -E '^(TEST_ENV|NODE_ENV|RELEASE_CHANNEL|DESKTOP_OAUTH_.*|DESKTOP_E2E.*|DESKTOP_SKIP_PACKAGE|PROMAX_.*|GITHUB_DESKTOP_.*|npm_config_arch|npm_config_target_arch)$'` prints nothing (names only); `test -s .env.local` (never read); `npm run preflight`. **Check:** all as stated.
+- [ ] **Step 2: Build** [C] `npm run build:prod`. **Check:** exit 0; `APP="dist/GitHub Desktop Pro Max-darwin-arm64/GitHub Desktop Pro Max.app"` exists. Do not run `npm run package`.
+- [ ] **Step 3: Bundle facts** [C], Info.plist keys only: `plutil -extract CFBundleIdentifier raw "$APP/Contents/Info.plist"` = `com.shakobatiashvili.GitHubDesktopProMax`; `CFBundleName` and `CFBundleDisplayName` = `GitHub Desktop Pro Max`; `CFBundleShortVersionString` = `app/package.json` version; `CFBundleURLTypes.0.CFBundleURLSchemes.*` = the two Pro Max schemes only; `NSHumanReadableCopyright` and `LSMinimumSystemVersion` recorded; `npm run preflight` again (it scans built `Info.plist` files). **Check:** values as stated.
+- [ ] **Step 4: Signature** [C]: `codesign --verify --deep --strict --verbose=2 "$APP"` ("valid on disk", "satisfies its Designated Requirement"); `codesign -dvvv "$APP" 2>&1 | grep -E '^(Identifier|Signature|TeamIdentifier|CodeDirectory|CDHash)'` (`Identifier=com.shakobatiashvili.GitHubDesktopProMax`, `Signature=adhoc`, `TeamIdentifier=not set`, flags include `runtime`); `codesign -d --entitlements - --xml "$APP"` keys = those of `script/entitlements-dev.plist`; `lipo -archs "$APP/Contents/MacOS/GitHub Desktop Pro Max"` = `arm64`; `xattr -l "$APP"` without `com.apple.quarantine`. **Check:** as stated; a failing verify is reported as a build defect (R1), not re-signed by hand.
+- [ ] **Step 5: Coexistence snapshot** [C], real HOME: `script/pro-max/verify-coexistence.sh snapshot "$PROMAX_T23_OUT/s0"`; read the handlers of the two Pro Max schemes from `~/Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist` (`plutil -p`, the entries whose `LSHandlerURLScheme` is a Pro Max scheme). **Check:** recorded.
+- [ ] **Step 6: Packaged e2e** [C]: `PROMAX_KEEP_TMP=1 script/pro-max/run-isolated.sh /bin/sh -c 'PROMAX_E2E_NET_LOG="$PROMAX_ISOLATED_DIR/net-log.json" npm run test:e2e:run:packaged -- app/test/e2e/app-launch.e2e.ts && cp "$PROMAX_ISOLATED_DIR/net-log.json" "$0/net-log-packaged.json"' "$PROMAX_T23_OUT"`; then `grep -c "won't be able to authenticate new users" "$TMPDIR"/github-desktop-pw-e2e/logs/*.log` (sum 0, at least one non-empty log file: OAuth was configured, no secret read); importer gating, first run with `isPackaged` and the production channel both true: before the run take the importer's log lines from `git grep -n "logger\.\(info\|warn\)" app/src/main-process/profile-import.ts`, and after it grep the same logs: the import used the fixture's import source and no line names GitHub Desktop's default folder; then `script/pro-max/run-isolated.sh npm run test:e2e:run:packaged` (whole suite); then `PROMAX_PERF=1 PROMAX_PERF_OUT="$PROMAX_T23_OUT/perf-packaged.json" script/pro-max/run-isolated.sh npm run test:e2e:run:packaged -- app/test/e2e/performance.e2e.ts`. **Check:** all pass, no perf FAIL.
+- [ ] **Step 7: Compare** [C], real HOME: `script/pro-max/verify-coexistence.sh compare "$PROMAX_T23_OUT/s0"`; `script/pro-max/verify-coexistence.sh netlog "$PROMAX_T23_OUT/net-log-packaged.json"`; the Pro Max scheme handlers again. **Check:** exit 0 for both (exit 3 is recorded as INCONCLUSIVE, never as a pass); the user agent token is `GitHubDesktopProMax/<version>`; the scheme handlers are unchanged by the packaged runs (G1).
+- [ ] **Step 8: Record** PROGRESS.md "Production build": SHA, bundle facts, signature lines, size (`du -sh`), e2e counts, perf rows (packaged), coexistence results, OAuth-configured line count. Commit `docs(pro-max): record the production build checks` (the trailer). **Check:** committed.
+
+### Task 23c: Install and the owner's first launch
+
+**Files:** Modify: `docs/pro-max/PROGRESS.md`, `README.md` (warning box and Status from what was verified).
+
+- [ ] **Step 1** [C]: `script/pro-max/install-app.sh --dry-run`. **Check:** exit 0; output shown to the owner.
+- [ ] **Step 2** [O] go-ahead to write `/Applications/GitHub Desktop Pro Max.app`. [C]: `script/pro-max/install-app.sh`. **Check:** exit 0; CDHash match and "no quarantine" printed.
+- [ ] **Step 3** [C] (Decision 8): `rm -rf "dist/GitHub Desktop Pro Max-darwin-arm64"`. **Check:** gone.
+- [ ] **Step 4: The owner's session, part 1: GitHub Desktop quit.** Pro Max is launched once here and stays open until Step 6 ends.
+  1. [O] Quit GitHub Desktop (Cmd+Q); it is gone from the Dock.
+  2. [C] `script/pro-max/verify-coexistence.sh snapshot "$PROMAX_T23_OUT/s1"` (the (f) fingerprint is taken because GitHub Desktop is not running).
+  3. [O] Open Finder > Applications > GitHub Desktop Pro Max (double-click): the only non-isolated launch in Phase 5. Expected: it opens without a Gatekeeper dialog (a local build carries no quarantine). If macOS refuses: System Settings > Privacy & Security > "Open Anyway" for this app only; note the dialog text.
+  4. [O] Expected: the welcome flow; your GitHub Desktop repositories (and groups, pins) are listed; no account is signed in. Note anything missing. Leave Pro Max open.
+  5. [C] While Pro Max runs: `script/pro-max/verify-coexistence.sh compare "$PROMAX_T23_OUT/s1"` (expect (b), (e) and (f) PASS, (d) skipped because GitHub Desktop is not running; (f) must not be skipped); the Pro Max scheme handlers now name the Pro Max bundle; read Pro Max's own import marker and the import lines of its log under the exact path `~/Library/Application Support/GitHub Desktop Pro Max/`.
+  **Check:** compare exit 0 with (f) PASS; owner's notes recorded.
+- [ ] **Step 5: The owner's session, part 2: both apps running.**
+  1. [O] Open GitHub Desktop as usual and wait about 30 s, so its helper processes settle.
+  2. [C] `script/pro-max/verify-coexistence.sh snapshot "$PROMAX_T23_OUT/s2"`.
+  3. [O] In Pro Max: Settings > Accounts > Sign in to GitHub.com; the browser asks you to authorize your own OAuth App and hands back to **GitHub Desktop Pro Max** (not GitHub Desktop). If another app opens, tell the controller (do not retry blindly; R2). GitHub Desktop stays signed in as before.
+  4. [C] `script/pro-max/verify-coexistence.sh compare "$PROMAX_T23_OUT/s2" "GitHub Desktop Pro Max.app/Contents/MacOS"` while both run: (b) and (d) PASS, (e) shows only new items whose service starts `GitHub Desktop Pro Max`. The sign-in between snapshot and compare puts the OAuth callback inside the checked window.
+  **Check:** compare exit 0; owner's answers recorded.
+- [ ] **Step 6: The owner's session, part 3: looks and one real action.**
+  1. [O] Dock and Finder icon in light, dark and tinted (System Settings > Appearance); About shows "GitHub Desktop Pro Max" and the version; Activity Monitor shows "GitHub Desktop Pro Max" and its idle CPU with your repositories.
+  2. [O] Fetch in one of your repositories; open two repositories side by side.
+  3. [O] Optional, last: File > "Import Repositories from GitHub Desktop…" > confirm; Pro Max relaunches itself (part of this session); the list is the same. If it says GitHub Desktop is running, quit GitHub Desktop and confirm again.
+  4. [O] Quit both apps normally.
+  **Check:** answers recorded.
+- [ ] **Step 7: Record** [C] PROGRESS.md "Installed app": every result and owner answer; README: replace the "Only isolated, unpackaged test launches" warning and the Status lines with what this task verified. Commit `docs(pro-max): record the installed app and the owner's first launch` (the trailer). **Check:** committed; nothing claimed that the record does not show.
+
+### Task 25c: Scan, push, draft PR and the final report (controller)
+
+**Files:** Modify: `docs/pro-max/PROGRESS.md` ("Owner actions", committed before the scan). Create (git-ignored): `.superpowers/sdd/TASKS/phase5-report.md`, `$PROMAX_T25_OUT/pr-body.md`.
+
+- [ ] **Step 1: Owner actions** in PROGRESS.md, committed (the trailer): (1) keep `.env.local` private and never share a build or the `out/`/`dist/` folders (they contain the client secret); rotate the secret in the OAuth App if one leaks; (2) keep "Expire user access tokens" unchecked in the OAuth App (Task 5); (3) enable private vulnerability reporting (SECURITY.md relies on it; it is off); (4) replace the repository description (still upstream's); (5) Phase 4 visual review if still open; (6) updates: pull, rebuild, `install-app.sh` (no auto-update); (7) website roadmap status (site task S3); (8) optional: the CLI shim, `DISABLE` push URLs for `upstream` and `plus`, the fate of the draft PR. **Check:** committed.
+- [ ] **Step 2: Scan** over `origin/pro-max/main..pro-max/main` and the PR diff `6cba9e984..pro-max/main`; any hit stops the push:
+  - `git diff --name-only 6cba9e984..pro-max/main | grep -E '(^|/)\.env|(^|/)(out|dist)/'` -> only `.env.example`; `git ls-files --error-unmatch .env.local` fails.
+  - `git log --format='%ae%n%ce' origin/pro-max/main..pro-max/main | grep -vc 'users\.noreply\.github\.com$'` -> 0 (authors and committers are `users.noreply.github.com` addresses).
+  - Added lines and commit messages: `git diff -U0 6cba9e984..pro-max/main | grep '^+' | grep -Eo '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' | sort | uniq -c` and the same over `git log --format=%B 6cba9e984..pro-max/main`: allowed only noreply forms, reserved example domains, and strings already present at `6cba9e984`.
+  - Secrets on added lines: `Ov23li[A-Za-z0-9]{14,}`, `Iv1\.[0-9a-f]{16}`, `gh[pousr]_[A-Za-z0-9]{36}`, `github_pat_[A-Za-z0-9_]{22,}`, `-----BEGIN [A-Z ]*PRIVATE KEY-----`, `(secret|token|password)[A-Za-z_]*\s*[:=]\s*['"][^'"]{8,}`; the known fabricated fixture in `preflight-test.ts` is the only allowed hit.
+  - The carve-out, count only: `V=$(mktemp)`; `sed -nE "s/^DESKTOP_OAUTH_CLIENT_(ID|SECRET)=[\"']?([^\"']*)[\"']?\$/\2/p" .env.local > "$V"`; require `grep -c . "$V"` = 2 (two non-empty values, else stop: an empty pattern matches everything); `git diff 6cba9e984..pro-max/main | grep -c -F -f "$V"` and `git log --format=%B 6cba9e984..pro-max/main | grep -c -F -f "$V"` both 0; `rm -f "$V"`. Nothing but the counts is printed.
+  - No `/Users/<name>` home path on added lines; `npm run preflight` exit 0.
+  - Docs only after the build: `git diff --name-only <25b SHA>..pro-max/main` lists only `docs/pro-max/PROGRESS.md` and `README.md`.
+  **Check:** every scan clean and recorded in the ledger.
+- [ ] **Step 3: Push** `git push origin pro-max/main` (fast-forward); `git tag promax-p5` (lightweight, like `promax-p1`); `git push origin promax-p5`; `git push origin 6cba9e984:refs/heads/pro-max/review-base`. **Check:** `git ls-remote origin pro-max/main promax-p5 pro-max/review-base` shows the three.
+- [ ] **Step 4: Draft PR.** `ORIGIN_REPO=$(git remote get-url origin | sed -E 's#^.*github\.com[:/]##; s#\.git$##')` (must end in `/github-desktop-pro-max`, never `desktop/desktop`); body in `pr-body.md` following `.github/pull_request_template.md`: Description (what Pro Max adds; review-base explanation; "not meant to be merged"; the 25b SHA the installed app was built from, and that later commits are docs only), Screenshots (Phase 4 captures), Checklist (`lint:src`, `test:unit`, `test:script`, `preflight` with counts; no secrets, client IDs or third-party logos, with the scan summary), Verified / Not verified, Owner actions; last line exactly `🤖 Generated with [Claude Code](https://claude.com/claude-code)`. `gh pr create --repo "$ORIGIN_REPO" --base pro-max/review-base --head pro-max/main --draft --title "GitHub Desktop Pro Max: tabs, split panes and windows (review)" --body-file "$PROMAX_T25_OUT/pr-body.md"`. Do not use prepare-team-pr. **Check:** `gh pr view --repo "$ORIGIN_REPO" <number> --json baseRefName,headRefName,isDraft,url,body`: base `pro-max/review-base`, head `pro-max/main`, draft, last body line as required.
+- [ ] **Step 5: Final report** `phase5-report.md`, skeleton: Outcome (one paragraph); Verified (each with its PROGRESS.md section); Not verified; Owner actions (numbered, where to click); Deferred and accepted items (counts per verdict, link to `final-review.md`); Numbers (unit, script and e2e counts; perf rows unpackaged vs packaged; large-repository rows); Remaining risks; Links (PR, tag, site). **Check:** no section empty; every claim cites a record.
 
 ---
 
