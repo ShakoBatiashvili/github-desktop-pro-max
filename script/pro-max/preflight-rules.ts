@@ -102,14 +102,16 @@ export const defaultRules: ReadonlyArray<IPreflightRule> = [
   },
   {
     id: 'plus-name',
-    // `GitHub Desktop Plus` is covered by `Desktop Plus`.
-    pattern: literals('Desktop Plus', 'desktop-plus'),
+    // Every spelling of the product name: `Desktop Plus`, `GitHub Desktop Plus`,
+    // `desktop-plus`, `desktop_plus`, `DesktopPlus`, in any case.
+    pattern: /desktop[\s_-]?plus/i,
     description: 'Desktop Plus product, package or repository name',
   },
   {
     id: 'plus-author',
-    pattern: literals('pol-rivero'),
-    description: "Desktop Plus's author handle",
+    // `polrivero` is covered by the optional separator.
+    pattern: /pol[\s_-]?rivero/i,
+    description: "Desktop Plus's author handle or name",
   },
   {
     id: 'unknown-url-scheme',

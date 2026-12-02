@@ -169,14 +169,84 @@ describe('preflight', () => {
         })
       }
 
-      it('is case sensitive and does not match lookalikes', () => {
+      it('does not match lookalikes', () => {
         assert.deepStrictEqual(
           scan(
             'a.ts',
-            "'central-github-com' 'centralXgithubXcom' 'desktop plus' 'Desktop Pro'"
+            "'central-github-com' 'centralXgithubXcom' 'Desktop Pro'"
           ),
           []
         )
+      })
+    })
+
+    describe('Desktop Plus name and author spellings', () => {
+      const nameSpellings = [
+        'Desktop Plus',
+        'GitHub Desktop Plus',
+        'desktop-plus',
+        'desktop_plus',
+        'DesktopPlus',
+        'DESKTOP PLUS',
+        'desktop plus',
+        'Desktop-Plus',
+        'com.squirrel.DesktopPlus.DesktopPlus',
+        'org.desktop_plus.desktop-plus',
+        'DesktopPlus-x64-3.6.8-r1-full.nupkg',
+      ]
+
+      for (const spelling of nameSpellings) {
+        it(`flags ${spelling} as plus-name`, () => {
+          assert.ok(
+            ruleIds('app/src/x.ts', `const s = '${spelling}'`).includes(
+              'plus-name'
+            ),
+            spelling
+          )
+        })
+      }
+
+      it('flags the product name in an email address and a domain', () => {
+        assert.ok(
+          ruleIds('a.ts', "contact: 'admin@desktop-plus.org'").includes(
+            'plus-name'
+          )
+        )
+        assert.ok(
+          ruleIds('a.ts', "contact: 'admin@desktop-plus.org'").includes(
+            'plus-domain'
+          )
+        )
+      })
+
+      for (const spelling of [
+        'pol-rivero',
+        'Pol Rivero',
+        'pol_rivero',
+        'polrivero',
+        'PolRivero',
+        'POL-RIVERO',
+      ]) {
+        it(`flags ${spelling} as plus-author`, () => {
+          assert.deepStrictEqual(ruleIds('app/src/x.ts', `// by ${spelling}`), [
+            'plus-author',
+          ])
+        })
+      }
+
+      it('does not flag the Pro Max identity or ordinary words', () => {
+        const clean = [
+          'x-github-desktop-pro-max-client',
+          'x-github-desktop-pro-max-auth://oauth',
+          'GitHub Desktop Pro Max',
+          'GitHubDesktopProMax',
+          'github-desktop-pro-max',
+          'com.shakobatiashvili.GitHubDesktopProMax',
+          'desktop publishing, a desktop pet, the plus sign, a Pol Roberts',
+          'Rivero Polo',
+        ].join('\n')
+
+        assert.deepStrictEqual(scan('app/src/clean.ts', clean), [])
       })
     })
 

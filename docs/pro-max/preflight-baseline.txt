@@ -17,9 +17,23 @@
 .github/workflows/ci.yml:461 plus-name
 .github/workflows/ci.yml:462 plus-name
 .github/workflows/ci.yml:463 plus-name
+.github/workflows/ci.yml:471 plus-name
+.github/workflows/ci.yml:482 plus-name
+.github/workflows/ci.yml:499 plus-name
+.github/workflows/ci.yml:503 plus-name
 .github/workflows/ci.yml:514 plus-name
+.github/workflows/ci.yml:565 plus-name
+.github/workflows/ci.yml:632 plus-name
 .github/workflows/ci.yml:679 plus-name
 .github/workflows/ci.yml:690 plus-name
+.github/workflows/ci.yml:693 plus-name
+.github/workflows/ci.yml:694 plus-name
+.github/workflows/ci.yml:695 plus-name
+.github/workflows/ci.yml:696 plus-name
+.github/workflows/ci.yml:697 plus-name
+.github/workflows/ci.yml:698 plus-name
+.github/workflows/ci.yml:699 plus-name
+.github/workflows/ci.yml:700 plus-name
 .github/workflows/ci.yml:756 plus-name
 .github/workflows/ci.yml:800 plus-name
 .github/workflows/ci.yml:803 plus-name
@@ -31,6 +45,7 @@
 .github/workflows/ci.yml:835 plus-name
 .github/workflows/ci.yml:839 plus-name
 .github/workflows/ci.yml:869 plus-name
+.github/workflows/ci.yml:1057 plus-name
 .github/workflows/ci.yml:1091 plus-name
 .github/workflows/ci.yml:1101 plus-name
 .github/workflows/ci.yml:1107 plus-domain
@@ -65,6 +80,7 @@ app/package.json:17 plus-domain
 app/package.json:17 plus-name
 app/package.json:18 plus-domain
 app/package.json:18 plus-name
+app/src/cli/main.ts:21 plus-name
 app/src/cli/main.ts:30 plus-name
 app/src/cli/main.ts:43 plus-name
 app/src/cli/main.ts:44 plus-name
@@ -103,10 +119,12 @@ app/src/lib/stores/helpers/create-tutorial-repository.ts:19 plus-name
 app/src/lib/stores/helpers/create-tutorial-repository.ts:23 plus-name
 app/src/lib/stores/helpers/create-tutorial-repository.ts:32 plus-name
 app/src/lib/update-branch-strategy.ts:2 plus-name
+app/src/main-process/main.ts:89 plus-name
 app/src/main-process/main.ts:140 legacy-url-scheme
 app/src/main-process/main.ts:142 legacy-url-scheme
 app/src/main-process/main.ts:144 legacy-url-scheme
 app/src/main-process/main.ts:148 legacy-url-scheme
+app/src/main-process/main.ts:156 plus-name
 app/src/main-process/main.ts:408 legacy-url-scheme
 app/src/main-process/menu/build-default-menu.ts:78 plus-name
 app/src/main-process/menu/build-default-menu.ts:81 plus-name
@@ -120,8 +138,11 @@ app/src/main-process/squirrel-updater.ts:106 plus-name
 app/src/main-process/squirrel-updater.ts:118 plus-name
 app/src/main-process/squirrel-updater.ts:124 plus-name
 app/src/main-process/squirrel-updater.ts:162 plus-name
+app/src/ui/about/about.tsx:17 plus-name
 app/src/ui/about/about.tsx:154 plus-name
+app/src/ui/about/about.tsx:254 plus-name
 app/src/ui/about/about.tsx:255 plus-name
+app/src/ui/about/about.tsx:270 plus-name
 app/src/ui/about/about.tsx:286 plus-name
 app/src/ui/about/about.tsx:311 plus-name
 app/src/ui/acknowledgements/acknowledgements.tsx:9 plus-domain
@@ -131,6 +152,7 @@ app/src/ui/acknowledgements/acknowledgements.tsx:124 plus-name
 app/src/ui/acknowledgements/acknowledgements.tsx:132 plus-name
 app/src/ui/app.tsx:1278 plus-name
 app/src/ui/app.tsx:1281 plus-name
+app/src/ui/banners/update-available.tsx:16 plus-name
 app/src/ui/banners/update-available.tsx:76 plus-name
 app/src/ui/banners/update-available.tsx:79 plus-name
 app/src/ui/banners/update-available.tsx:88 plus-name
@@ -138,6 +160,7 @@ app/src/ui/banners/update-available.tsx:113 plus-name
 app/src/ui/banners/update-available.tsx:122 plus-name
 app/src/ui/banners/update-available.tsx:130 plus-name
 app/src/ui/banners/update-available.tsx:133 plus-name
+app/src/ui/banners/update-available.tsx:157 plus-name
 app/src/ui/copilot/copilot-disclaimer.tsx:52 plus-name
 app/src/ui/delete-repository-group/delete-repository-group-dialog.tsx:63 plus-name
 app/src/ui/delete-repository-group/delete-repository-group-dialog.tsx:64 plus-name
@@ -148,6 +171,7 @@ app/src/ui/lib/authentication-form.tsx:9 plus-name
 app/src/ui/lib/install-cli.ts:7 plus-name
 app/src/ui/lib/install-cli.ts:10 plus-name
 app/src/ui/lib/install-cli.ts:45 plus-name
+app/src/ui/lib/releases.ts:8 plus-name
 app/src/ui/lib/releases.ts:9 plus-name
 app/src/ui/lib/releases.ts:12 plus-name
 app/src/ui/lib/test-ui-components/test-ui-components.ts:352 plus-name
@@ -157,6 +181,7 @@ app/src/ui/move-to-applications-folder.tsx:52 plus-name
 app/src/ui/move-to-applications-folder.tsx:77 plus-name
 app/src/ui/multi-commit-operation/dialog/warn-force-push-dialog.tsx:62 plus-name
 app/src/ui/no-repositories/no-repositories-view.tsx:100 plus-name
+app/src/ui/octicons/desktop-plus-logo.ts:7 plus-name
 app/src/ui/octicons/index.ts:8 plus-name
 app/src/ui/preferences/accessibility.tsx:38 plus-name
 app/src/ui/preferences/advanced.tsx:97 plus-name
@@ -170,6 +195,8 @@ app/src/ui/preferences/notifications.tsx:110 plus-name
 app/src/ui/preferences/notifications.tsx:124 plus-name
 app/src/ui/preferences/notifications.tsx:141 plus-name
 app/src/ui/push-needs-pull/push-needs-pull-warning.tsx:45 plus-name
+app/src/ui/release-notes/release-notes-dialog.tsx:8 plus-name
+app/src/ui/release-notes/release-notes-dialog.tsx:203 plus-name
 app/src/ui/remove-repository/confirm-remove-repository.tsx:70 plus-name
 app/src/ui/remove-repository/confirm-remove-repository.tsx:73 plus-name
 app/src/ui/saml-reauth-required/saml-reauth-required.tsx:52 plus-name
@@ -189,6 +216,7 @@ app/src/ui/welcome/start.tsx:32 plus-name
 app/src/ui/welcome/start.tsx:37 plus-name
 app/src/ui/welcome/start.tsx:42 plus-name
 app/src/ui/window/title-bar.tsx:5 plus-name
+app/src/ui/window/title-bar.tsx:135 plus-name
 app/src/ui/workflow-push-rejected/workflow-push-rejected.tsx:47 plus-name
 app/src/ui/workflow-push-rejected/workflow-push-rejected.tsx:51 plus-name
 app/static/index.html:4 plus-name
@@ -196,8 +224,11 @@ app/static/linux/desktop-plus-cli:13 plus-name
 app/static/linux/desktop-plus-cli:17 plus-name
 app/static/linux/desktop-plus-cli:18 plus-name
 app/static/linux/desktop-plus-cli:20 plus-name
+app/static/win32/desktop-plus-cli.bat:5 plus-name
+app/static/win32/desktop-plus-cli.sh:4 plus-name
 app/test/e2e/app-launch.e2e.ts:257 plus-name
 app/test/e2e/app-launch.e2e.ts:426 plus-name
+app/test/e2e/e2e-fixtures.ts:104 plus-name
 app/test/e2e/mock-update-server.ts:57 central-github
 app/test/unit/fork-account-migration-test.ts:37 plus-name
 app/test/unit/fork-account-migration-test.ts:227 plus-name
@@ -235,15 +266,19 @@ changelog.json:257 plus-author
 package.json:6 plus-author
 package.json:6 plus-name
 package.json:8 plus-name
+package.json:58 plus-author
 package.json:59 plus-domain
 package.json:59 plus-name
 package.json:60 plus-domain
 package.json:60 plus-name
+publish/aur/PKGBUILD-bin.sh:1 plus-author
 publish/aur/PKGBUILD-bin.sh:6 plus-name
 publish/aur/PKGBUILD-bin.sh:12 plus-name
+publish/aur/PKGBUILD-bin.sh:32 plus-name
 publish/aur/PKGBUILD-bin.sh:48 plus-name
 publish/aur/PKGBUILD-bin.sh:55 plus-name
 publish/aur/PKGBUILD-bin.sh:56 plus-name
+publish/aur/PKGBUILD-git.sh:1 plus-author
 publish/aur/PKGBUILD-git.sh:8 plus-name
 publish/aur/PKGBUILD-git.sh:14 plus-name
 publish/aur/PKGBUILD-git.sh:30 plus-name
@@ -254,6 +289,7 @@ publish/aur/PKGBUILD-git.sh:99 plus-name
 publish/aur/PKGBUILD-git.sh:100 plus-name
 publish/aur/PKGBUILD-git.sh:104 plus-name
 publish/aur/PKGBUILD-git.sh:105 plus-name
+publish/aur/PKGBUILD.sh:1 plus-author
 publish/aur/PKGBUILD.sh:9 plus-name
 publish/aur/PKGBUILD.sh:15 plus-name
 publish/aur/PKGBUILD.sh:31 plus-name
@@ -281,6 +317,8 @@ publish/flatpak/org.desktop_plus.desktop-plus.desktop:11 legacy-url-scheme
 publish/flatpak/org.desktop_plus.desktop-plus.desktop:11 unknown-url-scheme
 publish/flatpak/org.desktop_plus.desktop-plus.metainfo.xml:3 plus-name
 publish/flatpak/org.desktop_plus.desktop-plus.metainfo.xml:4 plus-name
+publish/flatpak/org.desktop_plus.desktop-plus.metainfo.xml:8 plus-author
+publish/flatpak/org.desktop_plus.desktop-plus.metainfo.xml:9 plus-author
 publish/flatpak/org.desktop_plus.desktop-plus.metainfo.xml:23 plus-domain
 publish/flatpak/org.desktop_plus.desktop-plus.metainfo.xml:23 plus-name
 publish/flatpak/org.desktop_plus.desktop-plus.metainfo.xml:25 plus-domain
@@ -288,7 +326,9 @@ publish/flatpak/org.desktop_plus.desktop-plus.metainfo.xml:25 plus-name
 publish/flatpak/org.desktop_plus.desktop-plus.metainfo.xml:26 plus-name
 publish/flatpak/org.desktop_plus.desktop-plus.metainfo.xml:27 plus-name
 publish/flatpak/org.desktop_plus.desktop-plus.metainfo.xml:28 plus-name
+publish/flatpak/org.desktop_plus.desktop-plus.metainfo.xml:30 plus-author
 publish/flatpak/org.desktop_plus.desktop-plus.metainfo.xml:30 plus-name
+publish/flatpak/org.desktop_plus.desktop-plus.metainfo.xml:33 plus-author
 publish/flatpak/org.desktop_plus.desktop-plus.metainfo.xml:33 plus-name
 publish/flatpak/org.desktop_plus.desktop-plus.metainfo.xml:37 plus-name
 publish/flatpak/org.desktop_plus.desktop-plus.metainfo.xml:41 plus-name
@@ -306,6 +346,8 @@ publish/homebrew/desktop-plus.rb:22 plus-name
 publish/homebrew/desktop-plus.rb:26 plus-name
 publish/homebrew/desktop-plus.rb:31 plus-name
 publish/homebrew/desktop-plus.rb:32 plus-name
+script/build.ts:78 plus-name
+script/build.ts:81 plus-name
 script/build.ts:266 legacy-url-scheme
 script/build.ts:267 legacy-url-scheme
 script/build.ts:268 legacy-url-scheme
@@ -313,6 +355,8 @@ script/build.ts:269 legacy-url-scheme
 script/build.ts:553 plus-name
 script/copilot-prune.ts:7 plus-name
 script/dist-info.ts:30 plus-name
+script/dist-info.ts:37 plus-name
+script/dist-info.ts:108 plus-name
 script/dist-info.ts:154 plus-name
 script/dist-info.ts:159 plus-domain
 script/dist-info.ts:159 plus-name
@@ -325,6 +369,7 @@ script/package-appimage.ts:24 legacy-url-scheme
 script/package-appimage.ts:24 unknown-url-scheme
 script/package-appimage.ts:25 legacy-url-scheme
 script/package-appimage.ts:25 unknown-url-scheme
+script/package-appimage.ts:128 plus-name
 script/package-appimage.ts:131 plus-name
 script/package-debian.ts:78 plus-name
 script/package-debian.ts:81 plus-name
@@ -336,9 +381,11 @@ script/package-debian.ts:112 legacy-url-scheme
 script/package-debian.ts:112 unknown-url-scheme
 script/package-debian.ts:117 legacy-url-scheme
 script/package-debian.ts:117 unknown-url-scheme
+script/package-debian.ts:119 plus-author
 script/package-debian.ts:119 plus-domain
 script/package-debian.ts:119 plus-name
 script/package-debian.ts:136 plus-name
+script/package-debian.ts:148 plus-name
 script/package-debian.ts:164 plus-name
 script/package-debian.ts:171 plus-name
 script/package-debian.ts:179 plus-name
@@ -358,6 +405,7 @@ script/package-redhat.ts:124 plus-name
 script/package-redhat.ts:128 plus-name
 script/package-redhat.ts:129 plus-name
 script/package-redhat.ts:173 plus-name
+script/package-redhat.ts:185 plus-name
 script/package.ts:272 plus-name
 script/resources/deb/desktop.ejs:6 plus-name
 script/resources/deb/desktop.ejs:9 plus-name
@@ -381,12 +429,18 @@ script/resources/rpm/post.sh:11 plus-name
 script/resources/rpm/preun.sh:3 plus-name
 script/testing-docker/run.sh:3 plus-name
 script/windows-releases-test.ts:8 plus-name
+script/windows-releases-test.ts:9 plus-name
+script/windows-releases-test.ts:20 plus-name
+script/windows-releases-test.ts:29 plus-name
+script/windows-releases-test.ts:30 plus-name
+script/windows-releases-test.ts:33 plus-name
+script/windows-releases-test.ts:43 plus-name
 
-preflight: 383 hit(s) in 105 file(s) (scanned 2403 tracked file(s), 0 built Info.plist file(s))
+preflight: 437 hit(s) in 110 file(s) (scanned 2404 tracked file(s), 0 built Info.plist file(s))
   legacy-url-scheme: 36  (GitHub Desktop / Desktop Plus URL scheme; it would take over links meant for the original app)
   central-github: 7  (GitHub Desktop's update and release-notes host)
   plus-domain: 20  (Desktop Plus's domain or reverse-DNS identifier)
-  plus-name: 294  (Desktop Plus product, package or repository name)
-  plus-author: 5  (Desktop Plus's author handle)
+  plus-name: 339  (Desktop Plus product, package or repository name)
+  plus-author: 14  (Desktop Plus's author handle or name)
   unknown-url-scheme: 11  (URL scheme registration other than x-github-desktop-pro-max-client and x-github-desktop-pro-max-auth)
   hardcoded-oauth-credential: 10  (OAuth client ID or secret hardcoded in a devClientId*/devClientSecret* variable; credentials belong in .env.local)
