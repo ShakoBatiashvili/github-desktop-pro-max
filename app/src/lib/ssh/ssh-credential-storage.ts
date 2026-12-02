@@ -1,10 +1,9 @@
 import { TokenStore } from '../stores'
-
-// Don't modify this string! This is used for storing data in the keychain
-const appName = __DEV__ ? 'GitHub Desktop Dev' : 'GitHub Desktop'
+import { getKeychainAppName } from '../pro-max/keychain'
 
 export function getSSHCredentialStoreKey(name: string) {
-  return `${appName} - ${name}`
+  // Don't modify this string! This is used for storing data in the keychain
+  return `${getKeychainAppName()} - ${name}`
 }
 
 type SSHCredentialEntry = {

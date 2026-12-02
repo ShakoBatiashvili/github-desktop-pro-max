@@ -1,5 +1,6 @@
 import { isIPv4 } from 'net'
 import { TokenStore } from '../stores/token-store'
+import { getKeychainAppName } from '../pro-max/keychain'
 import type { ReasoningEffort } from '../stores/copilot-store'
 
 /** Provider type understood by the Copilot SDK BYOK config. */
@@ -61,9 +62,11 @@ export interface IBYOKProvider {
 }
 
 const ProvidersStorageKey = 'copilot-byok-providers'
-const TokenStoreKey = `${
-  __DEV__ ? 'GitHub Desktop Pro Max Dev' : 'GitHub Desktop Pro Max'
-} - Copilot BYOK provider`
+/** The keychain service name for BYOK secrets. */
+function getTokenStoreKey() {
+  // Don't modify this string! This is used for storing data in the keychain
+  return `${getKeychainAppName()} - Copilot BYOK provider`
+}
 
 /**
  * Loads the list of BYOK providers from local storage. Returns an empty list
@@ -102,7 +105,7 @@ export function saveBYOKProviders(
  * given provider, or null if none has been stored.
  */
 export function getBYOKSecret(providerId: string): Promise<string | null> {
-  return TokenStore.getItem(TokenStoreKey, providerId)
+  return TokenStore.getItem(getTokenStoreKey(), providerId)
 }
 
 /** Stores the given secret in the OS keychain for the given provider. */
@@ -110,12 +113,12 @@ export function setBYOKSecret(
   providerId: string,
   secret: string
 ): Promise<void> {
-  return TokenStore.setItem(TokenStoreKey, providerId, secret)
+  return TokenStore.setItem(getTokenStoreKey(), providerId, secret)
 }
 
 /** Removes any secret stored in the OS keychain for the given provider. */
 export function deleteBYOKSecret(providerId: string): Promise<boolean> {
-  return TokenStore.deleteItem(TokenStoreKey, providerId)
+  return TokenStore.deleteItem(getTokenStoreKey(), providerId)
 }
 
 /**
