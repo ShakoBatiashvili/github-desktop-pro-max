@@ -109,7 +109,7 @@ npm run build:dev
 
 ```bash
 # Run all tests
-npm run test:docker
+npm run test:unit
 ```
 
 **Test Conventions**:

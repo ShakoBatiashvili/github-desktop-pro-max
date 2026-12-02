@@ -67,7 +67,6 @@ import { verifyInjectedSassVariables } from './validate-sass/validate-all'
 import { join } from 'path'
 import assert from 'assert'
 import { copyCopilotDependency } from './copilot'
-import { removeCurlVersionRequirements } from './remove-curl-version-requirements'
 import { pruneCopilotDependency } from './copilot-prune'
 import { assertRelocatableSymlinks } from './verify-symlinks'
 import { getNpmCommand } from './npm'
@@ -447,11 +446,6 @@ function copyDependencies() {
     recursive: true,
     verbatimSymlinks: true,
   })
-
-  if (process.platform === 'linux') {
-    // Avoids ld.so warnings on distros without libcurl symbol versioning
-    removeCurlVersionRequirements(gitDir)
-  }
 
   console.log('  Copying desktop credential helper…')
   const mingw = getDistArchitecture() === 'x64' ? 'ucrt64' : 'clangarm64'
