@@ -86,10 +86,10 @@ if (__LINUX__) {
   app.commandLine.appendSwitch('use-system-ca')
 }
 
-app.userAgentFallback = app.userAgentFallback.replace(
-  'GitHubDesktopProMax',
-  'GitHubDesktop'
-)
+// Electron's default user agent already carries this app's product token
+// (`GitHubDesktopProMax/<version>`, derived from the product name). Keep it as
+// is rather than rewriting it to look like GitHub Desktop, so every request
+// names this app, in line with getUserAgent() in lib/http.ts.
 
 const windows = new Map<number, AppWindow>()
 let lastFocusedWindowId: number | null = null

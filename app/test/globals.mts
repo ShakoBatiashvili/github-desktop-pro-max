@@ -9,7 +9,6 @@ const packageInfo = await import('../package.json')
 Object.assign(globalThis, {
   __DEV__: false,
   __TEST__: true,
-  __DEV_SECRETS__: false,
   __APP_NAME__: packageInfo.productName,
   __APP_VERSION__: packageInfo.version,
   __RELEASE_CHANNEL__: 'development',

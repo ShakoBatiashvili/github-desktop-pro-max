@@ -153,10 +153,13 @@ export function request(
   return fetch(url, options)
 }
 
-/** Get the user agent to use for all requests. */
+/**
+ * Get the user agent to use for all requests. Pro Max identifies itself with
+ * its own product token instead of impersonating GitHub Desktop.
+ */
 export function getUserAgent() {
   const platform = __DARWIN__ ? 'Macintosh' : 'Windows'
-  return `GitHubDesktop/${appProxy.getVersion()} (${platform})`
+  return `GitHubDesktopProMax/${appProxy.getVersion()} (${platform})`
 }
 
 /**

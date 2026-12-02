@@ -38,6 +38,7 @@ import { CopilotError, parseCopilotPaymentRequiredError } from './copilot-error'
 import { BypassReasonType } from '../ui/secret-scanning/bypass-push-protection-dialog'
 import { assertNever } from './fatal-error'
 import { deriveNumericAccountId } from './derive-numeric-account-id'
+import { AuthProtocol } from './pro-max/protocols'
 
 const envEndpoint = process.env['DESKTOP_GITHUB_DOTCOM_API_ENDPOINT']
 const envHTMLURL = process.env['DESKTOP_GITHUB_DOTCOM_HTML_URL']
@@ -48,9 +49,12 @@ if (envAdditionalCookies !== undefined) {
   document.cookie += '; ' + envAdditionalCookies
 }
 
-export const oauthRedirectUri = __DEV_SECRETS__
-  ? 'https://desktop-plus.org/oauth?dev=1'
-  : 'https://desktop-plus.org/oauth'
+/**
+ * The OAuth callback, the same for development and production builds. GitHub
+ * sign-in sends no redirect_uri and relies on the callback registered with the
+ * OAuth App. The third-party providers (unavailable unless configured) send it.
+ */
+export const oauthRedirectUri = `${AuthProtocol}://oauth`
 
 type AffiliationFilter =
   | 'owner'
@@ -162,44 +166,37 @@ const ClientSecretCodeberg = process.env.TEST_ENV
 const ClientIDGitea = process.env.TEST_ENV ? '' : __OAUTH_CLIENT_ID_GITEA__
 const ClientSecretGitea = process.env.TEST_ENV ? '' : __OAUTH_SECRET_GITEA__
 
-if (!ClientID || !ClientID.length || !ClientSecret || !ClientSecret.length) {
+if (!ClientID.length || !ClientSecret.length) {
   log.warn(
     `DESKTOP_OAUTH_CLIENT_ID and/or DESKTOP_OAUTH_CLIENT_SECRET is undefined. You won't be able to authenticate new users.`
   )
 }
-if (!ClientIDBitbucket?.length || !ClientSecretBitbucket?.length) {
-  log.warn(
-    `DESKTOP_OAUTH_CLIENT_ID_BITBUCKET and/or DESKTOP_OAUTH_CLIENT_SECRET_BITBUCKET is undefined. You won't be able to authenticate new users.`
-  )
-}
-if (!ClientIDGitLab?.length || !ClientSecretGitLab?.length) {
-  log.warn(
-    `DESKTOP_OAUTH_CLIENT_ID_GITLAB and/or DESKTOP_OAUTH_CLIENT_SECRET_GITLAB is undefined. You won't be able to authenticate new GitLab users.`
-  )
-}
-if (!ClientIDCodeberg?.length || !ClientSecretCodeberg?.length) {
-  log.warn(
-    `DESKTOP_OAUTH_CLIENT_ID_CODEBERG and/or DESKTOP_OAUTH_CLIENT_SECRET_CODEBERG is undefined. You won't be able to authenticate new Codeberg users.`
-  )
-}
-if (!ClientIDGitea?.length || !ClientSecretGitea?.length) {
-  log.warn(
-    `DESKTOP_OAUTH_CLIENT_ID_GITEA and/or DESKTOP_OAUTH_CLIENT_SECRET_GITEA is undefined. You won't be able to authenticate new Gitea users.`
-  )
-}
 
 const ThirdPartyOAuthApps: Readonly<
-  Record<RegisteredApiType, ReadonlyArray<string | undefined>>
+  Record<RegisteredApiType, { clientId: string; clientSecret: string }>
 > = {
-  bitbucket: [ClientIDBitbucket, ClientSecretBitbucket],
-  gitlab: [ClientIDGitLab, ClientSecretGitLab],
-  forgejo: [ClientIDCodeberg, ClientSecretCodeberg],
-  gitea: [ClientIDGitea, ClientSecretGitea],
+  bitbucket: {
+    clientId: ClientIDBitbucket,
+    clientSecret: ClientSecretBitbucket,
+  },
+  gitlab: { clientId: ClientIDGitLab, clientSecret: ClientSecretGitLab },
+  forgejo: { clientId: ClientIDCodeberg, clientSecret: ClientSecretCodeberg },
+  gitea: { clientId: ClientIDGitea, clientSecret: ClientSecretGitea },
 }
 
 export function getThirdPartyOAuthApp(apiType: RegisteredApiType) {
-  const [clientId, clientSecret] = ThirdPartyOAuthApps[apiType]
-  return { clientId: clientId ?? '', clientSecret: clientSecret ?? '' }
+  return ThirdPartyOAuthApps[apiType]
+}
+
+/**
+ * Whether OAuth sign-in is configured for a third-party provider. Pro Max ships
+ * without OAuth apps for them, so this is false unless the build was given both
+ * a client id and a secret for the provider. Signing in with a personal access
+ * token does not depend on it.
+ */
+export function isThirdPartyOAuthAvailable(apiType: RegisteredApiType) {
+  const { clientId, clientSecret } = getThirdPartyOAuthApp(apiType)
+  return clientId.length > 0 && clientSecret.length > 0
 }
 
 export type GitHubAccountType = 'User' | 'Organization'

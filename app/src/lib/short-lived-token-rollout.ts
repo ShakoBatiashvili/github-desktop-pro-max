@@ -1,61 +1,17 @@
-import { getVersion } from '../ui/lib/app-proxy'
-import { isGHES } from './endpoint-capabilities'
-import { enableShortLivedTokens } from './feature-flag'
-import { getRendererGUID } from './get-renderer-guid'
-import { getUserAgent } from './http'
-import { isRecord } from './is-record'
-
-const FeatureEndpoint =
-  'https://central.github.com/api/features/desktop/desktop/short-lived-tokens'
-const requestTimeout = 5_000
-
 /**
- * Opt in beta and development features, or check Central's rollout.
- * Failures retain the existing sign-in flow with long-lived tokens.
+ * Whether new OAuth authorizations should request short-lived (expiring) user
+ * tokens.
+ *
+ * GitHub Desktop Pro Max never does. Its OAuth App has "Expire user access
+ * tokens" turned off, so sign-in asks for plain long-lived tokens and this
+ * resolves false without any network request. The refresh-token handling in
+ * `oauth-token.ts` and `accounts-store.ts` stays in the tree so expiring tokens
+ * can be switched on later by changing this function and the OAuth App setting.
+ *
+ * The signature is async and takes the endpoint only so callers stay unchanged.
  */
 export async function shouldRequestShortLivedTokens(
-  endpoint: string
+  _endpoint: string
 ): Promise<boolean> {
-  if (isGHES(endpoint)) {
-    return false
-  }
-
-  if (enableShortLivedTokens()) {
-    return true
-  }
-
-  try {
-    const url = new URL(FeatureEndpoint)
-    url.searchParams.set('guid', await getRendererGUID())
-    url.searchParams.set('version', getVersion())
-    const response = await fetch(url.toString(), {
-      method: 'GET',
-      headers: {
-        Accept: 'application/json',
-        'User-Agent': getUserAgent(),
-      },
-      signal: AbortSignal.timeout(requestTimeout),
-      redirect: 'error',
-      cache: 'no-store',
-      credentials: 'omit',
-    })
-    if (!response.ok) {
-      throw new Error(
-        `The short-lived token rollout request failed (${response.status}).`
-      )
-    }
-
-    const value: unknown = await response.json()
-    if (!isRecord(value) || typeof value.enabled !== 'boolean') {
-      throw new Error('The short-lived token rollout response is invalid.')
-    }
-
-    return value.enabled
-  } catch (error) {
-    log.warn(
-      'Unable to check short-lived token rollout; using long-lived tokens.',
-      error
-    )
-    return false
-  }
+  return false
 }
