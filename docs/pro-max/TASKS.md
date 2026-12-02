@@ -327,3 +327,34 @@ Run `npm run preflight`, then the production build (ad-hoc signed, macOS only); 
 
 ### Task 25: Final review and PR
 Whole-branch review (code review skill, three independent reviewers), fix findings, push, open a draft PR into the default branch; list owner actions in `PROGRESS.md`.
+
+---
+
+## Parallel track: Website (Tasks S1-S3)
+
+A one-page demo site on GitHub Pages, requested after the plan was approved and decided in a grill round on 2026-12-02. It runs in its own git worktree (`../github-desktop-pro-max-site`, orphan branch `gh-pages`, no history shared with the trunk) so it never shares an index with trunk work: one trunk implementer and one site implementer may run at the same time, never two of either. The site implementer never pushes and never changes repository settings; the controller reviews, scans for secrets and identity leaks, pushes `gh-pages` and enables Pages (`gh api`). URL: `https://shakobatiashvili.github.io/github-desktop-pro-max/`.
+
+**Site constraints (every site task):**
+- Plain HTML, CSS and JS in the branch root. No build step, no package manager, no framework, no CDN, no web fonts from a third party (system font stack, or self-hosted woff2), no analytics, no cookies, no third-party requests at all.
+- Light and dark via `prefers-color-scheme` plus a manual toggle (remembered in `localStorage`, wrapped in try/catch); `prefers-reduced-motion` respected; keyboard-accessible and screen-reader-sensible (landmarks, one `h1`, visible focus, contrast AA); phone width with a 16px side gutter and no horizontal scroll at 320px; total weight under 400 KB.
+- Honest: says it is an unofficial personal fork, not affiliated with or endorsed by GitHub; no GitHub or Desktop Plus logos, names used only factually (credits, "based on"); credits the upstream MIT licences (GitHub Desktop, Desktop Plus); uses the project's own icon (`docs/pro-max/ICON.svg`); no claim that a feature works unless `docs/pro-max/PROGRESS.md` says it was verified; the demo is labelled "Illustrative mock, not a screenshot".
+- No email address, no OAuth id or secret, no home-directory paths anywhere. Nothing is copied from desktop-plus.org (text, images, CSS): its structure and techniques are studied, the look and the copy are original.
+- Section order mirrors the studied site (nav, hero, feature grid, demo, download, FAQ, footer); the exact list comes from the study at `.superpowers/sdd/TASKS/` scratchpad `desktop-plus-site-study.md` and the design brief.
+- Download section = "build from source" steps (matching the README) and a link to the repository. No binary is offered: a built app inlines the owner's OAuth secret and is only ad-hoc signed; macOS Apple Silicon only.
+
+### Task S1: Design brief and the page (opus)
+
+**Files:** in the `gh-pages` worktree: `index.html`, `assets/site.css`, `assets/site.js`, `assets/icon.svg`, `assets/favicon.svg`, `assets/og.png` (1200x630), `404.html`, `robots.txt`, `.nojekyll`. The design brief goes to `.superpowers/sdd/TASKS/site-design-brief.md` (not on the branch).
+
+- [ ] **Step 1: Design pass first.** Read the study of desktop-plus.org; open the references (Fork's site, Arc's site, Safari's tab UI, plus anything the study recommends) with Playwright screenshots and extract palette, type scale, spacing, radii, shadows and motion; write the brief (tokens in both themes, section list with the content of each, demo spec). The owner has called a first-pass UI "too dry": the page needs a deliberate visual system (accent colour from the app icon, hierarchy, depth, motion) from the first version. Use the `frontend-design`, `ui-pattern-playbook` and `emil-design-eng` skills as guides.
+- [ ] **Step 2: Build the page** from the brief. Hero (headline about several repositories in one window, one subline, two calls to action, status chip "In development - unofficial fork"), feature grid (tabs; 1-3 resizable split panes; multiple windows; live refresh of visible panes, background polling; Desktop Plus features included; runs beside GitHub Desktop with its own identity, URL schemes and keychain names; one-time repository import; no telemetry, no auto-update), the interactive demo, a roadmap strip with the five phases and their state taken from `docs/pro-max/PROGRESS.md`, "Build from source", FAQ (unofficial? alongside GitHub Desktop? why no download? platforms? licence), footer (licences and trademark disclaimer, repository link).
+- [ ] **Step 3: The demo.** An original mock window in HTML/CSS/JS: tab strip with four invented repositories (generic names), badges (changes count, a live dot on watched panes, a polling indicator on background tabs), 1-3 panes, a "Split right" control and Cmd/Ctrl+click to split, draggable splitters with a minimum pane width and arrow-key resizing (`role="separator"`, `aria-valuenow`), a changes list and a diff per pane, tab focus with arrow keys (`role="tablist"`). No-JS fallback: a static two-pane layout. Reduced motion: no animation.
+- [ ] **Step 4: Verify** by serving the branch locally (`python3 -m http.server`) and taking Playwright screenshots at 390px and 1280px in light and dark; zero console errors; zero requests to any host other than localhost; no horizontal scroll at 320px; keyboard walk-through of the demo; Lighthouse performance, accessibility, best-practices and SEO at 95 or better where a tool is available (record the scores or say it was not run). Commit on `gh-pages` (`feat: one-page site with an interactive demo`), trailer as everywhere. Do not push.
+
+### Task S2: Publish and verify (controller)
+
+After the review is clean: run the secret and identity scan over the branch (no `.env*`, no OAuth ids, no email, no home paths), push `gh-pages` to `origin`, enable Pages for the branch (`gh api` on the owner's own repository, as requested), fetch the live URL and check that it serves, HTTPS is enforced, and the page matches the local screenshots. Add the site link to the README on the trunk.
+
+### Task S3: Refresh after the app exists (after Tasks 21 and 23)
+
+Replace the mock's "illustrative" role with real light and dark screenshots from `docs/pro-max/screenshots/` where they exist (keep the interactive mock as a secondary demo), update the roadmap strip and the feature claims to match `PROGRESS.md`, and re-run Task S1 Step 4 and Task S2's checks. Owner's visual review is pending.
