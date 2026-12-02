@@ -7,6 +7,7 @@ import {
   getDistRoot,
   getExecutableName,
 } from './dist-info'
+import { getProductName } from '../app/package-info'
 
 // The naming contract between script/build.ts (which names the bundle and its
 // main binary), script/package.ts, the e2e fixtures (which launch
@@ -30,20 +31,30 @@ describe('dist-info naming contract', () => {
     }
   })
 
+  // The packager sets CFBundleDisplayName (and CFBundleExecutable) to the
+  // executable name. The first build showed `github-desktop-pro-max-dev` there,
+  // so the executable is named after the product, as upstream's is.
   describe('getExecutableName', () => {
-    it('is github-desktop-pro-max in a production build', () => {
+    it('is GitHub Desktop Pro Max in a production build', () => {
       process.env.NODE_ENV = 'production'
-      assert.equal(getExecutableName(), 'github-desktop-pro-max')
+      assert.equal(getExecutableName(), 'GitHub Desktop Pro Max')
     })
 
-    it('is github-desktop-pro-max-dev in a development build', () => {
+    it('is GitHub Desktop Pro Max-dev in a development build', () => {
       process.env.NODE_ENV = 'development'
-      assert.equal(getExecutableName(), 'github-desktop-pro-max-dev')
+      assert.equal(getExecutableName(), 'GitHub Desktop Pro Max-dev')
     })
 
-    it('is github-desktop-pro-max when no build type is set', () => {
+    it('is GitHub Desktop Pro Max when no build type is set', () => {
       delete process.env.NODE_ENV
-      assert.equal(getExecutableName(), 'github-desktop-pro-max')
+      assert.equal(getExecutableName(), 'GitHub Desktop Pro Max')
+    })
+
+    it('is the product name, which names the bundle', () => {
+      for (const env of ['production', 'development']) {
+        process.env.NODE_ENV = env
+        assert.equal(getExecutableName(), getProductName())
+      }
     })
   })
 

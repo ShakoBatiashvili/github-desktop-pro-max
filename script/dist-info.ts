@@ -22,13 +22,14 @@ export function getDistPath() {
 }
 
 /**
- * The name of the main binary inside the app bundle (`Contents/MacOS/<name>`).
- * The bundle itself, `CFBundleName` and the helper apps are named after the
- * product name instead; see `name` and `executableName` in build.ts.
+ * The name of the main binary inside the app bundle (`Contents/MacOS/<name>`):
+ * the product name, like the bundle, `CFBundleName` and the helper apps (see
+ * `name` and `executableName` in build.ts). The packager also uses it for
+ * `CFBundleDisplayName`, which the first build showed as
+ * `github-desktop-pro-max-dev` while this was a separate lower-case name.
  */
 export function getExecutableName() {
-  const suffix = process.env.NODE_ENV === 'development' ? '-dev' : ''
-  return `github-desktop-pro-max${suffix}`
+  return getProductName()
 }
 
 export function getOSXZipName() {

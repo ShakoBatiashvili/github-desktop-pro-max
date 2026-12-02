@@ -150,7 +150,7 @@ it has been observed in a running app yet; the live part of Task 11 does that.
 
 | Concern | How Pro Max keeps its own |
 | --- | --- |
-| Identity | Product name `GitHub Desktop Pro Max`, bundle ID `com.shakobatiashvili.GitHubDesktopProMax` (development builds append `Dev`), executable `github-desktop-pro-max`, command-line shim `github-desktop-pro-max-cli`. |
+| Identity | Product name `GitHub Desktop Pro Max`, bundle ID `com.shakobatiashvili.GitHubDesktopProMax` (development builds append `Dev`), executable named after the product (`GitHub Desktop Pro Max`, so `CFBundleDisplayName` shows the product name; development builds append `-dev`), command-line shim `github-desktop-pro-max-cli`. |
 | URL schemes | Registers and accepts only `x-github-desktop-pro-max-client` and `x-github-desktop-pro-max-auth`, the same two in development and production builds. It never registers GitHub Desktop's `x-github-client` or `github-mac`, so "Open in GitHub Desktop" links stay with GitHub Desktop. |
 | Keychain | Service names start with `GitHub Desktop Pro Max` (development builds: `GitHub Desktop Pro Max Dev`), and chunked secure-store entries use the prefix `promax-chunked:`. Signing out in one app does not remove the other's tokens. |
 | User data | Electron derives the user-data directory from the product name, so Pro Max has its own folder next to GitHub Desktop's in `~/Library/Application Support`. |
