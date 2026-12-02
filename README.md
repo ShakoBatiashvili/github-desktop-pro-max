@@ -6,9 +6,9 @@ A personal fork of [GitHub Desktop](https://github.com/desktop/desktop), merged 
 
 > [!IMPORTANT]
 > This is an unofficial, personal project. It is **not** affiliated with, endorsed by or
-> supported by GitHub, and it is not an official release of GitHub Desktop. Nothing in this
-> repository has been built or launched yet (see [Status](#status)), so there is nothing to
-> download.
+> supported by GitHub, and it is not an official release of GitHub Desktop. It has only been built
+> and started in isolated test launches (see [Status](#status)); there is nothing to download or
+> install.
 
 ## Why
 
@@ -21,13 +21,15 @@ touching the other's links, sign-ins or data.
 ## Status
 
 Phases 2 to 4 are **planned and not built**. The workspace features below do not exist in the
-code yet. The tooling of Task 11 (the isolated-launch gate) is written, but its live runs have
-not happened, so the app has never been started, signed in to GitHub or checked on a device.
+code yet. Phase 1 has been built and started, unpackaged, in isolated test launches next to a
+running GitHub Desktop; the coexistence checks passed, except the fingerprint of GitHub Desktop's
+profile, which was skipped because it was running. The results, and what was not verified, are in [`docs/pro-max/PROGRESS.md`](docs/pro-max/PROGRESS.md). The packaged app has never
+been launched, installed or signed in to GitHub.
 
 | Phase | What | Status |
 | --- | --- | --- |
 | 0. Base | Desktop Plus merged onto GitHub Desktop 3.7.1; type checks, lint and unit tests recorded in [`docs/pro-max/BASES.md`](docs/pro-max/BASES.md) | Merged and baseline recorded |
-| 1. Identity and isolation | Own name, bundle ID, URL schemes, keychain names, OAuth App, original icon, no auto-update or telemetry, restricted repository import, macOS only | Done in source; the preflight guard, the isolated-launch wrapper and the coexistence verifier are written but have not been run, so the first isolated launch and the coexistence checks (Task 11) are pending |
+| 1. Identity and isolation | Own name, bundle ID, URL schemes, keychain names, OAuth App, original icon, no auto-update or telemetry, restricted repository import, macOS only | Done; first build and isolated unpackaged launches checked (Task 11): GitHub Desktop's URL scheme registrations and keychain items unchanged, no request to its update host. GitHub Desktop's profile fingerprint was skipped (it was running) |
 | 2. Workspace | Tabs, one to three split panes, live refresh of visible repositories, background badges | Planned |
 | 3. Multi-window | A repository open in several windows, moving tabs between windows | Planned |
 | 4. Design pass | Visual design of the new surfaces (tab bar, pane header), checked against reference apps | Planned |
@@ -82,30 +84,35 @@ it, Phase 1 changed:
 ## Build and run on macOS
 
 > [!WARNING]
-> **Nothing has been built or launched yet, and the first launch has not been cleared.** A stock
-> Desktop Plus build registers GitHub Desktop's own URL schemes and would take over its links. The
-> Pro Max source no longer does, but that has not been confirmed on a running app.
+> **Only isolated, unpackaged test launches have been made.** A stock Desktop Plus build registers
+> GitHub Desktop's own URL schemes and would take over its links. Pro Max does not: the first
+> build's `Info.plist` claims only Pro Max's two schemes, and GitHub Desktop's registrations were
+> unchanged after the launches (see [`docs/pro-max/PROGRESS.md`](docs/pro-max/PROGRESS.md)). The
+> packaged app has not been launched.
 >
 > - `start`, `start:prod`, `build:dev`, `build:prod`, `package` and every `test:e2e*` script in
->   `package.json` now run `npm run preflight` first and stop if it fails.
+>   `package.json` run `npm run preflight` first and stop if it fails.
 > - A launch for testing goes through `script/pro-max/run-isolated.sh <command>`: it runs the
 >   preflight, then runs the command with `HOME` and `XDG_CONFIG_HOME` in a fresh temporary
 >   directory and `PROMAX_IMPORT_SOURCE` pointing at a copy of the fake profile in
 >   `script/pro-max/fixtures`, and removes the directory afterwards (`PROMAX_KEEP_TMP=1` keeps it).
->   It launches nothing by itself, and a launch still needs its own temporary `--user-data-dir`
->   (the end-to-end fixtures set one). Where Electron puts its files under the temporary `HOME`
->   is one of the things the first isolated launch has to confirm.
+>   It launches nothing by itself.
+> - **The temporary `HOME` does not isolate the app.** Electron ignores `$HOME`: the app's home,
+>   `~/Library/Application Support` and log folder stay the real ones; only Git, npm and other
+>   tools that read `$HOME` use the temporary one. **`--user-data-dir` is the only profile
+>   isolation**, so every launch needs its own temporary `--user-data-dir` (the end-to-end fixtures
+>   set one). `npm start` and `npm run start:prod` pass none: even inside the wrapper they would use
+>   the real `~/Library/Application Support/GitHub Desktop Pro Max-dev` (or `GitHub Desktop Pro Max`).
+> - The fake profile is a placeholder that Chromium cannot open: a launch into an empty
+>   `--user-data-dir` that keeps the wrapper's default `PROMAX_IMPORT_SOURCE` imports it and shows a
+>   blank window. Set `PROMAX_IMPORT_SOURCE` to an empty directory of your own for such a launch.
 > - `script/pro-max/verify-coexistence.sh` checks the result against the real machine (URL scheme
 >   registrations, net-log, keychain item attributes, running processes, and the metadata of GitHub
 >   Desktop's profile while it is closed). It reads only, and it must be run from your own shell.
 >   A result that is empty (no registration for the legacy schemes, no keychain item parsed, no
->   request in the net-log) is reported as INCONCLUSIVE with exit status 3, never as a pass;
->   `PROMAX_ALLOW_EMPTY=1` accepts it with a loud note, for a machine without the real app.
->
-> **The wrapper and the verifier are written and unit-tested only (shell syntax, and their parsers
-> and verdicts against made-up data, in `app/test/unit/pro-max/shell-tools-test.ts`). Neither has
-> been run against the real machine, and no launch has been made through the wrapper.** Task 11's
-> live part does that; until it reports, launch nothing.
+>   request in the net-log, no file in GitHub Desktop's profile) is reported as INCONCLUSIVE with
+>   exit status 3, never as a pass; `PROMAX_ALLOW_EMPTY=1` accepts it with a loud note, for a
+>   machine without the real app.
 
 Static checks that never start the app:
 
@@ -122,9 +129,10 @@ npm run preflight                       # scan tracked files for GitHub Desktop 
 `npm run preflight` fails when the tree contains a URL scheme, bundle ID, host, name or hardcoded
 OAuth credential belonging to GitHub Desktop or Desktop Plus. It only reads files.
 
-These commands exist in `package.json`, each guarded by the preflight. Nothing has been run with
-them yet; the first run goes through `script/pro-max/run-isolated.sh` (for example
-`script/pro-max/run-isolated.sh npm run test:e2e:unpackaged`), and so does every later launch:
+These commands exist in `package.json`, each guarded by the preflight. `build:dev` and
+`build:prod` have been run (outside the wrapper, which hides the Electron download cache);
+`start`, `start:prod` and `package` have not. Every launch goes through
+`script/pro-max/run-isolated.sh` with its own `--user-data-dir` (see the warning above):
 
 1. **Development:** `npm ci`, then `npm run build:dev` (webpack plus `script/build.ts`, into `out/`
    and `dist/`), then `npm start` (launches the built development app and compiles renderer
@@ -133,7 +141,9 @@ them yet; the first run goes through `script/pro-max/run-isolated.sh` (for examp
 2. **Production:** `npm run build:prod`, then `npm run start:prod` to launch it, or
    `npm run package` to zip the built app into `dist/`.
 3. **End-to-end tests:** `npm run test:e2e` builds a packaged production app and launches it
-   (`test:e2e:unpackaged` skips packaging).
+   (`test:e2e:unpackaged` skips packaging; `PROMAX_E2E_NET_LOG=<file>` writes a net-log). They
+   currently stop before the first test: with the fixtures' `recordVideo` option, Playwright 1.65
+   with Electron 44 never finishes `tracing.start`. Without `recordVideo` the three tests pass.
 
 A production build is named
 `GitHub Desktop Pro Max`; a development build is named `GitHub Desktop Pro Max-dev` and has its own
@@ -145,8 +155,11 @@ Updating is manual: pull and rebuild. There is no auto-update.
 
 ## Coexisting with GitHub Desktop
 
-Everything below is set in the source and covered by unit tests and the preflight scan. None of
-it has been observed in a running app yet; the live part of Task 11 does that.
+Everything below is set in the source and covered by unit tests and the preflight scan. The
+isolated test launches of Task 11 confirmed the bundle identity and URL schemes in the built
+`Info.plist`, the user agent token `GitHubDesktopProMax/<version>`, and that GitHub Desktop's URL
+scheme registrations and keychain items did not change. Sign-in, the keychain names in use and a
+packaged launch have not been observed yet.
 
 | Concern | How Pro Max keeps its own |
 | --- | --- |
@@ -162,14 +175,18 @@ it has been observed in a running app yet; the live part of Task 11 does that.
 ### Importing your repository list from GitHub Desktop
 
 Pro Max can copy your repository list from GitHub Desktop, so you do not have to add each
-repository again. It only reads GitHub Desktop's data and never writes to it. This is what the
-code does; none of it (the dialogs, the relaunch, reading a real GitHub Desktop profile) has been
-observed in a real launch yet.
+repository again. It only reads GitHub Desktop's data and never writes to it. Task 11's isolated
+launches ran the import between two real Chromium profiles made by Pro Max (the menu item with its
+confirmation answered by the test, the skip of a profile that has data, the backup and the
+per-repository reset); the relaunch, the other dialogs and reading a real GitHub Desktop profile
+have not been observed yet.
 
-- **Automatic import at the first launch.** Only the installed (packaged) app does this, and only
-  when it was not started with `--user-data-dir`. It happens at most once per profile, before any
-  window opens, and it fills an **empty** profile only: if Pro Max already has a repository
-  database, the import is skipped, the skip is recorded and nothing is replaced.
+- **Automatic import at the first launch.** From GitHub Desktop's real data folder, only the
+  installed (packaged) app does this, and only when it was not started with `--user-data-dir`.
+  With an explicit `PROMAX_IMPORT_SOURCE`, any launch does it, `--user-data-dir` included. It
+  happens at most once per profile, before any window opens, and it fills an **empty** profile
+  only: if Pro Max already has a repository database, the import is skipped, the skip is recorded
+  and nothing is replaced.
   - If GitHub Desktop is running at that first launch (or the app cannot tell), nothing is
     imported. The app shows a one-time notice pointing at the menu item below, and the import is
     not retried automatically.
@@ -187,7 +204,8 @@ observed in a real launch yet.
   there is nothing to import from.
 - **Development, unpackaged, test and `--user-data-dir` launches** never use GitHub Desktop's real
   data folder unless `PROMAX_IMPORT_SOURCE` names a profile folder explicitly (that is how the
-  tests and `script/pro-max/run-isolated.sh` use a fixture). A `PROMAX_IMPORT_SOURCE` that is the
+  unit tests and `script/pro-max/run-isolated.sh` use a fixture, and the end-to-end tests an empty
+  folder). A `PROMAX_IMPORT_SOURCE` that is the
   real GitHub Desktop profile in any spelling (different letter case, a symlink) counts as the real
   profile, so GitHub Desktop must be closed for it. A fixture elsewhere is imported even while
   GitHub Desktop is open, but it must not overlap the app's own user-data folder: the importer
@@ -202,8 +220,8 @@ observed in a real launch yet.
   launch clears the settings Pro Max keeps per repository (such as pins, the last selected and
   recent repositories, snoozed repositories, push-after-commit, commit mode, tags to push and
   commit-graph view state), so they cannot end up applied to a different repository. Accounts and
-  other preferences are kept. This reset is covered by unit tests only; running it against a real
-  profile is part of Task 11.
+  other preferences are kept. In Task 11's round trip the reset cleared a seeded push-after-commit
+  setting and kept the accounts entry.
 
 ## Signing in to GitHub (own OAuth App)
 
