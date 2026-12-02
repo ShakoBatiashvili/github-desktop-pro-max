@@ -1,321 +1,241 @@
-# GH Desktop Plus
+# GitHub Desktop Pro Max
 
-This is an **up-to-date** fork of [GitHub Desktop](https://desktop.github.com) with additional features and improvements.
+A personal fork of [GitHub Desktop](https://github.com/desktop/desktop), merged with
+[Desktop Plus](https://github.com/desktop-plus/desktop-plus), for people who work in
+**several repositories at the same time**.
 
 > [!IMPORTANT]
-> This is a community-maintained project. It **is not** an official GitHub product. 
+> This is an unofficial, personal project. It is **not** affiliated with, endorsed by or
+> supported by GitHub, and it is not an official release of GitHub Desktop. Nothing in this
+> repository has been built or launched yet (see [Status](#status)), so there is nothing to
+> download.
 
-## Highlights 👀
-| <h4>Search commits by title, message, tag, or hash</h4> | <h4>Rich integration with all major Git platforms [^1]</h4> |
-| :---: | :---: |
-| <img src="docs/assets/desktop-plus-demo-search.webp" alt="Commit search" width="450"> | <img src="docs/assets/desktop-plus-demo-multiaccount.webp" alt="Multiple accounts" width="450"> |
-| <h4>Create multiple stashes per branch</h4> | <h4>Visualize the Commit Graph</h4> |
-| <img src="docs/assets/desktop-plus-demo-stashes.webp" alt="Multiple stashes" width="450"> | <img src="docs/assets/desktop-plus-demo-commit-graph.webp" alt="Commit Graph" width="450"> |
-| <h4>Buttons optimized for visual recognition</h4> | <h4>Quickly find unpushed branches</h4> |
-| <img src="docs/assets/desktop-plus-demo-stash-header.webp" alt="Stash header" width="450"> | <img src="docs/assets/desktop-plus-demo-push-indicator.webp" alt="Branch push indicator" width="450"> |
+## Why
 
-[^1]: Rich integration with GitHub, GitHub Enterprise, Bitbucket Cloud, GitLab Cloud, self-hosted GitLab, Codeberg Cloud, self-hosted Forgejo, Gitea Cloud, and self-hosted Gitea. Multi-account support is available for all of them (e.g., sign in to multiple GitHub accounts at the same time).
+GitHub Desktop shows one repository at a time. Pro Max is meant to let you keep many open:
+tabs for repositories, one to three split panes side by side in a window, and several windows,
+with the visible panes kept up to date while you edit in a terminal or an editor. It has to
+coexist with the real GitHub Desktop on the same Mac: both installed, both running, neither one
+touching the other's links, sign-ins or data.
 
-## Additional Features in Desktop Plus ✨
+## Status
 
-**See the [full list of features here](https://desktop-plus.org/#feature-list).**
+Phases 2 to 4 are **planned and not built**. The workspace features below do not exist in the
+code yet, and Task 11 (the isolated-launch gate) has not been run, so the app has never been
+started, signed in to GitHub or checked on a device.
 
-<details>
-<summary>See demo video</summary>
-
-<video src="https://github.com/user-attachments/assets/a1be6c03-8773-4608-be13-152b5e12c5a9"></video>
-
-</details>
-
-## Download and Installation 📦
-
-### Windows
-
-<details>
-<summary>Click to expand</summary>
-
-#### Option 1: Using Winget (Recommended)
-
-```powershell
-winget install DesktopPlus.DesktopPlus
-```
-
-#### Option 2: Manual download
-
-Download and execute the installer from the [releases page](https://github.com/desktop-plus/desktop-plus/releases/latest).
-
-| | **64-bit x86** | **64-bit ARM** |
+| Phase | What | Status |
 | --- | --- | --- |
-| **.EXE Installer** | `-win-x64.exe` | `-win-arm64.exe` |
-| **.MSI Installer ⚠️** | `-win-x64.msi` | `-win-arm64.msi` |
+| 0. Base | Desktop Plus merged onto GitHub Desktop 3.7.1; type checks, lint and unit tests recorded in [`docs/pro-max/BASES.md`](docs/pro-max/BASES.md) | Merged and baseline recorded |
+| 1. Identity and isolation | Own name, bundle ID, URL schemes, keychain names, OAuth App, original icon, no auto-update or telemetry, restricted repository import, macOS only | Done in source; the first isolated launch and coexistence checks (Task 11) are pending |
+| 2. Workspace | Tabs, one to three split panes, live refresh of visible repositories, background badges | Planned |
+| 3. Multi-window | A repository open in several windows, moving tabs between windows | Planned |
+| 4. Design pass | Visual design of the new surfaces (tab bar, pane header), checked against reference apps | Planned |
+| 5. Verification and install | End-to-end tests, performance check, ad-hoc signed install in `/Applications` next to GitHub Desktop | Planned |
 
-Regardless of how you install it, the app updates itself automatically in the background. You can turn this off in "Options" > "Advanced" > "App" by unchecking "Automatically download and install updates".  
+### Planned: what Pro Max will add
 
-⚠️ The MSI installer is meant for enterprise deployments and is not recommended for regular users. If you want to use it, keep in mind that you will need to reboot your computer to finish the installation. The MSI installer only registers a hook that will install the app on login.
+These are the goals, not features you can use today.
 
----
+- **Tabs.** One tab per repository, per window. A repository is open in at most one tab of a
+  window; opening it again focuses the existing tab.
+- **Split panes.** One to three resizable columns, each showing a tab's repository, with a
+  minimum pane width of 480 px and the layout remembered across launches.
+- **Live panes.** Visible panes watch their working tree (debounced by 600 ms); background
+  tabs refresh their badges about every 60 seconds and fully refresh when activated.
+- **Multiple windows.** A repository may be open in different windows. Tabs can be moved to a
+  new window.
+- **Design.** New surfaces are designed after Fork and Arc / Safari tabs; everything else keeps
+  GitHub Desktop's look.
 
-</details>
+The full decision table, architecture and phase list are in
+[`docs/pro-max/PLAN.md`](docs/pro-max/PLAN.md); the task-by-task implementation plan is in
+[`docs/pro-max/TASKS.md`](docs/pro-max/TASKS.md).
 
-### macOS
+### What is in the source tree today
 
-<details>
-<summary>Click to expand</summary>
+The tree is GitHub Desktop 3.7.1 with Desktop Plus's changes merged in (Desktop Plus is itself
+GitHub Desktop plus a patch set, for example sign-in to several Git hosts and a commit graph; see
+its repository for its feature list). That inherited code has not been run in this fork. On top of
+it, Phase 1 changed:
 
-#### Option 1: Using Homebrew (Recommended)
+- the identity (name, bundle ID, executable and CLI shim names), see
+  [Coexisting with GitHub Desktop](#coexisting-with-github-desktop);
+- the URL schemes, keychain names, OAuth credentials and token lifetime;
+- removal of auto-update, release notes fetching, usage-data upload and all Linux and Windows
+  packaging and release workflows;
+- the one-time repository import from GitHub Desktop;
+- an original application icon, drawn for this project (`docs/pro-max/ICON.svg`, regenerated
+  with `node script/pro-max/make-icons.mjs`).
 
-```bash
-brew install desktop-plus/tap/desktop-plus
-```
+## Requirements
 
-Make sure to run `brew update` + `brew upgrade` regularly to get the latest updates for Desktop Plus.
+- **macOS on Apple Silicon (arm64).** Other platforms and Intel Macs are not supported.
+- **Node.js 24.22.2**, as pinned in [`.node-version`](.node-version) (`.nvmrc` and
+  `.tool-versions` say the same). `package.json` declares `node >= 22.12.0` and
+  `npm >= 11.17.0`; this repository uses npm and `package-lock.json`.
+- **Python 3** (`.python-version` says 3.9) and the **Xcode Command Line Tools**, as for upstream
+  GitHub Desktop: see [`docs/contributing/setup-macos.md`](docs/contributing/setup-macos.md).
+  Regenerating the icon's `Assets.car` additionally needs Xcode 26 or newer (`actool`).
 
-#### Option 2: Manual download (Not recommended)
+## Build and run on macOS
 
-Download and extract the ZIP file from the [releases page](https://github.com/desktop-plus/desktop-plus/releases/latest). Click the app file to run it.  
-If you encounter the error "Apple could not verify this app is free of malware", go to "System Settings" > "Privacy & Security", scroll down to "Security" and click "Open Anyway" on "Desktop Plus".
+> [!WARNING]
+> **Do not build or launch anything yet.** A stock GitHub Desktop or Desktop Plus build registers
+> GitHub Desktop's own URL schemes and can take over its links. The Pro Max source no longer does,
+> but that has not been confirmed on a running app. Task 11 adds a preflight guard to the build,
+> start and end-to-end scripts and an isolated-launch wrapper
+> (`script/pro-max/run-isolated.sh`, with a temporary `--user-data-dir`, a fake `HOME` and
+> `XDG_CONFIG_HOME`, and the importer pointed at a fixture). Until that gate has passed, run only
+> the static commands below, and once it has passed, always launch through the wrapper.
 
-| **64-bit x86** | **64-bit ARM (Apple Silicon)** |
-| --- | --- |
-| `-macOS-x64.zip` | `-macOS-arm64.zip` |
-
-Please note that the app doesn't auto-update like the official GitHub Desktop, so you will need to manually download it every time you want to update.  
-For this reason, I recommend using Homebrew instead of the manual download.
-
----
-
-</details>
-
-### Debian · Ubuntu · Mint · Pop!_OS · Zorin · elementary OS (APT)
-
-<details>
-
-<summary>Click to expand</summary>
-<br>
-
-Create the repository file:
-
-```bash
-sudo curl https://gpg.desktop-plus.org/public.key | sudo gpg --dearmor -o /usr/share/keyrings/desktop-plus.gpg
-echo "deb [arch=amd64,arm64 signed-by=/usr/share/keyrings/desktop-plus.gpg] https://apt.desktop-plus.org/ stable main" | sudo tee /etc/apt/sources.list.d/desktop-plus.list
-```
-
-Update the package list and install:
-```bash
-sudo apt update
-sudo apt install -y desktop-plus
-```
-
----
-
-</details>
-
-
-### Fedora · RHEL · CentOS Stream · Rocky Linux · AlmaLinux (RPM)
-
-<details>
-<summary>Click to expand</summary>
-
-#### Option 1: Using the official repository (Recommended)
-
-Create the repository file:
-
-```bash
-sudo rpm --import https://gpg.desktop-plus.org/public.key
-echo -e "[desktop-plus]\nname=Desktop Plus\nbaseurl=https://rpm.desktop-plus.org/\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=https://gpg.desktop-plus.org/public.key" | sudo tee /etc/yum.repos.d/desktop-plus.repo
-```
-
-Update the package list and install:
-
-```bash
-sudo dnf check-update --refresh
-sudo dnf install -y desktop-plus
-```
-
-#### Option 2: Using [Terra](https://terrapkg.com/)
-
-Make sure you have [installed](https://docs.terrapkg.com/usage/installing/) or enabled the Terra repository. Then, run:
-```bash
-sudo dnf install -y desktop-plus-bin
-```
-
-> **Note:** The Terra package is unofficial. Use at your own risk.
-
-
----
-
-</details>
-
-### OpenSUSE (RPM)
-
-<details>
-<summary>Click to expand</summary>
-<br>
-
-Create the repository file:
-
-```bash
-sudo rpm --import https://gpg.desktop-plus.org/public.key
-echo -e "[desktop-plus]\nname=Desktop Plus\nbaseurl=https://rpm.desktop-plus.org/\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=https://gpg.desktop-plus.org/public.key" | sudo tee /etc/zypp/repos.d/desktop-plus.repo
-```
-
-Update the package list and install:
-
-```bash
-sudo zypper refresh
-sudo zypper install -y desktop-plus
-```
-
----
-
-</details>
-
-
-### Arch Linux · EndeavourOS · Garuda Linux · Manjaro (AUR)
-
-<details>
-<summary>Click to expand</summary>
-<br>
-
-Simply install `desktop-plus-bin` from the AUR using your preferred AUR helper.
+Static checks that never start the app:
 
 ```sh
-yay -S desktop-plus-bin
+npm ci                                  # install dependencies
+npx tsc --noEmit -p tsconfig.json       # type-check the app
+npx tsc --noEmit -p script/tsconfig.json # type-check the build scripts
+npm run lint:src                        # ESLint
+npm run test:unit                       # unit tests (Node's built-in test runner)
+npm run test:script                     # build-script tests
+npm run preflight                       # scan tracked files for GitHub Desktop / Desktop Plus identifiers
 ```
 
-You can also build from source by installing `desktop-plus` or `desktop-plus-git` from the AUR.
+`npm run preflight` fails when the tree contains a URL scheme, bundle ID, host, name or hardcoded
+OAuth credential belonging to GitHub Desktop or Desktop Plus. It only reads files.
 
-> A keyring (such as `gnome-keyring` or KWallet) is required, and its daemon must be launched either at login or when the X server / Wayland compositor is started. Normally this is handled by a display manager, but in other cases following the instructions found on the [Arch Wiki](https://wiki.archlinux.org/index.php/GNOME/Keyring#Using_the_keyring_outside_GNOME) will fix the issue of not being able to save login credentials.
+The commands that build, start or package the app (`npm run build:dev`, `npm start`,
+`npm run build:prod`, `npm run start:prod`, `npm run package`, `npm run test:e2e`) exist in
+`package.json`. Do not run them before the gate described above. A production build is named
+`GitHub Desktop Pro Max`; a development build is named `GitHub Desktop Pro Max-dev` and has its own
+bundle ID (`com.shakobatiashvili.GitHubDesktopProMaxDev`) so the two can run side by side. The
+built output goes to `out/` and `dist/` (both git-ignored). Phase 5 plans to install the
+production build as `/Applications/GitHub Desktop Pro Max.app`, ad-hoc signed.
 
----
+Updating is manual: pull and rebuild. There is no auto-update.
 
-</details>
+## Coexisting with GitHub Desktop
 
+Everything below is set in the source and covered by unit tests and the preflight scan. None of
+it has been observed in a running app yet; Task 11 does that.
 
-### Flatpak (any distro)
+| Concern | How Pro Max keeps its own |
+| --- | --- |
+| Identity | Product name `GitHub Desktop Pro Max`, bundle ID `com.shakobatiashvili.GitHubDesktopProMax` (development builds append `Dev`), executable `github-desktop-pro-max`, command-line shim `github-desktop-pro-max-cli`. |
+| URL schemes | Registers and accepts only `x-github-desktop-pro-max-client` and `x-github-desktop-pro-max-auth`, the same two in development and production builds. It never registers GitHub Desktop's `x-github-client` or `github-mac`, so "Open in GitHub Desktop" links stay with GitHub Desktop. |
+| Keychain | Service names start with `GitHub Desktop Pro Max` (development builds: `GitHub Desktop Pro Max Dev`), and chunked secure-store entries use the prefix `promax-chunked:`. Signing out in one app does not remove the other's tokens. |
+| User data | Electron derives the user-data directory from the product name, so Pro Max has its own folder next to GitHub Desktop's in `~/Library/Application Support`. |
+| Updates | No auto-update, no update feed, no release-notes download. |
+| Usage data | The app still records usage statistics in a local database, but nothing is uploaded. |
+| Sign-in | Own GitHub OAuth App (see below). OAuth sign-in for Bitbucket, GitLab, Codeberg and Gitea is shown as unavailable because there are no OAuth apps registered for them; personal access token sign-in remains available. |
+| Tests | Tests never read GitHub Desktop's data folder. |
 
-<details>
-<summary>Click to expand</summary>
-<br>
+### Importing your repository list from GitHub Desktop
 
-Simply install Desktop Plus from [Flathub](https://flathub.org/en/apps/org.desktop_plus.desktop-plus):
+Pro Max can copy your repository list from GitHub Desktop once, so you do not have to add each
+repository again. It only reads GitHub Desktop's data and never writes to it.
 
-```bash
-flatpak install -y flathub org.desktop_plus.desktop-plus
-```
+- **When.** Automatically on the first launch of a packaged app, but only if GitHub Desktop is
+  not running. If it is running, nothing is imported and the app shows a one-time notice. You can
+  then quit GitHub Desktop and choose **File > Import Repositories from GitHub Desktop…**, which
+  asks for confirmation and relaunches the app to apply the import. Development, unpackaged, test
+  and `--user-data-dir` launches never touch GitHub Desktop's data unless `PROMAX_IMPORT_SOURCE`
+  names a profile folder explicitly (that is how the isolated tooling and the tests use a fixture).
+- **What is imported.** Only the repository list, together with which group each repository is in.
+  It is copied as GitHub Desktop's repository database, so the pull request, issue and user caches
+  stored in the same database come along.
+- **What is not imported.** Pinned repositories, the order of groups, collapsed groups, accounts,
+  tokens and other preferences. Accounts and tokens are never touched: sign in again in Pro Max.
+- **Repeating the import.** The import replaces Pro Max's repository list and moves the previous one
+  to `import-backup-<timestamp>/` inside Pro Max's own data folder. Because the new list restarts
+  repository numbering, the next launch also resets the settings Pro Max keeps per repository (pins,
+  last selected and recent repositories, snoozed repositories, push-after-commit, commit mode, tags
+  to push and commit-graph view state), so they cannot end up applied to a different repository.
+  Accounts and other preferences are kept. This reset is covered by unit tests only; running it
+  against a real profile is part of Task 11.
 
-> **NOTE:** Git hooks will run inside the Flatpak sandbox and cannot access programs installed on your system (such as version managers,
-> linters, or other tools your hooks rely on). If your hooks depend on such programs, install a native package instead.
+## Signing in to GitHub (own OAuth App)
 
----
+GitHub sign-in uses an OAuth App that you register yourself; no client ID or secret is committed.
 
-</details>
+1. On GitHub, go to Settings > Developer settings > OAuth Apps > New OAuth App.
+2. Set the homepage URL to this repository's URL and the **Authorization callback URL** to
+   `x-github-desktop-pro-max-auth://oauth`. Leave "Allow wildcard matching" and "Enable Device
+   Flow" unchecked, and leave **"Expire user access tokens" unchecked**: the build requests plain
+   long-lived tokens to match.
+3. Copy [`.env.example`](.env.example) to `.env.local` in the repository root (it is git-ignored)
+   and fill in the two keys:
 
-### AppImage (any distro, not recommended)
-
-<details>
-<summary>Click to expand</summary>
-<br>
-
-**IMPORTANT:** I strongly recommend using your distribution's native package (APT, RPM, and AUR packages above) or Flatpak instead of the AppImage, as it requires some manual setup for the sign-in feature to work.  
-If you need to use the AppImage, follow these steps:
-1. Manually [create a `desktop-plus.desktop` entry](https://wiki.archlinux.org/title/Desktop_entries).
-2. Link the MIME type:
    ```sh
-   xdg-mime default desktop-plus.desktop x-scheme-handler/x-github-desktop-auth
+   DESKTOP_OAUTH_CLIENT_ID=
+   DESKTOP_OAUTH_CLIENT_SECRET=
    ```
 
-- *Desktop notifications* require `libnotify` to be installed on your system. Some desktops already pull it in, but others (like KDE Plasma) don't include it by default.  
-  If you are on Debian, Ubuntu, or similar distributions, the package is called `libnotify4`. In other distros it's called `libnotify`.
+   Values already set in the environment take precedence over the file. Without them the app still
+   builds, but it logs a warning at startup and GitHub OAuth sign-in cannot work; personal access
+   token sign-in remains available.
 
-#### Option 1: Using ["AM"/"AppMan"](https://github.com/ivan-hc/AM)
+> [!WARNING]
+> **A built app contains your OAuth client secret.** The build inlines both values into the
+> JavaScript bundles through webpack defines (`__OAUTH_CLIENT_ID__` and `__OAUTH_SECRET__`), so
+> the secret is readable by anyone who has the build. Never distribute, upload or attach a build:
+> that covers `out/`, `dist/` (including the zip that `npm run package` creates) and any `.app`
+> built from this tree. They are git-ignored and must stay on your machine. If a build ever leaves
+> your machine, delete the OAuth App's secret on GitHub and generate a new one.
 
-```bash
-# If using "AM":
-am install github-desktop-plus
-# If using "AppMan":
-appman install github-desktop-plus
+Live sign-in against GitHub has not been tried yet.
+
+## Keeping up with upstream and Desktop Plus
+
+Remotes (the last two are read-only references; never push to them):
+
+| Remote | Repository | Purpose |
+| --- | --- | --- |
+| `origin` | `ShakoBatiashvili/github-desktop-pro-max` | this fork |
+| `upstream` | `desktop/desktop` | GitHub Desktop |
+| `plus` | `desktop-plus/desktop-plus` | Desktop Plus, a source of features |
+
+To make an accidental push impossible, you can disable their push URLs:
+`git remote set-url --push upstream DISABLE` and `git remote set-url --push plus DISABLE`.
+
+Branches: `pro-max/main` is the trunk where all work happens; `development` mirrors upstream and
+only ever fast-forwards.
+
+```sh
+git fetch upstream plus
+git switch development && git merge --ff-only upstream/development   # keep the mirror current
+git switch pro-max/main
+git merge upstream/development          # then, separately:
+git merge plus/main
+npm run preflight                       # catches re-introduced identifiers
 ```
 
-> **Note:** The AM/AppMan package is unofficial. Use at your own risk.
+At the Phase 0 base, `upstream/development` was already an ancestor of `pro-max/main` (see
+[`docs/pro-max/BASES.md`](docs/pro-max/BASES.md)), so a merge only has something to bring in once
+upstream or Plus moves on. The plan keeps new behavior in new files and edits `app-store.ts` and `app.tsx` only
+through small hooks, so that a conflicting merge is resolved in those hooks. Expect conflicts in
+the renamed identity files and deleted packaging or workflow files, and expect `npm run preflight`
+to flag anything Plus re-adds under its own name. This recipe has not been dry-run yet (planned for
+Phase 5).
 
-#### Option 2: Manual download (Not recommended)
+## Documentation
 
-Download the AppImage from the [releases page](https://github.com/desktop-plus/desktop-plus/releases/latest):
+- [`docs/pro-max/PLAN.md`](docs/pro-max/PLAN.md): decisions, findings, strategy, phases, risks.
+- [`docs/pro-max/TASKS.md`](docs/pro-max/TASKS.md): the implementation task list.
+- [`docs/pro-max/BASES.md`](docs/pro-max/BASES.md): base commits and the test baseline.
+- [`docs/`](docs/README.md): upstream GitHub Desktop's developer documentation. Much of it
+  describes the original project, its process and its Windows and Linux support, and has not been
+  adapted.
 
-| **64-bit x86** | **64-bit ARM** |
-| --- | --- |
-| `-linux-x86_64.AppImage` | `-linux-arm64.AppImage` |
+## Trademarks
 
-Then, make it executable:
+"GitHub", "GitHub Desktop" and the GitHub logos are trademarks of GitHub, Inc. and are **not**
+covered by this project's MIT license. This is an unofficial personal fork, not affiliated with or
+endorsed by GitHub. The name "GitHub Desktop Pro Max" is the owner's choice and a one-line change
+if the project is ever shared more widely. The application icon is original artwork and uses no
+GitHub artwork.
 
-```bash
-chmod +x DesktopPlus-*-linux-*.AppImage
-```
+## License
 
-Finally, double-click the .AppImage file to run it.
-
----
-
-</details>
-
-## Common issues 🛠️
-
-Before opening a new issue, please check the [Known Issues](docs/known-issues.md) document for common issues and their workarounds.
-
-## Command Line Interface 💻
-
-Desktop Plus includes a CLI (`desktop-plus-cli`) for opening and cloning repositories from the terminal. See the [CLI documentation](docs/cli.md) for usage details and instructions on creating a shorter alias.
-
-## Running the app locally 🏗️
-
-### From the terminal
-
-```bash
-npm install        # Install dependencies
-npm run build:dev  # Initial build
-npm start          # Start the app for development and watch for changes
-```
-
-- It's normal for the app to take a while to start up, especially the first time.
-
-- While starting up, this error is normal: `UnhandledPromiseRejectionWarning: Error: Invalid header: Does not start with Cr24`
-
-- You don't need to restart the app to apply changes. Just reload the window (`Ctrl + Alt + R` / `Cmd + Alt + R`).
-- Changes to the code inside `main-process` do require a full rebuild. Stop the app and run `npm run build:dev` again.
-
-- [Read this document](docs/contributing/setup.md) for more information on how to set up your development environment.
-
-### From VSCode
-
-The first time you open the project, install the dependencies by running:
-```bash
-npm install
-```
-
-Then, you can simply build and run the app by pressing `F5`.  
-Breakpoints should be set in the developer tools, not the VSCode editor.
-
-### Running tests
-
-I recommend running the tests in a Docker container for reproducibility and to avoid conflicts with your git configuration.  
-After installing the dependencies with `npm`, make sure you have Docker installed and run:
-
-```bash
-npm run test:docker
-```
-
-## Why this fork?
-
-First, because [shiftkey's fork](https://github.com/shiftkey/desktop) is currently unmaintained (the last commit was in February 2025), so all Linux users are no longer getting the latest features and fixes from the official GitHub Desktop repository.
-
-Secondly, I think the official GitHub Desktop app is very slow in terms of updates and lacks some advanced features that I'd like. This fork has low code quality requirements compared to the official repo, so I (and hopefully you as well) can add features and improvements quickly.  
-This fork also focuses on integrating nicely with Bitbucket, since I use it for work and haven't found a good Linux GUI client for it.
-
-Keep in mind that this version is not endorsed by GitHub, and it's aimed at power users with technical knowledge. If you're looking for a polished and stable product, I recommend using the official GitHub Desktop app instead.
-
-## Acknowledgments 🙏
-
-Free code signing on Windows provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org). See the [Code signing policy](docs/technical/code-signing-policy.md) for more information.
-
-Application icon adapted from [`git-branch-plus`](https://lucide.dev/icons/git-branch-plus) by [Lucide](https://lucide.dev), [ISC license](https://github.com/lucide-icons/lucide/blob/main/LICENSE).
+[MIT](LICENSE). The upstream license file is kept unchanged. See [NOTICE.md](NOTICE.md) for credits
+to GitHub Desktop and Desktop Plus.
