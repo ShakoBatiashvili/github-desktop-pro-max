@@ -29,17 +29,13 @@ const projectRoot = path.resolve(__dirname, '..', '..', '..')
 const userDataDir = path.join(os.tmpdir(), 'github-desktop-pw-e2e')
 const fakeHomeDir = path.join(os.tmpdir(), 'github-desktop-pw-fake-home')
 // The app imports the repository list from the directory PROMAX_IMPORT_SOURCE
-// names. The tests give it a copy of the fake profile in
-// script/pro-max/fixtures, never the real GitHub Desktop profile. The copy sits
-// next to the user data directory rather than inside it (or around it): the
-// importer refuses profiles that overlap in either direction.
-const importFixtureDir = path.join(
-  projectRoot,
-  'script',
-  'pro-max',
-  'fixtures',
-  'github-desktop-profile'
-)
+// names, at the first launch into an empty user data directory, even with
+// --user-data-dir. The tests give it an empty directory, so that it never
+// resolves the real GitHub Desktop profile and imports nothing. (The fake
+// profile in script/pro-max/fixtures holds a placeholder, not a database
+// Chromium can open: imported into the e2e profile, it left the window blank.)
+// The directory sits next to the user data directory rather than inside it (or
+// around it): the importer refuses profiles that overlap in either direction.
 const importSourceDir = path.join(
   os.tmpdir(),
   'github-desktop-pw-import-source'
@@ -51,6 +47,14 @@ const installedAppExecutablePath = process.env.DESKTOP_E2E_APP_PATH
 // requiring packaging or signing.
 const e2eAppMode = process.env.DESKTOP_E2E_APP_MODE ?? 'packaged'
 const unpackagedAppEntryPoint = path.join(projectRoot, 'out', 'main.js')
+// PROMAX_E2E_NET_LOG=<file> makes the launch write a Chromium net-log there, so
+// that an isolated launch can be checked for the hosts it contacted and the
+// user agent it sent (script/pro-max/verify-coexistence.sh netlog <file>).
+const netLogArgs =
+  process.env.PROMAX_E2E_NET_LOG !== undefined &&
+  process.env.PROMAX_E2E_NET_LOG !== ''
+    ? [`--log-net-log=${process.env.PROMAX_E2E_NET_LOG}`]
+    : []
 
 function getPackagedAppExecutablePath() {
   const distPath = getDistPath()
@@ -80,7 +84,11 @@ function getE2ELaunchOptions() {
   if (installedAppExecutablePath !== undefined) {
     return {
       executablePath: installedAppExecutablePath,
-      args: [`--user-data-dir=${userDataDir}`, `--cli-open=${smokeRepoPath}`],
+      args: [
+        `--user-data-dir=${userDataDir}`,
+        `--cli-open=${smokeRepoPath}`,
+        ...netLogArgs,
+      ],
       missingPath: installedAppExecutablePath,
     }
   }
@@ -91,6 +99,7 @@ function getE2ELaunchOptions() {
         unpackagedAppEntryPoint,
         `--user-data-dir=${userDataDir}`,
         `--cli-open=${smokeRepoPath}`,
+        ...netLogArgs,
       ],
       missingPath: unpackagedAppEntryPoint,
     }
@@ -98,7 +107,11 @@ function getE2ELaunchOptions() {
 
   return {
     executablePath: e2eAppExecutablePath,
-    args: [`--user-data-dir=${userDataDir}`, `--cli-open=${smokeRepoPath}`],
+    args: [
+      `--user-data-dir=${userDataDir}`,
+      `--cli-open=${smokeRepoPath}`,
+      ...netLogArgs,
+    ],
     missingPath: e2eAppExecutablePath,
   }
 }
@@ -166,7 +179,7 @@ export const test = base.extend<{}, E2EFixtures>({
 
       assertSeparateDirectories(userDataDir, importSourceDir)
       fs.rmSync(importSourceDir, { recursive: true, force: true })
-      fs.cpSync(importFixtureDir, importSourceDir, { recursive: true })
+      fs.mkdirSync(importSourceDir, { recursive: true })
 
       const app = await electron.launch({
         ...launchOptions,
