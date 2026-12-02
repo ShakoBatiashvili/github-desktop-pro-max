@@ -98,7 +98,6 @@ describe('IPC channel contract', () => {
     'request-notifications-permission',
     'update-main-process-config',
     'get-main-process-config',
-    'get-config-migration-result',
   ] as const
 
   describe('RequestChannels', () => {

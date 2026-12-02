@@ -11,6 +11,7 @@ import { mkdir } from 'fs/promises'
 import { buildTestMenu } from './build-test-menu'
 import { assertNever } from '../../lib/fatal-error'
 import { getForgejoName } from '../../lib/forgejo-name'
+import { importRepositoriesFromMenu } from '../profile-import-glue'
 
 const createPullRequestLabel = __DARWIN__
   ? 'Create Pull Request'
@@ -145,6 +146,20 @@ export function buildDefaultMenuTemplate({
         click: emit('clone-repository'),
       },
     ],
+  }
+
+  if (__DARWIN__) {
+    // Handled entirely in the main process: the import has to run on the next
+    // startup, before a window opens the repositories database.
+    const fileItems = fileMenu.submenu as Electron.MenuItemConstructorOptions[]
+    fileItems.push(separator, {
+      label: 'Import Repositories from GitHub Desktop…',
+      id: 'import-repositories-from-github-desktop',
+      click: (_, focusedWindow) =>
+        importRepositoriesFromMenu(
+          focusedWindow instanceof BrowserWindow ? focusedWindow : undefined
+        ),
+    })
   }
 
   if (!__DARWIN__) {

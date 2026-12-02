@@ -57,14 +57,7 @@ import {
 } from './notifications'
 import parseCommandLineArgs from 'minimist'
 import { CLIAction } from '../lib/cli-action'
-import {
-  getConfigMigrationResult,
-  migrateLegacyConfigDir,
-} from './migrate-config-dir'
-
-// Migrate the config directory from a previous app name (if needed) before
-// anything touches the userData directory.
-migrateLegacyConfigDir()
+import { importRepositoriesAtStartup } from './profile-import-glue'
 
 app.setAppLogsPath()
 enableSourceMaps()
@@ -283,6 +276,13 @@ function broadcastOAuthAction(action: ReturnType<typeof parseAppURL>) {
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock()
 const isDuplicateInstance = !gotSingleInstanceLock
+
+// The one-time, restricted import of the repository list from GitHub Desktop.
+// It must run before any window opens the database, and never in a duplicate
+// instance, whose database may be in use by the instance that owns the lock.
+if (!isDuplicateInstance) {
+  importRepositoriesAtStartup()
+}
 
 app.on('second-instance', async (event, args, workingDirectory) => {
   const handledAction = await handleCommandLineArguments(args)
@@ -940,10 +940,6 @@ app.on('ready', () => {
   ipcMain.handle('save-guid', (_, guid) => saveGUIDFile(guid))
 
   ipcMain.handle('get-main-process-config', async () => readMainProcessConfig())
-
-  ipcMain.handle('get-config-migration-result', async () =>
-    getConfigMigrationResult()
-  )
 
   ipcMain.handle(
     'update-main-process-config',
