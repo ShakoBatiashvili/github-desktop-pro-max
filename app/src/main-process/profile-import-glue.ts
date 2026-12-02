@@ -25,12 +25,13 @@ const logger: IImportLogger = {
 }
 
 /**
- * The real launch mode. `process.env.TEST_ENV` is substituted at build time,
- * so `app.isPackaged` and the command line are the checks that hold at run
- * time.
+ * The real launch mode. `__RELEASE_CHANNEL__` and `process.env.TEST_ENV` are
+ * substituted at build time, so `app.isPackaged` and the command line are the
+ * checks that hold at run time.
  */
 function allowDefaultLocation(): boolean {
   return isDefaultLocationAllowed({
+    releaseChannel: __RELEASE_CHANNEL__,
     isPackaged: app.isPackaged,
     testEnv: process.env.TEST_ENV,
     hasUserDataDirSwitch: app.commandLine.hasSwitch('user-data-dir'),
@@ -58,9 +59,9 @@ export function importRepositoriesAtStartup(): void {
       runStartupImport({ ...getImportContext(), logger })
     )
 
-    // Only the packaged app on the default location, or a request through the
-    // menu, or a failure, ever gets here. Don't wait for the message: it must
-    // not hold up the windows.
+    // Only the packaged production app on the default location, or a request
+    // through the menu, or a failure, ever gets here. Don't wait for the
+    // message: it must not hold up the windows.
     if (notice !== null) {
       void app
         .whenReady()
@@ -188,7 +189,7 @@ async function confirmAndScheduleImport(
       detail:
         'GitHub Desktop Pro Max could not find a GitHub Desktop profile on ' +
         'this Mac. Importing from the default location is only available in ' +
-        'the installed app.',
+        'the installed production app.',
       buttons: ['OK'],
       noLink: true,
     })

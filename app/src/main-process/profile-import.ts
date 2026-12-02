@@ -178,6 +178,13 @@ export function resolveImportSource(
 }
 
 export interface ILaunchMode {
+  /**
+   * `__RELEASE_CHANNEL__`, the channel the build was made for. A development
+   * build (`npm run build:dev`, run by `npm start`) is a packaged bundle
+   * without `--user-data-dir` or `TEST_ENV`, so this is what tells it apart.
+   */
+  readonly releaseChannel: 'production' | 'beta' | 'test' | 'development'
+
   /** `app.isPackaged`. */
   readonly isPackaged: boolean
 
@@ -190,13 +197,20 @@ export interface ILaunchMode {
 
 /**
  * Whether the real GitHub Desktop profile (`<appData>/GitHub Desktop`) may be
- * used when `PROMAX_IMPORT_SOURCE` is not set. Only a packaged launch that is
- * not a test build and has no `--user-data-dir` of its own may touch it, so
- * development, unpackaged, test, e2e and isolated launches never do unless
- * `PROMAX_IMPORT_SOURCE` explicitly points somewhere.
+ * used when `PROMAX_IMPORT_SOURCE` is not set. Only a packaged production build
+ * that is not a test build and has no `--user-data-dir` of its own may touch
+ * it. Development builds (`npm start` included, although they run a packaged
+ * bundle), unpackaged, test, e2e and isolated launches never do. This limits
+ * only the default location: an explicit `PROMAX_IMPORT_SOURCE` is imported by
+ * any launch, `--user-data-dir` included.
  */
 export function isDefaultLocationAllowed(mode: ILaunchMode): boolean {
-  return mode.isPackaged && !mode.testEnv && !mode.hasUserDataDirSwitch
+  return (
+    mode.releaseChannel === 'production' &&
+    mode.isPackaged &&
+    !mode.testEnv &&
+    !mode.hasUserDataDirSwitch
+  )
 }
 
 /**
@@ -564,8 +578,8 @@ export interface IStartupImportOptions {
 
   /**
    * Whether the real GitHub Desktop profile in `appDataDir` may be used when
-   * `PROMAX_IMPORT_SOURCE` is not set. False for development, unpackaged and
-   * test launches.
+   * `PROMAX_IMPORT_SOURCE` is not set. False for development builds and for
+   * unpackaged, test and `--user-data-dir` launches (`isDefaultLocationAllowed`).
    */
   readonly allowDefaultLocation: boolean
 
@@ -585,8 +599,8 @@ export type StartupImportOutcome =
   | 'no-source'
   /**
    * First launch, and GitHub Desktop is (or may be) running, so nothing was
-   * imported. Only ever returned for the default location of a packaged launch
-   * (see runStartupImport), and only once the done marker is on disk, so the
+   * imported. Only ever returned for the default location of a packaged
+   * production launch (see runStartupImport), and only once the done marker is on disk, so the
    * one-time notice that goes with it cannot repeat.
    */
   | 'deferred'
@@ -599,7 +613,7 @@ export type StartupImportOutcome =
   | 'cancelled'
   /**
    * Like `deferred`, but for a launch that is not a first launch of the
-   * packaged app (a `PROMAX_IMPORT_SOURCE` that points at the real GitHub
+   * packaged production app (a `PROMAX_IMPORT_SOURCE` that points at the real GitHub
    * Desktop profile), or when the done marker could not be written: nothing is
    * recorded and there is no notice.
    */
@@ -680,10 +694,10 @@ export function noticeForStartupOutcome(
  * `PROMAX_IMPORT_SOURCE` elsewhere) is imported regardless, so isolated
  * launches work while the real app is open. If the check says GitHub Desktop
  * is running, or it cannot be made, nothing is imported.
- * - At a first launch of a packaged app (default location, no env override: the
- *   only launches that can defer, since dev, unpackaged, test and
- *   `--user-data-dir` launches never resolve the default location) the done
- *   marker is written with the result `deferred-source-app-running` and the
+ * - At a first launch of a packaged production app (default location, no env
+ *   override: the only launches that can defer, since development builds and
+ *   unpackaged, test and `--user-data-dir` launches never resolve the default
+ *   location) the done marker is written with the result `deferred-source-app-running` and the
  *   outcome is `deferred`, which makes the caller show the one-time notice
  *   pointing at the menu item. If that marker cannot be written the outcome is
  *   `blocked` instead, so the notice can never repeat.

@@ -399,59 +399,96 @@ describe('listRunningProcessNames', () => {
 })
 
 describe('isDefaultLocationAllowed', () => {
-  it('allows the real GitHub Desktop profile only for a packaged, non-test launch without its own --user-data-dir', () => {
-    for (const isPackaged of [true, false]) {
-      for (const testEnv of [undefined, '', '1']) {
-        for (const hasUserDataDirSwitch of [true, false]) {
-          assert.strictEqual(
-            isDefaultLocationAllowed({
+  const channels = ['production', 'beta', 'test', 'development'] as const
+
+  it('allows the real GitHub Desktop profile only for a packaged production build, not a test build, without its own --user-data-dir', () => {
+    for (const releaseChannel of channels) {
+      for (const isPackaged of [true, false]) {
+        for (const testEnv of [undefined, '', '1']) {
+          for (const hasUserDataDirSwitch of [true, false]) {
+            const mode = {
+              releaseChannel,
               isPackaged,
               testEnv,
               hasUserDataDirSwitch,
-            }),
-            isPackaged && !testEnv && !hasUserDataDirSwitch,
-            JSON.stringify({ isPackaged, testEnv, hasUserDataDirSwitch })
-          )
+            }
+            assert.strictEqual(
+              isDefaultLocationAllowed(mode),
+              releaseChannel === 'production' &&
+                isPackaged &&
+                !testEnv &&
+                !hasUserDataDirSwitch,
+              JSON.stringify(mode)
+            )
+          }
         }
       }
     }
   })
 
   it('is true for exactly one combination', () => {
+    const allowed = {
+      releaseChannel: 'production',
+      isPackaged: true,
+      testEnv: undefined,
+      hasUserDataDirSwitch: false,
+    } as const
+
+    assert.strictEqual(isDefaultLocationAllowed(allowed), true)
     assert.strictEqual(
-      isDefaultLocationAllowed({
-        isPackaged: true,
-        testEnv: undefined,
-        hasUserDataDirSwitch: false,
-      }),
-      true
-    )
-    assert.strictEqual(
-      isDefaultLocationAllowed({
-        isPackaged: false,
-        testEnv: undefined,
-        hasUserDataDirSwitch: false,
-      }),
+      isDefaultLocationAllowed({ ...allowed, releaseChannel: 'development' }),
       false,
-      'development and unpackaged launches'
+      // `npm start` runs the dist bundle: packaged, no --user-data-dir, no
+      // TEST_ENV. Only the channel keeps it off GitHub Desktop's profile.
+      'a development build, even packaged (npm start)'
     )
     assert.strictEqual(
-      isDefaultLocationAllowed({
-        isPackaged: true,
-        testEnv: '1',
-        hasUserDataDirSwitch: false,
-      }),
+      isDefaultLocationAllowed({ ...allowed, isPackaged: false }),
+      false,
+      'unpackaged launches'
+    )
+    assert.strictEqual(
+      isDefaultLocationAllowed({ ...allowed, testEnv: '1' }),
       false,
       'test builds'
     )
     assert.strictEqual(
-      isDefaultLocationAllowed({
-        isPackaged: true,
-        testEnv: undefined,
-        hasUserDataDirSwitch: true,
-      }),
+      isDefaultLocationAllowed({ ...allowed, hasUserDataDirSwitch: true }),
       false,
       'launches with their own --user-data-dir (e2e, isolated launches)'
+    )
+  })
+
+  it('is what the startup import and the menu import both use, with the build channel', () => {
+    // The two call sites (main.ts at startup, the File menu item) reach the
+    // importer only through getImportContext in the glue.
+    const glue = Fs.readFileSync(
+      Path.join(
+        __dirname,
+        '..',
+        '..',
+        '..',
+        'src',
+        'main-process',
+        'profile-import-glue.ts'
+      ),
+      'utf8'
+    )
+
+    assert.match(
+      glue,
+      /isDefaultLocationAllowed\(\{\s*releaseChannel: __RELEASE_CHANNEL__,\s*isPackaged: app\.isPackaged,\s*testEnv: process\.env\.TEST_ENV,\s*hasUserDataDirSwitch: app\.commandLine\.hasSwitch\('user-data-dir'\),?\s*\}\)/
+    )
+    assert.match(glue, /allowDefaultLocation: allowDefaultLocation\(\),/)
+    assert.match(
+      glue,
+      /runStartupImport\(\{ \.\.\.getImportContext\(\), logger \}\)/
+    )
+    assert.match(glue, /const context = getImportContext\(\)/)
+    assert.strictEqual(
+      glue.match(/isDefaultLocationAllowed\(/g)?.length,
+      1,
+      'one place computes the launch mode'
     )
   })
 })
