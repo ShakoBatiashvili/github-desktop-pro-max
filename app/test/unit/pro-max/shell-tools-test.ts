@@ -884,7 +884,7 @@ describe('the shell tools', () => {
       )
       assert.match(
         result.stdout,
-        /NOTE  \(e\) no item whose service starts with "GitHub Desktop" was parsed/
+        /NOTE  \(e\) no item of the real GitHub Desktop's was parsed/
       )
       assert.match(result.stdout, /PASS  \(e\) no item/)
     })
@@ -894,10 +894,47 @@ describe('the shell tools', () => {
       const result = keychainRun(listing, listing)
 
       assert.strictEqual(result.status, 0, result.stdout)
-      assert.ok(
-        !/NOTE  \(e\) no item whose service starts/.test(result.stdout),
-        result.stdout
+      assert.ok(!/NOTE  \(e\) no item/.test(result.stdout), result.stdout)
+    })
+
+    // The service name the installed GitHub Desktop really uses for its
+    // GitHub.com token (seen in this Mac's keychain listing; upstream's
+    // getKeyForEndpoint names production items `GitHub - <endpoint>`). The
+    // account is made up.
+    const productionTokenItem = (modified: string) =>
+      keychainItem('GitHub - https://api.github.com', modified)
+
+    it("counts GitHub Desktop's production token item as the real app's", () => {
+      const listing = keychainDump([
+        productionTokenItem(oldDate),
+        unrelatedItem,
+      ])
+      const result = keychainRun(listing, listing)
+
+      assert.strictEqual(result.status, 0, result.stdout)
+      assert.match(result.stdout, /\(1 matching item\(s\) of 2 parsed\)/)
+      assert.ok(!/NOTE  \(e\) no item/.test(result.stdout), result.stdout)
+    })
+
+    it("does not count Pro Max's own items as the real app's", () => {
+      const listing = keychainDump([proMaxItem, unrelatedItem])
+      const result = keychainRun(listing, listing)
+
+      assert.strictEqual(result.status, 0, result.stdout)
+      assert.match(
+        result.stdout,
+        /NOTE  \(e\) no item of the real GitHub Desktop's was parsed/
       )
+    })
+
+    it("fails when GitHub Desktop's production token item changes", () => {
+      const result = keychainRun(
+        keychainDump([productionTokenItem(oldDate)]),
+        keychainDump([productionTokenItem(newDate)])
+      )
+
+      assert.strictEqual(result.status, 1, result.stdout)
+      assert.match(result.stdout, /FAIL  \(e\) an item whose service contains/)
     })
 
     it('fails on a changed, a new and a removed item that is not ours', () => {

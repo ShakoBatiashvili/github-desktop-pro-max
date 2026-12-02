@@ -52,7 +52,8 @@
 #                 item whose service does not start with "GitHub Desktop Pro Max"
 #                 fails the check. Account names are not kept. A listing in which no
 #                 item at all was parsed is INCONCLUSIVE; a NOTE is printed when no
-#                 item starting "GitHub Desktop" was parsed.
+#                 item of the real app's was parsed (its tokens are "GitHub - <endpoint>",
+#                 its other items start "GitHub Desktop" but not "GitHub Desktop Pro Max").
 #   (f) profile   only when the real GitHub Desktop is not running (otherwise it prints
 #                 "skipped: GitHub Desktop running"): a fingerprint of METADATA ONLY, the
 #                 sha256 of the sorted output of
@@ -93,8 +94,11 @@ legacy_ua_token_one="GitHubDesktop"
 legacy_ua_token_two="GitHubDesktopP""lus"
 
 # What GitHub Desktop's own keychain items start with, and the only prefix an
-# item may start with if our launch created or changed it.
+# item may start with if our launch created or changed it. A production GitHub
+# Desktop names its account tokens `GitHub - <endpoint>` (upstream's
+# getKeyForEndpoint); development builds and other secrets use `GitHub Desktop...`.
 legacy_keychain_prefix="GitHub Desktop"
+legacy_token_prefix="GitHub - "
 promax_keychain_prefix="GitHub Desktop Pro Max"
 
 # The process and directory names of the real app.
@@ -553,6 +557,23 @@ take_keychain_extract() {
   security dump-keychain | normalize_keychain_dump "$1" || return 1
 }
 
+# Whether a file of `service|date` lines holds an item of the real GitHub
+# Desktop's: a `GitHub - <endpoint>` token or a `GitHub Desktop...` item that is
+# not one of Pro Max's.
+has_real_app_item() {
+  awk -v token="$legacy_token_prefix" -v legacy="$legacy_keychain_prefix" -v ours="$promax_keychain_prefix" '
+    index($0, token) == 1 || (index($0, legacy) == 1 && index($0, ours) != 1) { found = 1 }
+    END { exit found ? 0 : 1 }
+  ' "$1"
+}
+
+# Tells, as a NOTE, when no item of the real app's was among the parsed ones.
+note_unless_real_app_item() {
+  if ! has_real_app_item "$1"; then
+    note "(e) no item of the real GitHub Desktop's was parsed (neither \"$legacy_token_prefix<endpoint>\" nor \"$legacy_keychain_prefix...\" other than \"$promax_keychain_prefix...\"), so nothing of the real app's was observed (is it signed in? does the parser match?)"
+  fi
+}
+
 # Reads two files of `service|date` lines (sorted) and prints the lines of the
 # violating items: those that appear or disappear (a modified item does both) and
 # whose service does not start with the Pro Max prefix.
@@ -582,9 +603,7 @@ cmd_keychain_snapshot() {
     return
   fi
   pass "(e) wrote $out ($matching matching item(s) of $parsed parsed)"
-  if ! grep -q "^$legacy_keychain_prefix" "$out"; then
-    note "(e) no item whose service starts with \"$legacy_keychain_prefix\" was parsed, so nothing of the real app's was observed (is it signed in? does the parser match?)"
-  fi
+  note_unless_real_app_item "$out"
 }
 
 cmd_keychain_compare() {
@@ -614,9 +633,7 @@ cmd_keychain_compare() {
   else
     pass "(e) no item whose service contains github or the Plus fork's name, other than \"$promax_keychain_prefix\" ones, was created, modified or removed ($parsed_before items parsed before, $parsed_after after)"
   fi
-  if ! grep -q "^$legacy_keychain_prefix" "$before"; then
-    note "(e) no item whose service starts with \"$legacy_keychain_prefix\" was parsed, so nothing of the real app's was observed (is it signed in? does the parser match?)"
-  fi
+  note_unless_real_app_item "$before"
   if [ -n "$created" ]; then
     note "(e) new or modified \"$promax_keychain_prefix\" item(s) (service|modified):"
     printf '%s\n' "$created" | sed 's/^/        /'
