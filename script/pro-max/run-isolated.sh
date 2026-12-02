@@ -11,12 +11,18 @@
 #      (exit 1) if it fails.
 #   2. Checks that ${TMPDIR:-/tmp} is not inside the real Application Support (see
 #      5), then creates a fresh temporary directory <tmp> with mktemp -d there.
-#   3. Copies the fake profile in script/pro-max/fixtures/github-desktop-profile
-#      to <tmp>/github-desktop-profile.
-#   4. Exports HOME=<tmp>/home, XDG_CONFIG_HOME=<tmp>/xdg and
-#      PROMAX_IMPORT_SOURCE=<tmp>/github-desktop-profile (and
-#      PROMAX_ISOLATED_DIR=<tmp>, for callers that want to put a net-log or a
-#      --user-data-dir there). TMPDIR is left alone.
+#   3. Creates an empty <tmp>/import-source. (Not the fake profile in
+#      script/pro-max/fixtures: its placeholder database is not one Chromium
+#      can open, and a launch that imported it showed a blank window. The
+#      fixture is only for the tests that need it.)
+#   4. Exports HOME=<tmp>/home, XDG_CONFIG_HOME=<tmp>/xdg,
+#      PROMAX_IMPORT_SOURCE=<tmp>/import-source (replacing any value from the
+#      calling shell), PROMAX_ISOLATED=1 and PROMAX_ISOLATED_DIR=<tmp> (for
+#      callers that want to put a net-log or a --user-data-dir there). TMPDIR
+#      is left alone. With PROMAX_ISOLATED=1 the app refuses to start without
+#      a --user-data-dir: Electron ignores HOME, so that switch is the only
+#      thing that keeps it out of its real profile in
+#      ~/Library/Application Support.
 #   5. Refuses (exit 1) if any of those paths is, or is inside, the real
 #      "<real home>/Library/Application Support".
 #   6. Prints the temporary directory and runs the command with that
@@ -24,8 +30,9 @@
 #   7. Removes <tmp> on exit, unless PROMAX_KEEP_TMP=1.
 #
 # It never launches anything by itself: the command is yours. An Electron app
-# started this way should also be given its own --user-data-dir (inside <tmp>,
-# not inside the import source, which the importer refuses to overlap).
+# started this way must also be given its own --user-data-dir (inside <tmp>,
+# not inside the import source, which the importer refuses to overlap), or it
+# exits at once. `npm start` passes none, so it cannot run under this wrapper.
 #
 # The real home is looked up in the user database (dscl), not taken from HOME,
 # so the check still means something when this script is started from a shell
@@ -39,7 +46,8 @@ set -euo pipefail
 usage() {
   echo "usage: ${0##*/} <command> [args...]" >&2
   echo "  runs the command with a fake HOME and XDG_CONFIG_HOME in a fresh temp dir," >&2
-  echo "  and PROMAX_IMPORT_SOURCE pointing at a copy of the fixture profile." >&2
+  echo "  PROMAX_IMPORT_SOURCE pointing at an empty directory there and PROMAX_ISOLATED=1" >&2
+  echo "  (the app then refuses to start without --user-data-dir)." >&2
   echo "  PROMAX_KEEP_TMP=1 keeps the temp dir." >&2
 }
 
@@ -103,12 +111,9 @@ main() {
     exit 2
   fi
 
-  local script_dir repo_root fixture_dir real_home path physical status
+  local script_dir repo_root real_home path physical status
   script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
   repo_root="$(cd "$script_dir/../.." && pwd -P)"
-  fixture_dir="$script_dir/fixtures/github-desktop-profile"
-
-  [ -d "$fixture_dir" ] || die "the fixture profile is missing: $fixture_dir"
 
   # 1. The gate. This runs before HOME is replaced, so npm finds its own config.
   echo "run-isolated: running npm run preflight"
@@ -146,14 +151,12 @@ main() {
   trap 'exit 130' INT
   trap 'exit 143' TERM
 
-  mkdir -p "$tmp_root/home" "$tmp_root/xdg"
-
-  # 3. A copy of the fixture profile: the importer only ever reads this copy.
-  cp -R "$fixture_dir" "$tmp_root/github-desktop-profile"
+  # 3. An empty import source: a launch into an empty profile imports nothing.
+  mkdir -p "$tmp_root/home" "$tmp_root/xdg" "$tmp_root/import-source"
 
   local isolated_home="$tmp_root/home"
   local isolated_xdg="$tmp_root/xdg"
-  local isolated_import_source="$tmp_root/github-desktop-profile"
+  local isolated_import_source="$tmp_root/import-source"
 
   # 5. The guard, for everything that was derived from <tmp>.
   for path in "$tmp_root" "$isolated_home" "$isolated_xdg" "$isolated_import_source"; do
@@ -167,13 +170,15 @@ main() {
   export HOME="$isolated_home"
   export XDG_CONFIG_HOME="$isolated_xdg"
   export PROMAX_IMPORT_SOURCE="$isolated_import_source"
+  export PROMAX_ISOLATED=1
   export PROMAX_ISOLATED_DIR="$tmp_root"
 
   # 6. Report, then run. Not `exec`: the temporary directory is removed afterwards.
   echo "run-isolated: temp dir $tmp_root"
   echo "run-isolated: HOME=$HOME"
   echo "run-isolated: XDG_CONFIG_HOME=$XDG_CONFIG_HOME"
-  echo "run-isolated: PROMAX_IMPORT_SOURCE=$PROMAX_IMPORT_SOURCE"
+  echo "run-isolated: PROMAX_IMPORT_SOURCE=$PROMAX_IMPORT_SOURCE (empty)"
+  echo "run-isolated: PROMAX_ISOLATED=1 (the app needs --user-data-dir)"
   echo "run-isolated: running: $*"
 
   status=0

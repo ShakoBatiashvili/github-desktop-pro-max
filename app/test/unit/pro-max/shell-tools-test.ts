@@ -292,12 +292,15 @@ describe('the shell tools', () => {
       assert.ok(!result.stdout.includes('SHOULD-NOT-RUN'))
     })
 
-    it('exports the isolated environment, copies the fixture and cleans up', () => {
+    it('exports the isolated environment with an empty import source and cleans up', () => {
       const tmpBase = Path.join(root, 'tmp')
       Fs.mkdirSync(tmpBase)
 
+      // The fixture profile holds a placeholder that Chromium cannot open (the
+      // first isolated launch got a blank window from it), so the default
+      // import source is an empty directory: a launch imports nothing.
       const result = bash(
-        `/bin/bash "$ISOLATED" sh -c 'echo "HOME=$HOME"; echo "XDG=$XDG_CONFIG_HOME"; echo "SRC=$PROMAX_IMPORT_SOURCE"; echo "DIR=$PROMAX_ISOLATED_DIR"; (cd "$PROMAX_IMPORT_SOURCE" && find . -type f | sort)'`,
+        `/bin/bash "$ISOLATED" sh -c 'echo "HOME=$HOME"; echo "XDG=$XDG_CONFIG_HOME"; echo "SRC=$PROMAX_IMPORT_SOURCE"; echo "DIR=$PROMAX_ISOLATED_DIR"; echo "ISOLATED=$PROMAX_ISOLATED"; [ -d "$PROMAX_IMPORT_SOURCE" ] && echo "SRC-IS-DIR=yes"; (cd "$PROMAX_IMPORT_SOURCE" && find . -mindepth 1 | sort)'`,
         { TMPDIR: tmpBase, PATH: fakeNpm(0) }
       )
 
@@ -310,18 +313,45 @@ describe('the shell tools', () => {
       assert.ok(isolated.startsWith(Fs.realpathSync(tmpBase)), isolated)
       assert.strictEqual(value('HOME'), `${isolated}/home`)
       assert.strictEqual(value('XDG'), `${isolated}/xdg`)
-      assert.strictEqual(value('SRC'), `${isolated}/github-desktop-profile`)
+      assert.strictEqual(value('SRC'), `${isolated}/import-source`)
+      assert.strictEqual(value('SRC-IS-DIR'), 'yes')
       assert.deepStrictEqual(
         lines.filter(l => l.startsWith('./')),
-        [
-          './.guid',
-          './Cookies',
-          './IndexedDB/file__0.indexeddb.leveldb/000001.log',
-          './IndexedDB/file__0.indexeddb.leveldb/CURRENT',
-          './Local Storage/leveldb/CURRENT',
-        ]
+        [],
+        'the import source is empty'
       )
       assert.deepStrictEqual(leftovers(tmpBase), [], 'the temp dir is removed')
+    })
+
+    it('marks the environment as isolated, so the app refuses to start without --user-data-dir', () => {
+      const tmpBase = Path.join(root, 'tmp')
+      Fs.mkdirSync(tmpBase)
+
+      const result = bash(
+        `PROMAX_ISOLATED=0 /bin/bash "$ISOLATED" sh -c 'echo "ISOLATED=$PROMAX_ISOLATED"'`,
+        { TMPDIR: tmpBase, PATH: fakeNpm(0) }
+      )
+
+      assert.strictEqual(result.status, 0, result.stdout + result.stderr)
+      assert.match(result.stdout, /^ISOLATED=1$/m)
+    })
+
+    it('replaces a PROMAX_IMPORT_SOURCE from the calling shell', () => {
+      const tmpBase = Path.join(root, 'tmp')
+      Fs.mkdirSync(tmpBase)
+
+      const result = bash(
+        `PROMAX_IMPORT_SOURCE=/somewhere/else /bin/bash "$ISOLATED" sh -c 'echo "SRC=$PROMAX_IMPORT_SOURCE"; echo "DIR=$PROMAX_ISOLATED_DIR"'`,
+        { TMPDIR: tmpBase, PATH: fakeNpm(0) }
+      )
+
+      assert.strictEqual(result.status, 0, result.stdout + result.stderr)
+      const dir = /^DIR=(.*)$/m.exec(result.stdout)?.[1]
+      assert.ok(dir !== undefined && dir !== '', result.stdout)
+      assert.ok(
+        result.stdout.split('\n').includes(`SRC=${dir}/import-source`),
+        result.stdout
+      )
     })
 
     it("exits with the command's status and keeps the directory on request", () => {

@@ -1,3 +1,4 @@
+import './enforce-isolation'
 import '../lib/logging/main/install'
 
 import {
