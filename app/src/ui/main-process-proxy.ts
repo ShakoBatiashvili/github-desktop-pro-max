@@ -355,6 +355,24 @@ export function sendCancelQuittingSync() {
 }
 
 /**
+ * Ask the main process, synchronously, whether a repository import replaced
+ * the repositories database since the repository-keyed Local Storage state was
+ * last reset. It is synchronous so the answer is known before any store reads
+ * Local Storage.
+ */
+export function isImportStateResetPendingSync(): boolean {
+  // eslint-disable-next-line no-sync
+  const answer: unknown = ipcRenderer.sendSync('is-import-state-reset-pending')
+  return answer === true
+}
+
+/** Tell the main process that the repository-keyed state has been reset. */
+export const acknowledgeImportStateReset = sendProxy(
+  'acknowledge-import-state-reset',
+  0
+)
+
+/**
  * Tell the main process to move the application to the application folder
  */
 export const moveToApplicationsFolder = invokeProxy(

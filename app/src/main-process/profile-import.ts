@@ -39,6 +39,13 @@ import * as Path from 'path'
 //   fallback does not apply: accounts are not in the repositories store.)
 //   The real GitHub Desktop has no pinning or group layout to begin with.
 // - Account tokens are in the macOS keychain and are never touched.
+//
+// REPOSITORY IDS IN THIS APP'S OWN LOCAL STORAGE
+// Replacing the repositories database restarts the repository ids, so this
+// app's own Local Storage entries that are keyed by the old ids would point at
+// unrelated repositories. Every import that replaced or created the database
+// therefore leaves a one-launch marker (StateResetMarker) that the renderer
+// consumes at startup to clear them (lib/pro-max/repository-keyed-state.ts).
 
 /** The environment variable that points the importer at a profile directory. */
 export const ImportSourceEnvVar = 'PROMAX_IMPORT_SOURCE'
@@ -51,6 +58,15 @@ export const ImportDoneMarker = '.promax-import-done'
  * Desktop… to ask the next startup for an import, even if it already ran.
  */
 export const ImportPendingMarker = '.promax-import-pending'
+
+/**
+ * Written in the destination whenever an import replaced or created the
+ * repositories database, and removed once the renderer has reset the
+ * repository-keyed Local Storage entries that the old database left behind
+ * (see lib/pro-max/repository-keyed-state.ts). Database ids restart at 1, so
+ * until then those entries would point at unrelated repositories.
+ */
+export const StateResetMarker = '.promax-import-state-reset'
 
 /** The process name of the real GitHub Desktop (as `ps -axco comm` lists it). */
 const SourceAppProcessName = 'GitHub Desktop'
@@ -129,6 +145,52 @@ export function resolveImportSource(
   return isDirectory(defaultLocation) ? defaultLocation : null
 }
 
+export interface ILaunchMode {
+  /** `app.isPackaged`. */
+  readonly isPackaged: boolean
+
+  /** `process.env.TEST_ENV` (a build-time constant, so empty in releases). */
+  readonly testEnv: string | undefined
+
+  /** Whether the command line has a `--user-data-dir` switch. */
+  readonly hasUserDataDirSwitch: boolean
+}
+
+/**
+ * Whether the real GitHub Desktop profile (`<appData>/GitHub Desktop`) may be
+ * used when `PROMAX_IMPORT_SOURCE` is not set. Only a packaged launch that is
+ * not a test build and has no `--user-data-dir` of its own may touch it, so
+ * development, unpackaged, test, e2e and isolated launches never do unless
+ * `PROMAX_IMPORT_SOURCE` explicitly points somewhere.
+ */
+export function isDefaultLocationAllowed(mode: ILaunchMode): boolean {
+  return mode.isPackaged && !mode.testEnv && !mode.hasUserDataDirSwitch
+}
+
+/**
+ * Whether `source` is the real GitHub Desktop profile, `<appData>/GitHub
+ * Desktop`, however it was reached (symlinks included).
+ */
+export function isDefaultImportSource(
+  source: string,
+  appDataDir: string
+): boolean {
+  return (
+    realPathAllowingMissing(source) ===
+    realPathAllowingMissing(Path.join(appDataDir, SourceAppDirectoryName))
+  )
+}
+
+/**
+ * Whether GitHub Desktop has to be closed before importing from `source`.
+ * Only the real profile needs that: a fixture source (an explicit
+ * `PROMAX_IMPORT_SOURCE` somewhere else) is never written by any app, so
+ * isolated launches work while the real GitHub Desktop is open.
+ */
+function requiresSourceAppClosed(source: string, appDataDir: string): boolean {
+  return isDefaultImportSource(source, appDataDir)
+}
+
 /**
  * Whether the real GitHub Desktop is among the given process names. The name
  * has to match exactly, so this app, GitHub Desktop's helper processes and
@@ -176,15 +238,18 @@ const execPs: ExecFileSync = (file, args) =>
     maxBuffer: 16 * 1024 * 1024,
   })
 
+/** ps is run by absolute path, so nothing earlier on PATH can stand in for it. */
+const PsPath = '/bin/ps'
+
 /**
- * The names of the running processes, from `ps -axco comm` (run without a
- * shell). Throws if ps fails or lists nothing, which callers must treat as
+ * The names of the running processes, from `/bin/ps -axco comm` (run without
+ * a shell). Throws if ps fails or lists nothing, which callers must treat as
  * "GitHub Desktop may be running".
  */
 export function listRunningProcessNames(
   exec: ExecFileSync = execPs
 ): ReadonlyArray<string> {
-  const names = parseProcessList(exec('ps', ['-axco', 'comm']))
+  const names = parseProcessList(exec(PsPath, ['-axco', 'comm']))
 
   if (names.length === 0) {
     throw new Error('ps did not list any process')
@@ -201,6 +266,9 @@ export function listRunningProcessNames(
  * renamed into place, and a repositories database that already exists in the
  * destination is moved to `<destination>/import-backup-<timestamp>/` rather
  * than overwritten, so a failed or unwanted import never loses anything.
+ * Nothing is removed or renamed without first checking that, once symlinks are
+ * resolved, it is not the source or inside it, and the two profiles must not
+ * contain each other.
  *
  * The caller must make sure that no app has the destination database open.
  */
@@ -213,8 +281,13 @@ export function importRepositories(
     return { status: 'source-missing', copied: [] }
   }
 
-  if (isSameOrInside(destination, source)) {
-    throw new Error('Refusing to import a profile into itself')
+  const sourceReal = realPathAllowingMissing(source)
+
+  if (
+    isSameOrInside(realPathAllowingMissing(destination), sourceReal) ||
+    isSameOrInside(sourceReal, realPathAllowingMissing(destination))
+  ) {
+    throw new Error('Refusing to import between overlapping profiles')
   }
 
   const sourceDatabase = Path.join(source, DatabaseDirectory)
@@ -227,6 +300,16 @@ export function importRepositories(
   const now = options.now ?? (() => new Date())
   const target = Path.join(destination, DatabaseDirectory)
   const staging = Path.join(destination, StagingDirectory)
+
+  // Symlinks inside the destination could lead back into the source. Check
+  // every path that is about to be removed, renamed or created.
+  const assertOutsideSource = (path: string) => {
+    if (isSameOrInside(realPathAllowingMissing(path), sourceReal)) {
+      throw new Error(`Refusing to modify ${path}: it is inside the source`)
+    }
+  }
+  assertOutsideSource(staging)
+  assertOutsideSource(target)
 
   Fs.mkdirSync(destination, { recursive: true })
   Fs.rmSync(staging, { recursive: true, force: true })
@@ -248,7 +331,7 @@ export function importRepositories(
     }
 
     Fs.mkdirSync(Path.dirname(target), { recursive: true })
-    backup = moveDatabaseAside(destination, target, now())
+    backup = moveDatabaseAside(destination, target, now(), assertOutsideSource)
 
     try {
       Fs.renameSync(staging, target)
@@ -281,13 +364,17 @@ interface IBackup {
 function moveDatabaseAside(
   destination: string,
   target: string,
-  now: Date
+  now: Date,
+  assertOutsideSource: (path: string) => void
 ): IBackup | null {
   let stat: Fs.Stats
   try {
     stat = Fs.lstatSync(target)
-  } catch {
-    return null
+  } catch (e) {
+    if (isMissingPathError(e)) {
+      return null
+    }
+    throw e
   }
 
   if (stat.isDirectory() && Fs.readdirSync(target).length === 0) {
@@ -296,6 +383,7 @@ function moveDatabaseAside(
   }
 
   const directory = uniqueBackupDirectory(destination, now)
+  assertOutsideSource(directory)
   const database = Path.join(directory, DatabaseDirectory)
   Fs.mkdirSync(Path.dirname(database), { recursive: true })
   Fs.renameSync(target, database)
@@ -318,7 +406,8 @@ function uniqueBackupDirectory(destination: string, now: Date): string {
 
   for (let n = 1; n < 1000; n++) {
     const candidate = n === 1 ? base : `${base}-${n}`
-    if (!Fs.existsSync(candidate)) {
+    // lstat, so that a dangling symlink also counts as a taken name.
+    if (!pathExistsNoFollow(candidate)) {
       return candidate
     }
   }
@@ -328,25 +417,52 @@ function uniqueBackupDirectory(destination: string, now: Date): string {
 
 /**
  * The names of the files to copy out of the source database directory, or null
- * if it isn't a database. Only plain files are read: LevelDB's `LOCK` is
- * skipped, and anything that is not a regular file (symlinks, directories) is
- * ignored.
+ * if there is no database there. Only a missing path counts as "no database":
+ * any other failure (such as a permission error) throws, so that an unreadable
+ * database is reported as a failed import instead of "nothing to import" and
+ * the first-run marker is not written. Only plain files are read: LevelDB's
+ * `LOCK` is skipped, and anything that is not a regular file (symlinks,
+ * directories) is ignored.
  */
 function listDatabaseFiles(directory: string): ReadonlyArray<string> | null {
+  let stat: Fs.Stats
   try {
-    if (!Fs.lstatSync(directory).isDirectory()) {
+    stat = Fs.lstatSync(directory)
+  } catch (e) {
+    if (isMissingPathError(e)) {
       return null
     }
+    throw e
+  }
 
-    const names = Fs.readdirSync(directory, { withFileTypes: true })
-      .filter(entry => entry.isFile() && entry.name !== 'LOCK')
-      .map(entry => entry.name)
-      .sort()
-
-    // A LevelDB directory without CURRENT is not a database.
-    return names.includes('CURRENT') ? names : null
-  } catch {
+  if (!stat.isDirectory()) {
     return null
+  }
+
+  const names = Fs.readdirSync(directory, { withFileTypes: true })
+    .filter(entry => entry.isFile() && entry.name !== 'LOCK')
+    .map(entry => entry.name)
+    .sort()
+
+  // A LevelDB directory without CURRENT is not a database.
+  return names.includes('CURRENT') ? names : null
+}
+
+/** A path that does not exist (ENOENT) or has a non-directory in its way. */
+function isMissingPathError(e: unknown): boolean {
+  const code = (e as NodeJS.ErrnoException | undefined)?.code
+  return code === 'ENOENT' || code === 'ENOTDIR'
+}
+
+function pathExistsNoFollow(path: string): boolean {
+  try {
+    Fs.lstatSync(path)
+    return true
+  } catch (e) {
+    if (isMissingPathError(e)) {
+      return false
+    }
+    throw e
   }
 }
 
@@ -380,8 +496,17 @@ export type StartupImportOutcome =
   | 'disabled'
   /** There is no profile to import from. */
   | 'no-source'
-  /** GitHub Desktop is (or may be) running, so nothing was done. */
+  /**
+   * GitHub Desktop is (or may be) running, so nothing was imported. Only ever
+   * returned for the default location of a packaged launch (see
+   * runStartupImport); the caller shows the one-time notice for it.
+   */
   | 'deferred'
+  /**
+   * Like `deferred`, but for a `PROMAX_IMPORT_SOURCE` that points at the real
+   * GitHub Desktop profile: nothing is recorded and there is no notice.
+   */
+  | 'blocked'
   | 'imported'
   | 'nothing-to-import'
   | 'failed'
@@ -391,10 +516,34 @@ export type StartupImportOutcome =
  * and only in the instance that owns the single-instance lock, so no window
  * has the database open.
  *
- * It runs when no `.promax-import-done` marker exists in the destination, or
- * when the menu item left a `.promax-import-pending` marker; it never runs
- * while GitHub Desktop is running (or when that can't be checked), and then it
- * leaves everything as it was so the next launch tries again.
+ * WHEN IT RUNS
+ * - Automatically at most once per profile, at the first launch: it runs when
+ *   no `.promax-import-done` marker exists, and every outcome except a failure
+ *   writes that marker, so it never silently retries. A failure (the source
+ *   could not be read or copied) leaves it unwritten and is retried next
+ *   launch; the import is staged and backed up, so retrying is safe.
+ * - On request, when File > Import Repositories from GitHub Desktop… left a
+ *   `.promax-import-pending` marker. That marker is written only by the menu
+ *   flow, after the user confirmed and GitHub Desktop was closed, right before
+ *   the relaunch. Startup consumes it exactly once, whatever happens (imported,
+ *   nothing to import, failed, source gone, or GitHub Desktop running again),
+ *   so a request is never retried by a later launch; the user can simply use
+ *   the menu item again.
+ *
+ * GITHUB DESKTOP RUNNING
+ * Only the real profile (`<appData>/GitHub Desktop`) needs GitHub Desktop to be
+ * closed; a fixture source (an explicit `PROMAX_IMPORT_SOURCE` elsewhere) is
+ * imported regardless, so isolated launches work while the real app is open.
+ * If the check says GitHub Desktop is running, or it cannot be made, nothing is
+ * imported. At a first launch of a packaged app (default location, no env
+ * override: the only launches that can defer, since dev, unpackaged, test and
+ * `--user-data-dir` launches never resolve the default location) the done
+ * marker is written with the result `deferred-source-app-running` and the
+ * outcome is `deferred`, which makes the caller show a one-time notice
+ * pointing at the menu item.
+ *
+ * After an import that replaced or created the database it writes the state
+ * reset marker, see StateResetMarker.
  */
 export function runStartupImport(
   options: IStartupImportOptions
@@ -434,12 +583,23 @@ export function runStartupImport(
     return 'no-source'
   }
 
-  if (isSourceAppRunningNow(options.listProcesses)) {
+  if (
+    requiresSourceAppClosed(source, options.appDataDir) &&
+    isSourceAppRunningNow(options.listProcesses)
+  ) {
     logger.info(
       'Not importing repositories: GitHub Desktop is running (or could not ' +
-        'be checked). Quit it and use File > Import Repositories from ' +
-        'GitHub Desktop…'
+        'be checked)'
     )
+    removeFile(pendingPath)
+
+    if (!allowDefaultLocation || hasExplicitSource) {
+      return 'blocked'
+    }
+
+    if (!Fs.existsSync(donePath)) {
+      writeMarker(donePath, 'deferred-source-app-running', now, logger)
+    }
     return 'deferred'
   }
 
@@ -457,6 +617,14 @@ export function runStartupImport(
           ? ` (previous list backed up to ${result.backupDirectory})`
           : '')
     )
+    if (result.status === 'imported') {
+      writeMarker(
+        Path.join(userDataDir, StateResetMarker),
+        result.status,
+        now,
+        logger
+      )
+    }
     writeMarker(donePath, result.status, now, logger)
     removeFile(pendingPath)
     return result.status
@@ -485,6 +653,7 @@ export type ScheduleImportResult =
  * Asks the next startup for an import by writing the pending marker. The
  * caller is expected to relaunch the app right after. Nothing is imported
  * here: the database is only safe to replace before any window has loaded.
+ * GitHub Desktop has to be closed only for the real profile, as at startup.
  */
 export function scheduleImportOnNextLaunch(
   options: ScheduleImportOptions
@@ -499,7 +668,10 @@ export function scheduleImportOnNextLaunch(
     return 'no-source'
   }
 
-  if (isSourceAppRunningNow(options.listProcesses)) {
+  if (
+    requiresSourceAppClosed(source, options.appDataDir) &&
+    isSourceAppRunningNow(options.listProcesses)
+  ) {
     return 'source-app-running'
   }
 
@@ -509,6 +681,21 @@ export function scheduleImportOnNextLaunch(
     new Date().toISOString()
   )
   return 'scheduled'
+}
+
+/**
+ * Whether the renderer still has to reset the repository-keyed Local Storage
+ * entries after an import (see StateResetMarker). Asking does not consume the
+ * marker; only acknowledgeStateReset does, so a renderer that dies before it
+ * finishes is asked again on the next launch.
+ */
+export function hasPendingStateReset(userDataDir: string): boolean {
+  return Fs.existsSync(Path.join(userDataDir, StateResetMarker))
+}
+
+/** The renderer has reset its repository-keyed state: forget the marker. */
+export function acknowledgeStateReset(userDataDir: string) {
+  removeFile(Path.join(userDataDir, StateResetMarker))
 }
 
 function writeMarker(
@@ -544,25 +731,46 @@ function isDirectory(path: string): boolean {
   }
 }
 
-/** Resolves symlinks in the longest existing prefix of the path. */
-function realPathAllowingMissing(path: string): string {
+/**
+ * Resolves symlinks in the longest existing prefix of the path, and follows a
+ * dangling symlink to where it points.
+ */
+function realPathAllowingMissing(path: string, depth = 0): string {
   const resolved = Path.resolve(path)
   try {
     return Fs.realpathSync(resolved)
   } catch {
     const parent = Path.dirname(resolved)
-    return parent === resolved
-      ? resolved
-      : Path.join(realPathAllowingMissing(parent), Path.basename(resolved))
+    if (parent === resolved) {
+      return resolved
+    }
+
+    const candidate = Path.join(
+      realPathAllowingMissing(parent, depth),
+      Path.basename(resolved)
+    )
+
+    try {
+      if (depth < 32 && Fs.lstatSync(candidate).isSymbolicLink()) {
+        return realPathAllowingMissing(
+          Path.resolve(Path.dirname(candidate), Fs.readlinkSync(candidate)),
+          depth + 1
+        )
+      }
+    } catch {
+      // Not a symlink, or gone: the plain candidate is the answer.
+    }
+
+    return candidate
   }
 }
 
-/** Whether `path` is `directory` itself or something inside it. */
+/**
+ * Whether `path` is `directory` itself or something inside it. Both are
+ * expected to be real paths (see realPathAllowingMissing).
+ */
 function isSameOrInside(path: string, directory: string): boolean {
-  const relative = Path.relative(
-    realPathAllowingMissing(directory),
-    realPathAllowingMissing(path)
-  )
+  const relative = Path.relative(directory, path)
   return (
     relative === '' ||
     (relative !== '..' &&

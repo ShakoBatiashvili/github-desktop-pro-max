@@ -1,6 +1,10 @@
 import { app, dialog, BrowserWindow } from 'electron'
+import { assertNever } from '../lib/fatal-error'
 import {
+  acknowledgeStateReset,
+  hasPendingStateReset,
   IImportLogger,
+  isDefaultLocationAllowed,
   listRunningProcessNames,
   resolveImportSource,
   runStartupImport,
@@ -19,21 +23,16 @@ const logger: IImportLogger = {
 }
 
 /**
- * Whether the real GitHub Desktop profile (`<appData>/GitHub Desktop`) may be
- * used when `PROMAX_IMPORT_SOURCE` is not set. Only the packaged app, outside
- * of tests and outside of launches with their own `--user-data-dir`, may touch
- * it; every other launch imports only from a `PROMAX_IMPORT_SOURCE` that
- * explicitly points somewhere else (such as a fixture profile).
- *
- * `process.env.TEST_ENV` is substituted at build time, so `app.isPackaged` and
- * the command line are the checks that hold at run time.
+ * The real launch mode. `process.env.TEST_ENV` is substituted at build time,
+ * so `app.isPackaged` and the command line are the checks that hold at run
+ * time.
  */
-function isDefaultLocationAllowed(): boolean {
-  return (
-    app.isPackaged &&
-    !process.env.TEST_ENV &&
-    !app.commandLine.hasSwitch('user-data-dir')
-  )
+function allowDefaultLocation(): boolean {
+  return isDefaultLocationAllowed({
+    isPackaged: app.isPackaged,
+    testEnv: process.env.TEST_ENV,
+    hasUserDataDirSwitch: app.commandLine.hasSwitch('user-data-dir'),
+  })
 }
 
 function getImportContext() {
@@ -41,7 +40,7 @@ function getImportContext() {
     userDataDir: app.getPath('userData'),
     appDataDir: app.getPath('appData'),
     env: process.env,
-    allowDefaultLocation: isDefaultLocationAllowed(),
+    allowDefaultLocation: allowDefaultLocation(),
     listProcesses: () => listRunningProcessNames(),
   }
 }
@@ -53,10 +52,47 @@ function getImportContext() {
  */
 export function importRepositoriesAtStartup(): void {
   try {
-    runStartupImport({ ...getImportContext(), logger })
+    const outcome = runStartupImport({ ...getImportContext(), logger })
+
+    // runStartupImport only says 'deferred' for the default location of a
+    // packaged launch, so development, unpackaged, test and e2e launches never
+    // get here. Don't wait for the message: it must not hold up the windows.
+    if (outcome === 'deferred') {
+      void app
+        .whenReady()
+        .then(() => dialog.showMessageBox(deferredNotice))
+        .catch(e => log.error('Could not show the import notice', e))
+    }
   } catch (e) {
     log.error('Importing repositories from GitHub Desktop failed', e)
   }
+}
+
+const menuItemTitle = __DARWIN__
+  ? 'Import Repositories from GitHub Desktop'
+  : 'Import repositories from GitHub Desktop'
+
+const deferredNotice: Electron.MessageBoxOptions = {
+  type: 'info',
+  title: menuItemTitle,
+  message: 'The repositories from GitHub Desktop were not imported.',
+  detail:
+    'GitHub Desktop was open, so GitHub Desktop Pro Max could not import ' +
+    'its repository list. To import it, quit GitHub Desktop and choose ' +
+    'File > Import Repositories from GitHub Desktop…\n\n' +
+    'This message is only shown once.',
+  buttons: ['OK'],
+  noLink: true,
+}
+
+/** Whether a repository import left state that the renderer must reset. */
+export function isImportStateResetPending(): boolean {
+  return hasPendingStateReset(app.getPath('userData'))
+}
+
+/** The renderer reset that state. */
+export function acknowledgeImportStateResetDone(): void {
+  acknowledgeStateReset(app.getPath('userData'))
 }
 
 /**
@@ -64,11 +100,12 @@ export function importRepositoriesAtStartup(): void {
  *
  * Confirms with the user and, if GitHub Desktop is closed, leaves a marker and
  * relaunches: the import itself runs on the next startup, before any window
- * has opened the repositories database.
+ * has opened the repositories database. Never rejects, so the menu click
+ * cannot produce an unhandled rejection.
  */
 export async function importRepositoriesFromMenu(
   window: BrowserWindow | undefined
-) {
+): Promise<void> {
   const show = (options: Electron.MessageBoxOptions) =>
     window === undefined
       ? dialog.showMessageBox(options)
@@ -78,14 +115,19 @@ export async function importRepositoriesFromMenu(
     await confirmAndScheduleImport(show)
   } catch (e) {
     log.error('Could not schedule the repository import', e)
-    await show({
-      type: 'error',
-      title: 'Import Repositories from GitHub Desktop',
-      message: 'The import could not be started.',
-      detail: 'Nothing has been changed.',
-      buttons: ['OK'],
-      noLink: true,
-    })
+
+    try {
+      await show({
+        type: 'error',
+        title: menuItemTitle,
+        message: 'The import could not be started.',
+        detail: 'Nothing has been changed.',
+        buttons: ['OK'],
+        noLink: true,
+      })
+    } catch (dialogError) {
+      log.error('Could not show the import error', dialogError)
+    }
   }
 }
 
@@ -96,10 +138,6 @@ async function confirmAndScheduleImport(
 ) {
   const context = getImportContext()
 
-  const title = __DARWIN__
-    ? 'Import Repositories from GitHub Desktop'
-    : 'Import repositories from GitHub Desktop'
-
   if (
     resolveImportSource(
       context.env,
@@ -109,7 +147,7 @@ async function confirmAndScheduleImport(
   ) {
     await show({
       type: 'info',
-      title,
+      title: menuItemTitle,
       message: 'There is no GitHub Desktop data to import from.',
       detail:
         'GitHub Desktop Pro Max could not find a GitHub Desktop profile on ' +
@@ -123,14 +161,18 @@ async function confirmAndScheduleImport(
 
   const confirmation = await show({
     type: 'question',
-    title,
+    title: menuItemTitle,
     message: 'Replace the repository list with the one from GitHub Desktop?',
     detail:
       'This replaces the repositories in GitHub Desktop Pro Max with the ' +
-      'ones in GitHub Desktop. The current list is backed up first, inside ' +
-      'this app’s own data folder. GitHub Desktop’s data is only read and ' +
-      'is never changed, and accounts, sign-ins and settings are not ' +
-      'imported.\n\n' +
+      'ones in GitHub Desktop. The pull request, issue and user caches ' +
+      'stored in the same database are copied along with the list.\n\n' +
+      'Pinned repositories and per-repository settings (such as the commit ' +
+      'mode, automatic push after commit and the selected repository) are ' +
+      'reset, because they belong to the current list.\n\n' +
+      'The current list is backed up first, inside this app’s own data ' +
+      'folder. GitHub Desktop’s data is only read and is never changed, ' +
+      'and accounts, sign-ins and other settings are not imported.\n\n' +
       'GitHub Desktop must be closed. GitHub Desktop Pro Max will restart ' +
       'to finish the import.',
     buttons: ['Import and Restart', 'Cancel'],
@@ -143,7 +185,9 @@ async function confirmAndScheduleImport(
     return
   }
 
-  switch (scheduleImportOnNextLaunch(context)) {
+  const result = scheduleImportOnNextLaunch(context)
+
+  switch (result) {
     case 'scheduled':
       app.relaunch()
       app.exit(0)
@@ -151,7 +195,7 @@ async function confirmAndScheduleImport(
     case 'source-app-running':
       await show({
         type: 'warning',
-        title,
+        title: menuItemTitle,
         message: 'GitHub Desktop is running.',
         detail:
           'Quit GitHub Desktop, then choose this menu item again. ' +
@@ -163,11 +207,13 @@ async function confirmAndScheduleImport(
     case 'no-source':
       await show({
         type: 'info',
-        title,
+        title: menuItemTitle,
         message: 'There is no GitHub Desktop data to import from.',
         buttons: ['OK'],
         noLink: true,
       })
       return
+    default:
+      assertNever(result, `Unknown import schedule result: ${result}`)
   }
 }

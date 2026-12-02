@@ -36,6 +36,8 @@ describe('IPC channel contract', () => {
     'will-quit',
     'will-quit-even-if-updating',
     'cancel-quitting',
+    'is-import-state-reset-pending',
+    'acknowledge-import-state-reset',
     'crash-ready',
     'crash-quit',
     'window-state-changed',

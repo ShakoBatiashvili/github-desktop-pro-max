@@ -7,9 +7,13 @@ import * as Fs from 'fs'
 import * as Os from 'os'
 import * as Path from 'path'
 import {
+  acknowledgeStateReset,
+  hasPendingStateReset,
   ImportDoneMarker,
   ImportPendingMarker,
   importRepositories,
+  isDefaultImportSource,
+  isDefaultLocationAllowed,
   isSourceAppRunning,
   isSourceAppRunningNow,
   listRunningProcessNames,
@@ -17,6 +21,7 @@ import {
   resolveImportSource,
   runStartupImport,
   scheduleImportOnNextLaunch,
+  StateResetMarker,
 } from '../../../src/main-process/profile-import'
 
 // Everything in this file runs against a fixture profile built in a temp
@@ -282,7 +287,7 @@ describe('listRunningProcessNames', () => {
     )
   })
 
-  it('runs ps with execFile semantics (no shell)', () => {
+  it('runs /bin/ps by absolute path with execFile semantics (no shell, no PATH lookup)', () => {
     const calls = new Array<[string, ReadonlyArray<string>]>()
     const names = listRunningProcessNames((file, args) => {
       calls.push([file, args])
@@ -290,7 +295,7 @@ describe('listRunningProcessNames', () => {
     })
 
     assert.deepStrictEqual(names, ['launchd', 'Finder'])
-    assert.deepStrictEqual(calls, [['ps', ['-axco', 'comm']]])
+    assert.deepStrictEqual(calls, [['/bin/ps', ['-axco', 'comm']]])
   })
 
   it('throws when ps fails or lists nothing, so callers fail closed', () => {
@@ -300,6 +305,84 @@ describe('listRunningProcessNames', () => {
       })
     )
     assert.throws(() => listRunningProcessNames(() => 'COMM\n'))
+  })
+})
+
+describe('isDefaultLocationAllowed', () => {
+  it('allows the real GitHub Desktop profile only for a packaged, non-test launch without its own --user-data-dir', () => {
+    for (const isPackaged of [true, false]) {
+      for (const testEnv of [undefined, '', '1']) {
+        for (const hasUserDataDirSwitch of [true, false]) {
+          assert.strictEqual(
+            isDefaultLocationAllowed({
+              isPackaged,
+              testEnv,
+              hasUserDataDirSwitch,
+            }),
+            isPackaged && !testEnv && !hasUserDataDirSwitch,
+            JSON.stringify({ isPackaged, testEnv, hasUserDataDirSwitch })
+          )
+        }
+      }
+    }
+  })
+
+  it('is true for exactly one combination', () => {
+    assert.strictEqual(
+      isDefaultLocationAllowed({
+        isPackaged: true,
+        testEnv: undefined,
+        hasUserDataDirSwitch: false,
+      }),
+      true
+    )
+    assert.strictEqual(
+      isDefaultLocationAllowed({
+        isPackaged: false,
+        testEnv: undefined,
+        hasUserDataDirSwitch: false,
+      }),
+      false,
+      'development and unpackaged launches'
+    )
+    assert.strictEqual(
+      isDefaultLocationAllowed({
+        isPackaged: true,
+        testEnv: '1',
+        hasUserDataDirSwitch: false,
+      }),
+      false,
+      'test builds'
+    )
+    assert.strictEqual(
+      isDefaultLocationAllowed({
+        isPackaged: true,
+        testEnv: undefined,
+        hasUserDataDirSwitch: true,
+      }),
+      false,
+      'launches with their own --user-data-dir (e2e, isolated launches)'
+    )
+  })
+})
+
+describe('isDefaultImportSource', () => {
+  it('is true only for <appData>/GitHub Desktop', () => {
+    const defaultProfile = Path.join(appDataDir, 'GitHub Desktop')
+    buildFixtureProfile(defaultProfile)
+
+    assert.strictEqual(isDefaultImportSource(defaultProfile, appDataDir), true)
+    assert.strictEqual(isDefaultImportSource(source, appDataDir), false)
+    assert.strictEqual(isDefaultImportSource(userData, appDataDir), false)
+  })
+
+  it('sees through symlinks to the default location', () => {
+    const defaultProfile = Path.join(appDataDir, 'GitHub Desktop')
+    buildFixtureProfile(defaultProfile)
+    const link = Path.join(root, 'link-to-default')
+    Fs.symlinkSync(defaultProfile, link)
+
+    assert.strictEqual(isDefaultImportSource(link, appDataDir), true)
   })
 })
 
@@ -537,6 +620,20 @@ describe('importRepositories', () => {
     ])
   })
 
+  it('does not treat an unreadable database directory as nothing to import', () => {
+    Fs.chmodSync(Path.join(source, DatabaseDir), 0o000)
+
+    assert.throws(() => importRepositories(source, userData, { now: FixedNow }))
+    assert.deepStrictEqual(listFiles(userData), [])
+  })
+
+  it('does not treat an unreadable parent of the database as nothing to import', () => {
+    Fs.chmodSync(Path.join(source, 'IndexedDB'), 0o000)
+
+    assert.throws(() => importRepositories(source, userData, { now: FixedNow }))
+    assert.deepStrictEqual(listFiles(userData), [])
+  })
+
   it('refuses to import a profile into itself or into a directory inside it', () => {
     assert.throws(() => importRepositories(source, source, { now: FixedNow }))
     assert.throws(() =>
@@ -545,6 +642,103 @@ describe('importRepositories', () => {
       })
     )
     assert.ok(!Fs.existsSync(Path.join(source, 'nested')))
+  })
+
+  describe('overlap guard', () => {
+    function assertSourceIntact(profile: string, before: string) {
+      assert.strictEqual(hashTree(profile), before)
+      assert.ok(Fs.existsSync(Path.join(profile, DatabaseDir, 'CURRENT')))
+    }
+
+    it('refuses when the source is inside the destination', () => {
+      const nested = Path.join(userData, 'profiles', 'github-desktop')
+      buildFixtureProfile(nested)
+      const before = hashTree(nested)
+
+      assert.throws(() =>
+        importRepositories(nested, userData, { now: FixedNow })
+      )
+
+      assertSourceIntact(nested, before)
+      assert.ok(!Fs.existsSync(Path.join(userData, '.promax-import-staging')))
+    })
+
+    it('refuses when the source is the destination staging directory, which would otherwise be deleted', () => {
+      const staging = Path.join(userData, '.promax-import-staging')
+      buildFixtureProfile(staging)
+      const before = hashTree(staging)
+
+      assert.throws(() =>
+        importRepositories(staging, userData, { now: FixedNow })
+      )
+
+      assertSourceIntact(staging, before)
+    })
+
+    it('refuses when the destination is a symlink into the source', () => {
+      const inside = Path.join(source, 'nested')
+      Fs.mkdirSync(inside)
+      const before = hashTree(source)
+      const link = Path.join(root, 'destination-link')
+      Fs.symlinkSync(inside, link)
+
+      assert.throws(() => importRepositories(source, link, { now: FixedNow }))
+
+      assertSourceIntact(source, before)
+    })
+
+    it('refuses when the destination IndexedDB directory is a symlink into the source database', () => {
+      const before = hashTree(source)
+      Fs.symlinkSync(
+        Path.join(source, 'IndexedDB'),
+        Path.join(userData, 'IndexedDB')
+      )
+
+      assert.throws(() =>
+        importRepositories(source, userData, { now: FixedNow })
+      )
+
+      assertSourceIntact(source, before)
+      assert.ok(!Fs.existsSync(Path.join(source, '.promax-import-staging')))
+    })
+
+    it('refuses when the destination staging directory is a symlink into the source', () => {
+      const before = hashTree(source)
+      Fs.symlinkSync(
+        Path.join(source, 'IndexedDB'),
+        Path.join(userData, '.promax-import-staging')
+      )
+
+      assert.throws(() =>
+        importRepositories(source, userData, { now: FixedNow })
+      )
+
+      assertSourceIntact(source, before)
+    })
+
+    it('does not follow a dangling symlink in the backup directory name into the source', () => {
+      const before = hashTree(source)
+      write(Path.join(userData, DatabaseDir, 'CURRENT'), 'my own manifest')
+      Fs.symlinkSync(
+        Path.join(source, 'not-yet-created'),
+        Path.join(userData, BackupDirName)
+      )
+
+      const result = importRepositories(source, userData, { now: FixedNow })
+
+      // The name was treated as taken: the backup went to a fresh directory.
+      assertSourceIntact(source, before)
+      assert.ok(!Fs.existsSync(Path.join(source, 'not-yet-created')))
+      assert.strictEqual(
+        result.backupDirectory,
+        Path.join(userData, `${BackupDirName}-2`)
+      )
+      assert.ok(
+        Fs.existsSync(
+          Path.join(userData, `${BackupDirName}-2`, DatabaseDir, 'CURRENT')
+        )
+      )
+    })
   })
 })
 
@@ -583,26 +777,188 @@ describe('runStartupImport', () => {
     assert.deepStrictEqual(calls, [])
   })
 
-  it('defers, without a marker, while GitHub Desktop is running', () => {
-    const outcome = runStartupImport(
-      startupOptions({ listProcesses: () => ['launchd', 'GitHub Desktop'] })
-    )
+  describe('deferral (the source app is running)', () => {
+    /** A launch of the packaged app: the default location, no env override. */
+    function packagedLaunch(
+      over: Partial<Parameters<typeof runStartupImport>[0]> = {}
+    ) {
+      buildFixtureProfile(Path.join(appDataDir, 'GitHub Desktop'))
+      return startupOptions({ env: {}, allowDefaultLocation: true, ...over })
+    }
 
-    assert.strictEqual(outcome, 'deferred')
-    assert.deepStrictEqual(listFiles(userData), [])
+    const readDoneMarker = () =>
+      JSON.parse(Fs.readFileSync(Path.join(userData, ImportDoneMarker), 'utf8'))
+
+    it('defers while GitHub Desktop is running, and writes the done marker so it never silently retries', () => {
+      const outcome = runStartupImport(
+        packagedLaunch({ listProcesses: () => ['launchd', 'GitHub Desktop'] })
+      )
+
+      assert.strictEqual(outcome, 'deferred')
+      assert.strictEqual(readDoneMarker().result, 'deferred-source-app-running')
+      assert.ok(!Fs.existsSync(Path.join(userData, DatabaseDir)))
+      assert.ok(!Fs.existsSync(Path.join(userData, StateResetMarker)))
+
+      // Later launches never retry, even with GitHub Desktop closed.
+      assert.strictEqual(
+        runStartupImport(packagedLaunch({ listProcesses: () => ['launchd'] })),
+        'already-done'
+      )
+      assert.ok(!Fs.existsSync(Path.join(userData, DatabaseDir)))
+    })
+
+    it('defers when the process list cannot be read (fails closed), and records it', () => {
+      const outcome = runStartupImport(
+        packagedLaunch({
+          listProcesses: () => {
+            throw new Error('ps blew up')
+          },
+        })
+      )
+
+      assert.strictEqual(outcome, 'deferred')
+      assert.strictEqual(readDoneMarker().result, 'deferred-source-app-running')
+      assert.ok(!Fs.existsSync(Path.join(userData, DatabaseDir)))
+    })
+
+    it('does not overwrite an earlier done marker when it defers', () => {
+      write(Path.join(userData, ImportDoneMarker), '{"result":"imported"}\n')
+      write(Path.join(userData, ImportPendingMarker), '')
+
+      const outcome = runStartupImport(
+        packagedLaunch({ listProcesses: () => ['GitHub Desktop'] })
+      )
+
+      assert.strictEqual(outcome, 'deferred')
+      assert.strictEqual(readDoneMarker().result, 'imported')
+    })
+
+    it('only ever defers (and so only ever asks for the one-time notice) for the default location of a packaged launch', () => {
+      const running = () => ['launchd', 'GitHub Desktop']
+      const defaultProfile = Path.join(appDataDir, 'GitHub Desktop')
+      buildFixtureProfile(defaultProfile)
+
+      // Fixture sources are never deferred, whatever the launch mode.
+      for (const allowDefaultLocation of [true, false]) {
+        const home = Fs.mkdtempSync(Path.join(root, 'ud-'))
+        assert.notStrictEqual(
+          runStartupImport(
+            startupOptions({
+              userDataDir: home,
+              allowDefaultLocation,
+              listProcesses: running,
+            })
+          ),
+          'deferred'
+        )
+      }
+
+      // A development, unpackaged or test launch never even resolves the
+      // default location, so there is nothing to defer.
+      const dev = Fs.mkdtempSync(Path.join(root, 'ud-'))
+      assert.strictEqual(
+        runStartupImport(
+          startupOptions({
+            userDataDir: dev,
+            env: {},
+            allowDefaultLocation: false,
+            listProcesses: running,
+          })
+        ),
+        'disabled'
+      )
+      assert.deepStrictEqual(listFiles(dev), [])
+
+      // Pointing PROMAX_IMPORT_SOURCE at the real default location keeps the
+      // running check, but it is not a first run: no marker, no notice.
+      const explicit = Fs.mkdtempSync(Path.join(root, 'ud-'))
+      assert.strictEqual(
+        runStartupImport(
+          startupOptions({
+            userDataDir: explicit,
+            env: { PROMAX_IMPORT_SOURCE: defaultProfile },
+            allowDefaultLocation: false,
+            listProcesses: running,
+          })
+        ),
+        'blocked'
+      )
+      assert.deepStrictEqual(listFiles(explicit), [])
+
+      // Only the packaged launch on the default location defers.
+      const packaged = Fs.mkdtempSync(Path.join(root, 'ud-'))
+      assert.strictEqual(
+        runStartupImport(
+          startupOptions({
+            userDataDir: packaged,
+            env: {},
+            allowDefaultLocation: true,
+            listProcesses: running,
+          })
+        ),
+        'deferred'
+      )
+    })
   })
 
-  it('defers when the process list cannot be read (fails closed)', () => {
-    const outcome = runStartupImport(
-      startupOptions({
-        listProcesses: () => {
-          throw new Error('ps blew up')
-        },
-      })
-    )
+  describe('fixture sources do not need GitHub Desktop to be closed', () => {
+    it('imports from a fixture source while GitHub Desktop is running, without even listing processes', () => {
+      let listed = false
 
-    assert.strictEqual(outcome, 'deferred')
-    assert.deepStrictEqual(listFiles(userData), [])
+      const outcome = runStartupImport(
+        startupOptions({
+          listProcesses: () => {
+            listed = true
+            return ['launchd', 'GitHub Desktop']
+          },
+        })
+      )
+
+      assert.strictEqual(outcome, 'imported')
+      assert.strictEqual(listed, false)
+    })
+
+    it('imports from a fixture source even when the process list cannot be read', () => {
+      const outcome = runStartupImport(
+        startupOptions({
+          listProcesses: () => {
+            throw new Error('ps blew up')
+          },
+        })
+      )
+
+      assert.strictEqual(outcome, 'imported')
+    })
+
+    it('keeps the check when PROMAX_IMPORT_SOURCE points at the default location', () => {
+      const defaultProfile = Path.join(appDataDir, 'GitHub Desktop')
+      buildFixtureProfile(defaultProfile)
+
+      const outcome = runStartupImport(
+        startupOptions({
+          env: { PROMAX_IMPORT_SOURCE: defaultProfile },
+          listProcesses: () => ['GitHub Desktop'],
+        })
+      )
+
+      assert.strictEqual(outcome, 'blocked')
+      assert.ok(!Fs.existsSync(Path.join(userData, DatabaseDir)))
+    })
+
+    it('keeps the check for the default location', () => {
+      buildFixtureProfile(Path.join(appDataDir, 'GitHub Desktop'))
+
+      assert.strictEqual(
+        runStartupImport(
+          startupOptions({
+            env: {},
+            allowDefaultLocation: true,
+            listProcesses: () => ['GitHub Desktop'],
+          })
+        ),
+        'deferred'
+      )
+    })
   })
 
   it('does nothing, and writes no marker, when the default location is not allowed and no source is set', () => {
@@ -711,16 +1067,28 @@ describe('runStartupImport', () => {
       )
     })
 
-    it('keeps the pending marker while GitHub Desktop is running, so the request is not lost', () => {
-      write(Path.join(userData, ImportDoneMarker), '')
+    it('drops the pending marker, once, when GitHub Desktop is running again at startup (the request is not retried by a later launch)', () => {
+      // The rule: the pending marker is written only by the menu flow, after
+      // the user confirmed and GitHub Desktop was closed, right before the
+      // relaunch. Startup consumes it exactly once, whatever happens.
+      buildFixtureProfile(Path.join(appDataDir, 'GitHub Desktop'))
+      write(Path.join(userData, ImportDoneMarker), '{"result":"imported"}\n')
       write(Path.join(userData, ImportPendingMarker), '')
+      const options = startupOptions({
+        env: {},
+        allowDefaultLocation: true,
+        listProcesses: () => ['GitHub Desktop'],
+      })
 
-      const outcome = runStartupImport(
-        startupOptions({ listProcesses: () => ['GitHub Desktop'] })
+      assert.strictEqual(runStartupImport(options), 'deferred')
+      assert.ok(!Fs.existsSync(Path.join(userData, ImportPendingMarker)))
+      assert.ok(!Fs.existsSync(Path.join(userData, DatabaseDir)))
+
+      // The next launch does nothing, even with GitHub Desktop closed.
+      assert.strictEqual(
+        runStartupImport({ ...options, listProcesses: () => ['launchd'] }),
+        'already-done'
       )
-
-      assert.strictEqual(outcome, 'deferred')
-      assert.ok(Fs.existsSync(Path.join(userData, ImportPendingMarker)))
       assert.ok(!Fs.existsSync(Path.join(userData, DatabaseDir)))
     })
 
@@ -739,7 +1107,9 @@ describe('runStartupImport', () => {
       assert.ok(!Fs.existsSync(Path.join(userData, DatabaseDir)))
     })
 
-    it('scheduleImportOnNextLaunch refuses while GitHub Desktop is running, or when that cannot be checked', () => {
+    it('scheduleImportOnNextLaunch refuses the default location while GitHub Desktop is running, or when that cannot be checked', () => {
+      buildFixtureProfile(Path.join(appDataDir, 'GitHub Desktop'))
+
       for (const listProcesses of [
         () => ['GitHub Desktop'],
         () => {
@@ -749,14 +1119,32 @@ describe('runStartupImport', () => {
         const result = scheduleImportOnNextLaunch({
           userDataDir: userData,
           appDataDir,
-          env: { PROMAX_IMPORT_SOURCE: source },
-          allowDefaultLocation: false,
+          env: {},
+          allowDefaultLocation: true,
           listProcesses,
         })
 
         assert.strictEqual(result, 'source-app-running')
         assert.ok(!Fs.existsSync(Path.join(userData, ImportPendingMarker)))
       }
+    })
+
+    it('scheduleImportOnNextLaunch does not need GitHub Desktop to be closed for a fixture source', () => {
+      let listed = false
+
+      const result = scheduleImportOnNextLaunch({
+        userDataDir: userData,
+        appDataDir,
+        env: { PROMAX_IMPORT_SOURCE: source },
+        allowDefaultLocation: false,
+        listProcesses: () => {
+          listed = true
+          return ['GitHub Desktop']
+        },
+      })
+
+      assert.strictEqual(result, 'scheduled')
+      assert.strictEqual(listed, false)
     })
 
     it('scheduleImportOnNextLaunch reports a missing profile', () => {
@@ -771,5 +1159,94 @@ describe('runStartupImport', () => {
       assert.strictEqual(result, 'no-source')
       assert.ok(!Fs.existsSync(Path.join(userData, ImportPendingMarker)))
     })
+  })
+})
+
+describe('state reset marker (repository-id keyed Local Storage after an import)', () => {
+  const markerPath = () => Path.join(userData, StateResetMarker)
+
+  it('is written when an import replaced or created the repositories database', () => {
+    assert.strictEqual(runStartupImport(startupOptions({})), 'imported')
+
+    assert.ok(Fs.existsSync(markerPath()))
+    assert.strictEqual(hasPendingStateReset(userData), true)
+  })
+
+  it('is written when the import replaced an existing database (menu flow)', () => {
+    write(Path.join(userData, ImportDoneMarker), '')
+    write(Path.join(userData, ImportPendingMarker), '')
+    write(Path.join(userData, DatabaseDir, 'CURRENT'), 'my own manifest')
+
+    assert.strictEqual(runStartupImport(startupOptions({})), 'imported')
+
+    assert.strictEqual(hasPendingStateReset(userData), true)
+  })
+
+  it('is not written when nothing was imported', () => {
+    Fs.rmSync(Path.join(source, 'IndexedDB'), { recursive: true })
+    assert.strictEqual(
+      runStartupImport(startupOptions({})),
+      'nothing-to-import'
+    )
+    assert.strictEqual(hasPendingStateReset(userData), false)
+  })
+
+  it('is not written when the import is deferred, blocked, disabled or fails', () => {
+    buildFixtureProfile(Path.join(appDataDir, 'GitHub Desktop'))
+    runStartupImport(
+      startupOptions({
+        env: {},
+        allowDefaultLocation: true,
+        listProcesses: () => ['GitHub Desktop'],
+      })
+    )
+    assert.strictEqual(hasPendingStateReset(userData), false)
+
+    const other = Fs.mkdtempSync(Path.join(root, 'ud-'))
+    runStartupImport(
+      startupOptions({
+        userDataDir: other,
+        env: {},
+        allowDefaultLocation: false,
+      })
+    )
+    assert.strictEqual(hasPendingStateReset(other), false)
+
+    const failing = Fs.mkdtempSync(Path.join(root, 'ud-'))
+    Fs.chmodSync(Path.join(source, DatabaseDir, '000004.ldb'), 0o000)
+    assert.strictEqual(
+      runStartupImport(startupOptions({ userDataDir: failing })),
+      'failed'
+    )
+    assert.strictEqual(hasPendingStateReset(failing), false)
+  })
+
+  it('stays until it is acknowledged, then is gone', () => {
+    runStartupImport(startupOptions({}))
+
+    // Asking does not consume it: a renderer that dies before acknowledging
+    // gets asked again on the next launch.
+    assert.strictEqual(hasPendingStateReset(userData), true)
+    assert.strictEqual(hasPendingStateReset(userData), true)
+
+    acknowledgeStateReset(userData)
+
+    assert.strictEqual(hasPendingStateReset(userData), false)
+    assert.ok(!Fs.existsSync(markerPath()))
+  })
+
+  it('can be acknowledged when there is nothing to acknowledge', () => {
+    assert.doesNotThrow(() => acknowledgeStateReset(userData))
+    assert.strictEqual(hasPendingStateReset(userData), false)
+  })
+
+  it("does not survive into the next launch's import decision (a second import writes it again)", () => {
+    runStartupImport(startupOptions({}))
+    acknowledgeStateReset(userData)
+    write(Path.join(userData, ImportPendingMarker), '')
+
+    assert.strictEqual(runStartupImport(startupOptions({})), 'imported')
+
+    assert.strictEqual(hasPendingStateReset(userData), true)
   })
 })

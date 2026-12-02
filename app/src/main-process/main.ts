@@ -57,7 +57,11 @@ import {
 } from './notifications'
 import parseCommandLineArgs from 'minimist'
 import { CLIAction } from '../lib/cli-action'
-import { importRepositoriesAtStartup } from './profile-import-glue'
+import {
+  acknowledgeImportStateResetDone,
+  importRepositoriesAtStartup,
+  isImportStateResetPending,
+} from './profile-import-glue'
 
 app.setAppLogsPath()
 enableSourceMaps()
@@ -984,6 +988,14 @@ app.on('ready', () => {
     }
     event.returnValue = true
   })
+
+  ipcMain.on('is-import-state-reset-pending', event => {
+    event.returnValue = isImportStateResetPending()
+  })
+
+  ipcMain.on('acknowledge-import-state-reset', () =>
+    acknowledgeImportStateResetDone()
+  )
 })
 
 app.on('activate', () => {

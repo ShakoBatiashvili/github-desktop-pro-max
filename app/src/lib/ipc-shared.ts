@@ -51,6 +51,15 @@ export type RequestChannels = {
   'will-quit': () => void
   'will-quit-even-if-updating': () => void
   'cancel-quitting': () => void
+  /**
+   * Sent synchronously at renderer startup. The main process answers (as the
+   * synchronous return value) whether a repository import replaced the
+   * repositories database, so the repository-keyed Local Storage state must be
+   * reset before any store reads it.
+   */
+  'is-import-state-reset-pending': () => void
+  /** The renderer has reset that state; the main process may forget it. */
+  'acknowledge-import-state-reset': () => void
   'crash-ready': () => void
   'crash-quit': () => void
   'window-state-changed': (windowState: WindowState) => void

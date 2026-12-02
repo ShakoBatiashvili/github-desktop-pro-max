@@ -49,7 +49,13 @@ import {
 } from '../lib/databases'
 import { shellNeedsPatching, updateEnvironmentForProcess } from '../lib/shell'
 import { installDevGlobals } from './install-globals'
-import { reportUncaughtException, sendErrorReport } from './main-process-proxy'
+import {
+  acknowledgeImportStateReset,
+  isImportStateResetPendingSync,
+  reportUncaughtException,
+  sendErrorReport,
+} from './main-process-proxy'
+import { resetRepositoryKeyedStateAfterImport } from '../lib/pro-max/repository-keyed-state'
 import { getOS } from '../lib/get-os'
 import {
   enableSourceMaps,
@@ -242,6 +248,19 @@ window.addEventListener('unhandledrejection', ev => {
     sendNonFatalException('unhandledRejection', ev.reason)
   }
 })
+
+// If an import just replaced the repositories database, forget the Local
+// Storage state that was keyed by the old database's repository ids. This has
+// to happen before any store below reads Local Storage.
+try {
+  resetRepositoryKeyedStateAfterImport({
+    isPending: isImportStateResetPendingSync,
+    acknowledge: acknowledgeImportStateReset,
+    storage: localStorage,
+  })
+} catch (e) {
+  log.error('Could not reset repository-keyed state after an import', e)
+}
 
 const gitHubUserStore = new GitHubUserStore(
   new GitHubUserDatabase('GitHubUserDatabase')
