@@ -90,6 +90,7 @@ import { trampolineServer } from '../lib/trampoline/trampoline-server'
 import { TrampolineCommandIdentifier } from '../lib/trampoline/trampoline-command'
 import { createAskpassTrampolineHandler } from '../lib/trampoline/trampoline-askpass-handler'
 import { createCredentialHelperTrampolineHandler } from '../lib/trampoline/trampoline-credential-helper'
+import { parseWorkspaceSlot } from '../lib/workspace/window-slot'
 
 if (__DEV__) {
   installDevGlobals()
@@ -344,7 +345,9 @@ const appStore = new AppStore(
   repositoryStateManager,
   apiRepositoriesStore,
   notificationsStore,
-  copilotStore
+  copilotStore,
+  // The main process passes the window's workspace slot in the hash (`ws=`).
+  parseWorkspaceSlot(location.hash)
 )
 
 setCommitIdentityProvider(path =>

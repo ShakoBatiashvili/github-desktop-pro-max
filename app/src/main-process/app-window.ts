@@ -46,7 +46,12 @@ export class AppWindow {
   /** Whether the window was created with a Window Controls Overlay */
   private hasTitleBarOverlay = false
 
-  public constructor() {
+  /**
+   * @param workspaceSlot The window's workspace slot (see `window-slot.ts`):
+   *                      the renderer reads it from the `ws` hash parameter and
+   *                      saves its workspace under that slot's key.
+   */
+  public constructor(public readonly workspaceSlot: number = 0) {
     const savedWindowState = windowStateKeeper({
       defaultWidth: this.minWidth,
       defaultHeight: this.minHeight,
@@ -241,7 +246,7 @@ export class AppWindow {
     const localeCountryCode = app.getLocaleCountryCode() ?? ''
     this.window.loadURL(
       encodePathAsUrl(__dirname, 'index.html') +
-        `#lc=${encodeURIComponent(localeCountryCode)}`
+        `#lc=${encodeURIComponent(localeCountryCode)}&ws=${this.workspaceSlot}`
     )
 
     const onNativeThemeUpdated = () => {

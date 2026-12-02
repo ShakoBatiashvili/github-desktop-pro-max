@@ -75,6 +75,7 @@ import type {
 import { Popup } from '../models/popup'
 import { RepoRulesInfo } from '../models/repo-rules'
 import { IAPIRepoRuleset } from './api'
+import type { IWorkspaceState, PaneId } from './workspace/workspace-state'
 import { ICustomIntegration } from './custom-integration'
 import { Emoji } from './emoji'
 import { IUpdateState } from '../ui/lib/update-store'
@@ -123,7 +124,17 @@ export interface IAppState {
    */
   readonly localRepositoryStateLookup: Map<number, ILocalRepositoryState>
 
+  /** What the focused pane shows: the active pane's entry of `workspacePaneSelections`. */
   readonly selectedState: PossibleSelections | null
+
+  /** The tabs and split panes of this window. */
+  readonly workspace: IWorkspaceState
+
+  /** Per pane, what it shows; built like selectedState. The active pane's entry equals selectedState. */
+  readonly workspacePaneSelections: ReadonlyMap<
+    PaneId,
+    PossibleSelections | null
+  >
 
   /**
    * The state of the ongoing (if any) sign in process. See SignInState

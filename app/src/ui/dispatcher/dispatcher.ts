@@ -71,6 +71,7 @@ import { Branch, IAheadBehind } from '../../models/branch'
 import { BranchesTab } from '../../models/branches-tab'
 import { CloneRepositoryTab } from '../../models/clone-repository-tab'
 import { CloningRepository } from '../../models/cloning-repository'
+import { PaneId, TabId } from '../../lib/workspace/workspace-state'
 import { Commit, ICommitContext, CommitOneLine } from '../../models/commit'
 import { ICommitMessage } from '../../models/commit-message'
 import { CommitMode } from '../../models/commit-mode'
@@ -452,6 +453,58 @@ export class Dispatcher {
     persistSelection: boolean = true
   ): Promise<Repository | null> {
     return this.appStore._selectRepository(repository, persistSelection)
+  }
+
+  /**
+   * Open the repository in a tab: focus it if it is visible, else show it in
+   * the active pane. The same as `selectRepository`.
+   */
+  public openRepositoryInTab(
+    repository: Repository | CloningRepository
+  ): Promise<Repository | null> {
+    return this.selectRepository(repository)
+  }
+
+  /** Open the repository in a new pane right of the active one. */
+  public openRepositoryInSplit(
+    repository: Repository | CloningRepository
+  ): Promise<Repository | null> {
+    return this.appStore._openRepositoryInSplit(repository)
+  }
+
+  /** Show the workspace tab in the active pane. */
+  public activateTab(tabId: TabId): Promise<void> {
+    return this.appStore._activateWorkspaceTab(tabId)
+  }
+
+  /** Close the workspace tab (never the only one). */
+  public closeTab(tabId: TabId): Promise<void> {
+    return this.appStore._closeWorkspaceTab(tabId)
+  }
+
+  /** Move the workspace tab to `toIndex` in the tab strip. */
+  public reorderTab(tabId: TabId, toIndex: number): Promise<void> {
+    return this.appStore._reorderWorkspaceTab(tabId, toIndex)
+  }
+
+  /** Show the workspace tab in a new pane right of the active one. */
+  public splitTab(tabId: TabId): Promise<void> {
+    return this.appStore._splitWorkspaceTab(tabId)
+  }
+
+  /** Focus the pane (and select its repository). */
+  public focusPane(paneId: PaneId): Promise<void> {
+    return this.appStore._focusWorkspacePane(paneId)
+  }
+
+  /** Close the pane; its tab stays in the tab strip. */
+  public closePane(paneId: PaneId): Promise<void> {
+    return this.appStore._closeWorkspacePane(paneId)
+  }
+
+  /** Set the pane widths, as fractions of the pane area. */
+  public resizePanes(widths: ReadonlyArray<number>): Promise<void> {
+    return this.appStore._resizeWorkspacePanes(widths)
   }
 
   /** Change the selected section in the repository. */

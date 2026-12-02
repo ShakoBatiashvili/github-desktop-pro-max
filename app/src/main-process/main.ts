@@ -59,6 +59,7 @@ import {
 } from './notifications'
 import parseCommandLineArgs from 'minimist'
 import { CLIAction } from '../lib/cli-action'
+import { lowestFreeSlot } from '../lib/workspace/window-slot'
 import {
   acknowledgeImportStateResetDone,
   importRepositoriesAtStartup,
@@ -1036,7 +1037,10 @@ app.on(
 )
 
 function createWindow(onWindowDidLoad?: OnDidLoadFn) {
-  const window = new AppWindow()
+  // Each open window has its own workspace slot: the lowest one free.
+  const window = new AppWindow(
+    lowestFreeSlot([...windows.values()].map(w => w.workspaceSlot))
+  )
   windows.set(window.id, window)
 
   if (__DEV__) {

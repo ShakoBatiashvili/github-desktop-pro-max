@@ -85,6 +85,7 @@ import {
   Account,
   CopilotLicenseTypeNoAccess,
   IAccountIdentity,
+  getAccountKey,
   isDotComAccount,
   isSameAccount,
 } from '../../models/account'
@@ -580,8 +581,55 @@ import {
 } from './repository-snoozing'
 import { addWorktreeWithIncludes } from '../git/worktree-include'
 import { arrayEquals } from '../equality'
+import { normalizePath } from '../helpers/path'
+import {
+  IWorkspaceState,
+  PaneId,
+  TabId,
+  emptyWorkspace,
+} from '../workspace/workspace-state'
+import {
+  activeRepositoryId,
+  closePane,
+  closeTab,
+  focusPane,
+  openRepository,
+  removeRepository,
+  reorderTab,
+  replaceRepository,
+  resizePanes,
+  showTabInActivePane,
+  splitTab,
+  visibleRepositoryIds,
+} from '../workspace/workspace-reducers'
+import {
+  deserializeWorkspace,
+  serializeWorkspace,
+} from '../workspace/workspace-persistence'
+import { pruneWorkspaceRepositories } from '../workspace/workspace-sync'
+import { tabIdForRepository } from '../workspace/workspace-selectors'
+import { workspaceStorageKey } from '../workspace/window-slot'
 
 const LastSelectedRepositoryIDKey = 'last-selected-repository-id'
+
+/** What `getState` hands out when no account's rulesets apply. */
+const NoRepoRulesets: ReadonlyMap<number, IAPIRepoRuleset> = new Map()
+
+function addRepoRulesets(
+  cache: Map<number, IAPIRepoRuleset>,
+  rulesets: ReadonlyArray<IAPIRepoRuleset | null>
+) {
+  for (const rs of rulesets) {
+    if (rs !== null) {
+      cache.set(rs.id, rs)
+    }
+  }
+}
+
+/** Makes the id of a new workspace tab or pane. */
+function newWorkspaceId(): string {
+  return crypto.randomUUID()
+}
 
 /** Keeps the snooze expiry timer within setTimeout's 32-bit delay limit */
 const MaxSnoozeExpiryDelay = 24 * 60 * 60 * 1000
@@ -777,7 +825,27 @@ export class AppStore extends TypedBaseStore<IAppState> {
   private snoozedRepositories: ReadonlyMap<number, number> = new Map()
   private snoozeExpiryTimeoutId: number | null = null
 
+  /**
+   * The repository of the focused pane (the active pane of `workspace`), or
+   * of nothing. Kept as a plain writable field: tests assign it directly.
+   */
   private selectedRepository: Repository | CloningRepository | null = null
+
+  /** The tabs and split panes of this window. See `applyWorkspace`. */
+  private workspace: IWorkspaceState = emptyWorkspace
+
+  /** The window slot whose saved workspace this store reads and writes. */
+  private readonly workspaceSlot: number
+
+  /**
+   * The path each cloning repository with a tab clones to (`normalizePath`),
+   * keyed by its id, so that its tab can be handed to the repository added at
+   * that path when the clone finishes.
+   */
+  private readonly cloneTabPaths = new Map<number, string>()
+
+  /** Makes the ids of new tabs and panes. Tests may replace it. */
+  private workspaceIdFactory: () => string = newWorkspaceId
 
   /** The background fetcher for the currently selected repository. */
   private currentBackgroundFetcher: BackgroundFetcher | null = null
@@ -956,7 +1024,19 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
   private preferAbsoluteDates: boolean = false
 
-  private cachedRepoRulesets = new Map<number, IAPIRepoRuleset>()
+  /**
+   * The repository rulesets fetched with each account, keyed by
+   * `getAccountKey`: `current_user_can_bypass` depends on the user, and ruleset
+   * ids are only unique per endpoint. A map is dropped when its account is
+   * signed out; its identity is the staleness token of the branch protection
+   * refreshes that use it (see `refreshBranchProtectionState`). Focusing
+   * another repository leaves the maps alone, so that the refresh of a
+   * repository shown in another pane is not discarded.
+   */
+  private readonly cachedRepoRulesets = new Map<
+    string,
+    Map<number, IAPIRepoRuleset>
+  >()
 
   /**
    * The current account and GitHub repository of each working directory,
@@ -1016,9 +1096,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
     private readonly repositoryStateCache: RepositoryStateCache,
     private readonly apiRepositoriesStore: ApiRepositoriesStore,
     private readonly notificationsStore: NotificationsStore,
-    private readonly copilotStore: CopilotStore
+    private readonly copilotStore: CopilotStore,
+    workspaceSlot: number = 0
   ) {
     super()
+    this.workspaceSlot = workspaceSlot
     this.assistedCommits = new AssistedCommitCoordinator(
       this.repositoryStateCache,
       this.accountsStore,
@@ -1314,7 +1396,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     this.accountsStore.onDidUpdate(accounts => {
       this.recordAdditionalAccountSignIns(this.accounts, accounts)
       this.accounts = accounts
-      this.cachedRepoRulesets = new Map()
+      this.dropRepoRulesetsOfSignedOutAccounts()
       this.statsStore.setUsesShortLivedToken(
         accounts.some(account => this.accountsStore.isRefreshable(account))
       )
@@ -1531,7 +1613,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
   }
 
   private getSelectedState(): PossibleSelections | null {
-    const repository = this.selectedRepository
+    return this.getSelectionFor(this.selectedRepository)
+  }
+
+  /** What a pane showing `repository` shows (`selectedState` for the focused one). */
+  private getSelectionFor(
+    repository: Repository | CloningRepository | null
+  ): PossibleSelections | null {
     if (!repository) {
       return null
     }
@@ -1561,6 +1649,242 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }
   }
 
+  /**
+   * What each pane shows, keyed by pane id. The active pane shows the selected
+   * repository (so its entry equals `selectedState`); the other panes show the
+   * repository of their tab as the store knows it.
+   */
+  private getWorkspacePaneSelections(): ReadonlyMap<
+    PaneId,
+    PossibleSelections | null
+  > {
+    const selections = new Map<PaneId, PossibleSelections | null>()
+    const selected = this.selectedRepository
+
+    for (const pane of this.workspace.panes) {
+      const tab = this.workspace.tabs.find(t => t.id === pane.tabId)
+      const repository =
+        tab === undefined
+          ? null
+          : pane.id === this.workspace.activePaneId &&
+            selected !== null &&
+            selected.id === tab.repositoryId
+          ? selected
+          : this.findWorkspaceRepository(tab.repositoryId)
+      selections.set(pane.id, this.getSelectionFor(repository))
+    }
+
+    return selections
+  }
+
+  /** The repository or cloning repository with the id, or null. */
+  private findWorkspaceRepository(
+    id: number
+  ): Repository | CloningRepository | null {
+    return (
+      this.repositories.find(r => r.id === id) ??
+      this.cloningRepositoriesStore.repositories.find(r => r.id === id) ??
+      null
+    )
+  }
+
+  /** Whether both are the same repository (or both the same clone). */
+  private isSameWorkspaceRepository(
+    a: Repository | CloningRepository | null,
+    b: Repository | CloningRepository | null
+  ): boolean {
+    return (
+      a !== null &&
+      b !== null &&
+      a.constructor === b.constructor &&
+      a.id === b.id
+    )
+  }
+
+  /**
+   * The repositories shown in a pane, in pane order. With no panes, the
+   * selected repository (if it is a `Repository`).
+   */
+  public getVisibleRepositories(): ReadonlyArray<Repository> {
+    if (this.workspace.panes.length === 0) {
+      return this.selectedRepository instanceof Repository
+        ? [this.selectedRepository]
+        : []
+    }
+
+    const visible = new Array<Repository>()
+    for (const id of visibleRepositoryIds(this.workspace)) {
+      const repository = this.repositories.find(r => r.id === id)
+      if (repository !== undefined) {
+        visible.push(repository)
+      }
+    }
+    return visible
+  }
+
+  /**
+   * Sets the workspace. When it changed (by reference) it is saved under the
+   * key of this window's slot. Does not emit and does not select anything.
+   * Returns whether it changed.
+   */
+  private applyWorkspace(next: IWorkspaceState): boolean {
+    if (next === this.workspace) {
+      return false
+    }
+
+    this.workspace = next
+    try {
+      localStorage.setItem(
+        workspaceStorageKey(this.workspaceSlot),
+        serializeWorkspace(next)
+      )
+    } catch (e) {
+      log.error('Failed saving the workspace', e)
+    }
+    return true
+  }
+
+  /**
+   * Applies the workspace, then makes the selection follow its active pane:
+   * when the active repository is known and is not the selected one it is
+   * selected (the full `_selectRepository` path), otherwise an update is
+   * emitted. An empty workspace selects nothing (the caller decides).
+   */
+  private async commitWorkspace(next: IWorkspaceState): Promise<void> {
+    this.applyWorkspace(next)
+    await this.selectActiveWorkspaceRepository()
+  }
+
+  private async selectActiveWorkspaceRepository(): Promise<void> {
+    const id = activeRepositoryId(this.workspace)
+    const active = id === null ? null : this.findWorkspaceRepository(id)
+
+    if (
+      active !== null &&
+      !this.isSameWorkspaceRepository(active, this.selectedRepository)
+    ) {
+      await this._selectRepository(active)
+      return
+    }
+
+    this.emitUpdate()
+  }
+
+  /**
+   * Reads the saved workspace of this window's slot at startup. Only slot 0
+   * restores (Phase 2); any other slot starts empty and clears its key. Tabs of
+   * repositories that are unknown or snoozed are dropped and the pane widths
+   * are brought to at least `MinPaneFraction`.
+   */
+  private restoreWorkspace(repositories: ReadonlyArray<Repository>): void {
+    const key = workspaceStorageKey(this.workspaceSlot)
+
+    if (this.workspaceSlot !== 0) {
+      localStorage.removeItem(key)
+      return
+    }
+
+    const valid = new Set(
+      repositories
+        .filter(r => !this.snoozedRepositories.has(r.id))
+        .map(r => r.id)
+    )
+    const restored = deserializeWorkspace(localStorage.getItem(key), valid)
+    this.workspace =
+      restored.panes.length > 0
+        ? resizePanes(restored, restored.paneWidths)
+        : restored
+  }
+
+  /**
+   * Brings the workspace in line with the repositories and the clones that
+   * exist: drops the tabs of the ones that are gone, except that the tab of a
+   * finished clone is handed to the repository added at its path. Does not
+   * emit and does not select anything.
+   */
+  private reconcileWorkspace(): void {
+    const known = new Set<number>([
+      ...this.repositories.map(r => r.id),
+      ...this.cloningRepositoriesStore.repositories.map(r => r.id),
+    ])
+    const repositoryIdByPath = new Map(
+      this.repositories.map(r => [normalizePath(r.path), r.id])
+    )
+
+    this.applyWorkspace(
+      pruneWorkspaceRepositories(
+        this.workspace,
+        known,
+        this.cloneTabPaths,
+        repositoryIdByPath
+      )
+    )
+
+    for (const id of [...this.cloneTabPaths.keys()]) {
+      if (tabIdForRepository(this.workspace, id) === null) {
+        this.cloneTabPaths.delete(id)
+      }
+    }
+  }
+
+  /**
+   * Puts the repository in the workspace before it is selected: a cloning
+   * repository records where it clones to; a repository that was just cloned,
+   * and that the store has not seen yet, takes over its clone's tab; then the
+   * repository is shown in the active pane (`'tab'`).
+   */
+  private openSelectedRepositoryInWorkspace(
+    repository: Repository | CloningRepository
+  ): void {
+    if (repository instanceof CloningRepository) {
+      this.cloneTabPaths.set(repository.id, normalizePath(repository.path))
+    } else if (tabIdForRepository(this.workspace, repository.id) === null) {
+      const path = normalizePath(repository.path)
+      const cloning = new Set(
+        this.cloningRepositoriesStore.repositories.map(r => r.id)
+      )
+      for (const [cloneId, clonePath] of this.cloneTabPaths) {
+        if (
+          clonePath === path &&
+          !cloning.has(cloneId) &&
+          tabIdForRepository(this.workspace, cloneId) !== null
+        ) {
+          this.applyWorkspace(
+            replaceRepository(this.workspace, cloneId, repository.id)
+          )
+          this.cloneTabPaths.delete(cloneId)
+          break
+        }
+      }
+    }
+
+    this.applyWorkspace(
+      openRepository(
+        this.workspace,
+        repository.id,
+        'tab',
+        this.workspaceIdFactory
+      )
+    )
+  }
+
+  /**
+   * A missing repository was recovered into another row (a worktree recovery
+   * can return an existing repository): its tab, wherever it is, now shows the
+   * recovered repository. Returns whether the workspace changed.
+   */
+  private replaceRecoveredRepository(
+    missing: Repository,
+    recovered: Repository
+  ): boolean {
+    return (
+      missing.id !== recovered.id &&
+      this.applyWorkspace(
+        replaceRepository(this.workspace, missing.id, recovered.id)
+      )
+    )
+  }
+
   public getState(): IAppState {
     const repositories = [
       ...this.repositories,
@@ -1578,6 +1902,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
       windowZoomFactor: this.windowZoomFactor,
       appIsFocused: this.appIsFocused,
       selectedState: this.getSelectedState(),
+      workspace: this.workspace,
+      workspacePaneSelections: this.getWorkspacePaneSelections(),
       signInState: this.signInStore.getState(),
       currentPopup: this.popupManager.currentPopup,
       allPopups: this.popupManager.allPopups,
@@ -1666,7 +1992,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       notificationsEnabled: getNotificationsEnabled(),
       pullRequestSuggestedNextAction: this.pullRequestSuggestedNextAction,
       resizablePaneActive: this.resizablePaneActive,
-      cachedRepoRulesets: this.cachedRepoRulesets,
+      cachedRepoRulesets: this.getSelectedRepoRulesets(),
       underlineLinks: this.underlineLinks,
       showDiffCheckMarks: this.showDiffCheckMarks,
       alwaysShowWorktreeList: this.alwaysShowWorktreeList,
@@ -1862,7 +2188,12 @@ export class AppStore extends TypedBaseStore<IAppState> {
       const name = gitHubRepo.name
       const owner = gitHubRepo.owner.login
       const api = API.fromAccount(account)
-      const cachedRepoRulesets = this.cachedRepoRulesets
+      // The account's map is replaced only when the account is signed out, so
+      // a different map below means the result is stale.
+      const cachedRepoRulesets = this.getRepoRulesetsFor(account)
+      const isStale = () =>
+        this.cachedRepoRulesets.get(getAccountKey(account)) !==
+        cachedRepoRulesets
 
       const pushControl = await api.fetchPushControl(owner, name, branchName)
       const currentBranchProtected = !isBranchPushable(pushControl)
@@ -1886,10 +2217,10 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
           if (calls.length > 0) {
             const rulesets = await Promise.all(calls)
-            if (cachedRepoRulesets !== this.cachedRepoRulesets) {
+            if (isStale()) {
               return
             }
-            this._updateCachedRepoRulesets(rulesets)
+            addRepoRulesets(cachedRepoRulesets, rulesets)
           }
         }
 
@@ -1908,10 +2239,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
         }
       }
 
-      if (
-        cachedRepoRulesets !== this.cachedRepoRulesets ||
-        !this.isCurrentAssociation(repository)
-      ) {
+      if (isStale() || !this.isCurrentAssociation(repository)) {
         return
       }
       this.repositoryStateCache.updateChangesState(repository, () => ({
@@ -1924,9 +2252,49 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
   /** This shouldn't be called directly. See `Dispatcher`. */
   public _updateCachedRepoRulesets(rulesets: Array<IAPIRepoRuleset | null>) {
-    for (const rs of rulesets) {
-      if (rs !== null) {
-        this.cachedRepoRulesets.set(rs.id, rs)
+    const account = this.getSelectedRepositoryAccount()
+    if (account !== null) {
+      addRepoRulesets(this.getRepoRulesetsFor(account), rulesets)
+    }
+  }
+
+  /** The cached rulesets fetched with the account (created when missing). */
+  private getRepoRulesetsFor(account: Account): Map<number, IAPIRepoRuleset> {
+    const key = getAccountKey(account)
+    let rulesets = this.cachedRepoRulesets.get(key)
+    if (rulesets === undefined) {
+      rulesets = new Map()
+      this.cachedRepoRulesets.set(key, rulesets)
+    }
+    return rulesets
+  }
+
+  /** The account of the selected repository, or null. */
+  private getSelectedRepositoryAccount(): Account | null {
+    const repository = this.selectedRepository
+    return repository instanceof Repository
+      ? getAccountForRepository(this.accounts, repository)
+      : null
+  }
+
+  /** The cached rulesets that apply to the selected repository (for the UI). */
+  private getSelectedRepoRulesets(): ReadonlyMap<number, IAPIRepoRuleset> {
+    const account = this.getSelectedRepositoryAccount()
+    return (
+      (account && this.cachedRepoRulesets.get(getAccountKey(account))) ??
+      NoRepoRulesets
+    )
+  }
+
+  /**
+   * Drops the cached rulesets of the accounts that are no longer signed in,
+   * which also discards the branch protection refreshes still using them.
+   */
+  private dropRepoRulesetsOfSignedOutAccounts() {
+    const signedIn = new Set(this.accounts.map(getAccountKey))
+    for (const key of [...this.cachedRepoRulesets.keys()]) {
+      if (!signedIn.has(key)) {
+        this.cachedRepoRulesets.delete(key)
       }
     }
   }
@@ -2912,16 +3280,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
     persistSelection: boolean = true
   ): Promise<Repository | null> {
     const previouslySelectedRepository = this.selectedRepository
-    if (
-      !(previouslySelectedRepository instanceof Repository) ||
-      !(repository instanceof Repository) ||
-      previouslySelectedRepository.id !== repository.id ||
-      previouslySelectedRepository.login !== repository.login ||
-      previouslySelectedRepository.gitHubRepository?.endpoint !==
-        repository.gitHubRepository?.endpoint
-    ) {
-      this.cachedRepoRulesets = new Map()
-    }
+    // The cached repository rulesets are kept per account and are not reset
+    // here: a repository shown in another pane may be refreshing with them.
 
     // do this quick check to see if we have a tutorial repository
     // cause if its not we can quickly hide the tutorial pane
@@ -2941,6 +3301,12 @@ export class AppStore extends TypedBaseStore<IAppState> {
       this.snoozedRepositories.has(repository.id)
     ) {
       this.removeSnooze(repository)
+    }
+
+    // The selected repository is the one the active pane shows. Selecting
+    // nothing leaves the workspace alone.
+    if (repository !== null) {
+      this.openSelectedRepositoryInWorkspace(repository)
     }
 
     this.selectedRepository = repository
@@ -2971,6 +3337,17 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
     // if repository might be marked missing, try checking if it has been restored
     const refreshedRepository = await this.recoverMissingRepository(repository)
+    if (refreshedRepository.id !== repository.id) {
+      // Recovered into another repository (a worktree recovery can return an
+      // existing one), which takes over the tab: select it instead, unless the
+      // selection moved on in the meantime.
+      this.replaceRecoveredRepository(repository, refreshedRepository)
+      if (this.selectedRepository === repository) {
+        return this._selectRepository(refreshedRepository, persistSelection)
+      }
+      this.emitUpdate()
+      return null
+    }
     if (refreshedRepository.missing) {
       // as the repository is no longer found on disk, cleaning this up
       // ensures we don't accidentally run any Git operations against the
@@ -2990,6 +3367,71 @@ export class AppStore extends TypedBaseStore<IAppState> {
       refreshedRepository,
       previouslySelectedRepository
     )
+  }
+
+  /**
+   * Shows the repository in a new pane to the right of the active one (in the
+   * active pane when there are already `MaxPanes`; a repository that is visible
+   * is focused instead) and selects it.
+   *
+   * This shouldn't be called directly. See `Dispatcher`.
+   */
+  public async _openRepositoryInSplit(
+    repository: Repository | CloningRepository
+  ): Promise<Repository | null> {
+    if (repository instanceof CloningRepository) {
+      this.cloneTabPaths.set(repository.id, normalizePath(repository.path))
+    }
+    this.applyWorkspace(
+      openRepository(
+        this.workspace,
+        repository.id,
+        'split',
+        this.workspaceIdFactory
+      )
+    )
+    // Its `'tab'` open is a no-op now: the active pane shows the repository.
+    return this._selectRepository(repository)
+  }
+
+  /** Shows the tab in the active pane. See `Dispatcher`. */
+  public _activateWorkspaceTab(tabId: TabId): Promise<void> {
+    return this.commitWorkspace(showTabInActivePane(this.workspace, tabId))
+  }
+
+  /** Closes the tab, unless it is the only one. See `Dispatcher`. */
+  public async _closeWorkspaceTab(tabId: TabId): Promise<void> {
+    if (this.workspace.tabs.length <= 1) {
+      return
+    }
+    await this.commitWorkspace(closeTab(this.workspace, tabId))
+  }
+
+  /** Moves the tab to `toIndex` in the tab strip. See `Dispatcher`. */
+  public _reorderWorkspaceTab(tabId: TabId, toIndex: number): Promise<void> {
+    return this.commitWorkspace(reorderTab(this.workspace, tabId, toIndex))
+  }
+
+  /** Shows the tab in a new pane right of the active one. See `Dispatcher`. */
+  public _splitWorkspaceTab(tabId: TabId): Promise<void> {
+    return this.commitWorkspace(
+      splitTab(this.workspace, tabId, this.workspaceIdFactory)
+    )
+  }
+
+  /** Focuses the pane and selects its repository. See `Dispatcher`. */
+  public _focusWorkspacePane(paneId: PaneId): Promise<void> {
+    return this.commitWorkspace(focusPane(this.workspace, paneId))
+  }
+
+  /** Closes the pane; its tab stays in the strip. See `Dispatcher`. */
+  public _closeWorkspacePane(paneId: PaneId): Promise<void> {
+    return this.commitWorkspace(closePane(this.workspace, paneId))
+  }
+
+  /** Sets the pane widths (fractions of the pane area). See `Dispatcher`. */
+  public _resizeWorkspacePanes(widths: ReadonlyArray<number>): Promise<void> {
+    return this.commitWorkspace(resizePanes(this.workspace, widths))
   }
 
   // update the stored list of recently opened repositories
@@ -3310,6 +3752,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       this.showRecentRepositories ? defaultRecentRepositoriesCount : 0
     )
 
+    this.restoreWorkspace(repositories)
     this.updateRepositorySelectionAfterRepositoriesChanged()
 
     this.sidebarWidth = constrain(
@@ -3875,18 +4318,30 @@ export class AppStore extends TypedBaseStore<IAppState> {
   }
 
   private updateRepositorySelectionAfterRepositoriesChanged() {
+    // The only place that sees repositories go away: their tabs close (and
+    // the tab of a finished clone goes to the repository added at its path).
+    this.reconcileWorkspace()
+
     const selectedRepository = this.selectedRepository
     let newSelectedRepository: Repository | CloningRepository | null =
       this.selectedRepository
     if (selectedRepository) {
+      // Clones count too, so that the selection (and the clone's tab) stays on
+      // a clone in progress when the repository list changes.
       const r =
-        this.repositories.find(
-          r =>
-            r.constructor === selectedRepository.constructor &&
-            r.id === selectedRepository.id
-        ) || null
+        [
+          ...this.repositories,
+          ...this.cloningRepositoriesStore.repositories,
+        ].find(r => this.isSameWorkspaceRepository(r, selectedRepository)) ||
+        null
 
       newSelectedRepository = r
+    }
+
+    if (newSelectedRepository === null) {
+      const activeId = activeRepositoryId(this.workspace)
+      newSelectedRepository =
+        activeId === null ? null : this.findWorkspaceRepository(activeId)
     }
 
     if (newSelectedRepository === null && this.repositories.length > 0) {
@@ -5020,6 +5475,18 @@ export class AppStore extends TypedBaseStore<IAppState> {
     // if repository is missing, try checking if it has been restored
     if (repository.missing) {
       const updatedRepository = await this.recoverMissingRepository(repository)
+      if (updatedRepository.id !== repository.id) {
+        // Recovered into another repository, which takes over the tab. When
+        // the tab is the active one the selection follows it (and refreshes).
+        this.replaceRecoveredRepository(repository, updatedRepository)
+        if (
+          this.isSameWorkspaceRepository(this.selectedRepository, repository)
+        ) {
+          await this._selectRepository(updatedRepository)
+          return
+        }
+        this.emitUpdate()
+      }
       if (!updatedRepository.missing) {
         // repository has been restored, attempt to refresh it now.
         return this._refreshRepository(updatedRepository)
@@ -5148,12 +5615,21 @@ export class AppStore extends TypedBaseStore<IAppState> {
       const recoveredWorktree = await this.recoverMissingWorktree(repository)
 
       if (recoveredWorktree !== null) {
+        // A recovered repository with another id takes over the tab first, so
+        // that neither path below opens a second tab for it.
+        const replaced = this.replaceRecoveredRepository(
+          repository,
+          recoveredWorktree
+        )
         if (
           this.selectedRepository instanceof Repository &&
           this.selectedRepository.id === repository.id
         ) {
           await this._selectRepository(recoveredWorktree)
         } else {
+          if (replaced) {
+            this.emitUpdate()
+          }
           await this._refreshRepository(recoveredWorktree)
         }
 
@@ -6801,9 +7277,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
     snoozed.set(repository.id, until)
     setSnoozedRepositories(snoozed)
     this.refreshSnoozedRepositories()
-    this.emitUpdate()
+
+    // Snoozing closes the repository's tab; when it was the active one, the
+    // pane's next tab (or the neighbouring pane) is selected.
+    await this.commitWorkspace(removeRepository(this.workspace, repository.id))
 
     if (
+      this.workspace.tabs.length === 0 &&
       this.selectedRepository instanceof Repository &&
       this.selectedRepository.id === repository.id
     ) {
@@ -8026,7 +8506,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     repository: CloningRepository
   } {
     let recordAssignmentStats = () => {}
-    const promise = this.cloningRepositoriesStore.clone(
+    const cloned = this.cloningRepositoriesStore.clone(
       url,
       path,
       options,
@@ -8081,6 +8561,18 @@ export class AppStore extends TypedBaseStore<IAppState> {
       r => r.url === url && r.path === path
     )!
 
+    // The clone is gone from the cloning store by now. A failed clone's tab is
+    // closed (or handed back to the repository at its path, see
+    // `_cloneAgain`) right away. A successful clone's tab is handed to the
+    // added repository when it is selected or when the store sees it.
+    const promise = cloned.then(async success => {
+      if (!success) {
+        this.reconcileWorkspace()
+        await this.selectActiveWorkspaceRepository()
+      }
+      return success
+    })
+
     promise.then(success => {
       if (success) {
         this.statsStore.recordCloneRepository()
@@ -8091,8 +8583,12 @@ export class AppStore extends TypedBaseStore<IAppState> {
     return { promise, repository }
   }
 
-  public _removeCloningRepository(repository: CloningRepository) {
+  public async _removeCloningRepository(
+    repository: CloningRepository
+  ): Promise<void> {
     this.cloningRepositoriesStore.remove(repository)
+    await this.commitWorkspace(removeRepository(this.workspace, repository.id))
+    this.cloneTabPaths.delete(repository.id)
   }
 
   public async _discardChanges(
@@ -8759,6 +9255,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       worktree
     )
 
+    this.replaceTabAfterWorktreeChange(repository, result.repository)
     await this._selectRepository(result.repository)
 
     this.statsStore.increment('worktreeSwitchCount')
@@ -8963,8 +9460,29 @@ export class AppStore extends TypedBaseStore<IAppState> {
     this.gitStoreCache.transfer(repository, result.repository)
     this.adoptRepository(result.repository)
 
+    this.replaceTabAfterWorktreeChange(repository, result.repository)
     await this._selectRepository(result.repository)
     await this._refreshWorktrees(result.repository)
+  }
+
+  /**
+   * After switching or moving a worktree, the pane that showed `source` shows
+   * `result` in the same tab, unless `result` is a repository that already has
+   * a tab (selecting it then focuses or shows that tab, and `source` keeps its
+   * own). Same id: nothing to do.
+   */
+  private replaceTabAfterWorktreeChange(
+    source: Repository,
+    result: Repository
+  ) {
+    if (
+      tabIdForRepository(this.workspace, result.id) === null &&
+      tabIdForRepository(this.workspace, source.id) !== null
+    ) {
+      this.applyWorkspace(
+        replaceRepository(this.workspace, source.id, result.id)
+      )
+    }
   }
 
   public _setWorktreeDropdownWidth(width: number): Promise<void> {
@@ -11919,7 +12437,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       }
 
       if (repository instanceof CloningRepository) {
-        this._removeCloningRepository(repository)
+        await this._removeCloningRepository(repository)
       } else {
         await this.repositoriesStore.removeRepository(repository)
       }
@@ -11958,6 +12476,17 @@ export class AppStore extends TypedBaseStore<IAppState> {
         ? {}
         : { account: { endpoint: assigned.endpoint, login: assigned.login } }
     )
+    // The clone takes over the missing repository's tab in place; the tab goes
+    // back to that repository (same path) when the clone ends.
+    if (
+      existing !== undefined &&
+      tabIdForRepository(this.workspace, existing.id) !== null
+    ) {
+      this.cloneTabPaths.set(repository.id, normalizePath(path))
+      this.applyWorkspace(
+        replaceRepository(this.workspace, existing.id, repository.id)
+      )
+    }
     await this._selectRepository(repository)
     const success = await promise
     this.cloningRepositoriesStore.takeCompletedAssignment(path)
