@@ -49,9 +49,9 @@ const DefaultTitle = 'Sign in'
 
 const browserSignInInfoContent = (
   <p>
-    Your browser will redirect you back to Desktop Plus once you've signed in.
-    If your browser asks for your permission to launch Desktop Plus, please
-    allow it.
+    Your browser will redirect you back to GitHub Desktop Pro Max once you've
+    signed in. If your browser asks for your permission to launch GitHub Desktop
+    Pro Max, please allow it.
   </p>
 )
 

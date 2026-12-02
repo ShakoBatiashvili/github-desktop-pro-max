@@ -1275,10 +1275,10 @@ export class App extends React.Component<IAppProps, IAppState> {
         repository instanceof Repository
           ? repository.alias ?? repository.name
           : repository.name
-      return `${repositoryTitle} - Desktop Plus`
+      return `${repositoryTitle} - GitHub Desktop Pro Max`
     }
 
-    return 'Desktop Plus'
+    return 'GitHub Desktop Pro Max'
   }
 
   private updateWindowTitle() {

@@ -34,7 +34,7 @@ interface ILegacyRepository {
   readonly apiType?: RepoType
 }
 
-describe('Desktop Plus account migration', () => {
+describe('GitHub Desktop Pro Max account migration', () => {
   let db: TestRepositoriesDatabase
   let store: RepositoriesStore
 
@@ -224,7 +224,7 @@ describe('Desktop Plus account migration', () => {
   })
 })
 
-describe('Desktop Plus account id migration', () => {
+describe('GitHub Desktop Pro Max account id migration', () => {
   const bitbucket = (login: string, id = 0) => ({
     login,
     endpoint: BitbucketCloudAPIEndpoint,

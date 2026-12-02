@@ -28,7 +28,10 @@ export class ConfirmRestart extends React.Component<IConfirmRestartProps> {
         type="warning"
       >
         <DialogContent>
-          <p>Restart Desktop Plus to apply the title bar settings change?</p>
+          <p>
+            Restart GitHub Desktop Pro Max to apply the title bar settings
+            change?
+          </p>
         </DialogContent>
         {this.renderFooter()}
       </Dialog>

@@ -283,7 +283,12 @@ export class About extends React.Component<IAboutProps> {
         {this.renderUpdateErrors()}
         <DialogContent>
           <Row className="logo">
-            <img src={DesktopLogo} alt="Desktop Plus" width="64" height="64" />
+            <img
+              src={DesktopLogo}
+              alt="GitHub Desktop Pro Max"
+              width="64"
+              height="64"
+            />
           </Row>
           <h1 id={titleId}>About {name}</h1>
           <p className="no-padding">
@@ -308,7 +313,7 @@ export class About extends React.Component<IAboutProps> {
             </p>
             <p className="terms-and-license">
               <LinkButton uri="https://gh.io/copilot-for-desktop-transparency">
-                Responsible use of Copilot in Desktop Plus
+                Responsible use of Copilot in GitHub Desktop Pro Max
               </LinkButton>
             </p>
           </div>

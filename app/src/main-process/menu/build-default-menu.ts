@@ -75,10 +75,10 @@ export function buildDefaultMenuTemplate({
 
   if (__DARWIN__) {
     template.push({
-      label: 'Desktop Plus',
+      label: 'GitHub Desktop Pro Max',
       submenu: [
         {
-          label: 'About Desktop Plus',
+          label: 'About GitHub Desktop Pro Max',
           click: emit('show-about'),
           id: 'about',
         },
@@ -590,7 +590,7 @@ export function buildDefaultMenuTemplate({
     click() {
       shell
         .openExternal(
-          'https://github.com/desktop-plus/desktop-plus/issues/new/choose'
+          'https://github.com/ShakoBatiashvili/github-desktop-pro-max/issues/new/choose'
         )
         .catch(err => log.error('Failed opening issue creation page', err))
     },
@@ -653,7 +653,7 @@ export function buildDefaultMenuTemplate({
         ...helpItems,
         separator,
         {
-          label: '&About Desktop Plus',
+          label: '&About GitHub Desktop Pro Max',
           click: emit('show-about'),
           id: 'about',
         },

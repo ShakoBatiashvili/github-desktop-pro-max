@@ -594,13 +594,13 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
     if ((__DARWIN__ || __LINUX__) && isKeyChainError(e)) {
       this.emitError(
         new Error(
-          `Desktop Plus was unable to store the account token in the keychain. Please check you have unlocked access to the 'login' keychain.`
+          `GitHub Desktop Pro Max was unable to store the account token in the keychain. Please check you have unlocked access to the 'login' keychain.`
         )
       )
     } else if (__LINUX__ && isMissingSecretServiceError(e)) {
       this.emitError(
         new Error(
-          `Desktop Plus was unable to store the account token because no keyring service is running. Please install and start a Secret Service provider (such as gnome-keyring) and try again.`
+          `GitHub Desktop Pro Max was unable to store the account token because no keyring service is running. Please install and start a Secret Service provider (such as gnome-keyring) and try again.`
         )
       )
     } else {

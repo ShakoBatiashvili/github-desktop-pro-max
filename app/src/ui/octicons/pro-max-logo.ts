@@ -4,7 +4,7 @@ import { OcticonSymbolVariant } from '.'
  * The app logo glyph (git-branch with a plus sign) knocked out of a solid
  * squircle, mirroring the shape of the application icon.
  */
-export const desktopPlusLogo: OcticonSymbolVariant = {
+export const proMaxLogo: OcticonSymbolVariant = {
   w: 24,
   h: 24,
   p: [

@@ -21,7 +21,7 @@ const CustomIntegrationValue = 'other'
 const SystemDefaultProgramValue = 'system-default-program'
 
 const BranchPresetScriptDocumentationUrl =
-  'https://github.com/desktop-plus/desktop-plus/blob/main/docs/branch-name-presets.md'
+  'https://github.com/ShakoBatiashvili/github-desktop-pro-max/blob/HEAD/docs/branch-name-presets.md'
 
 interface IIntegrationsPreferencesProps {
   readonly availableEditors: ReadonlyArray<string>

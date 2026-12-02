@@ -349,7 +349,7 @@ export function showTestUI(
   function showTestNoExternalEditor() {
     dispatcher.postError(
       new ExternalEditorError(
-        `No suitable editors installed for Desktop Plus to launch. Install ${suggestedExternalEditor.name} for your platform and restart Desktop Plus to try again.`,
+        `No suitable editors installed for GitHub Desktop Pro Max to launch. Install ${suggestedExternalEditor.name} for your platform and restart GitHub Desktop Pro Max to try again.`,
         { suggestDefaultEditor: true }
       )
     )

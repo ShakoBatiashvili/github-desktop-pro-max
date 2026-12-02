@@ -94,7 +94,7 @@ export class Advanced extends React.Component<
   private reportDesktopUsageLabel() {
     return (
       <span>
-        Help Desktop Plus improve by submitting{' '}
+        Help GitHub Desktop Pro Max improve by submitting{' '}
         <LinkButton uri={SamplesURL}>usage stats</LinkButton>
       </span>
     )

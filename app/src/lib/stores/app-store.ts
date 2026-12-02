@@ -10643,7 +10643,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
         if (match === null) {
           this.emitError(
             new ExternalEditorError(
-              `No suitable editors installed for Desktop Plus to launch. Install ${suggestedExternalEditor.name} for your platform and restart Desktop Plus to try again.`,
+              `No suitable editors installed for GitHub Desktop Pro Max to launch. Install ${suggestedExternalEditor.name} for your platform and restart GitHub Desktop Pro Max to try again.`,
               { suggestDefaultEditor: true }
             )
           )
@@ -10675,7 +10675,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     if (!isSafeFileExtension(Path.extname(fullPath))) {
       this.emitError(
         new Error(
-          `Desktop Plus will not open ${fullPath} in the system default program because doing so could execute it.`
+          `GitHub Desktop Pro Max will not open ${fullPath} in the system default program because doing so could execute it.`
         )
       )
       return
@@ -10752,7 +10752,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       if (match === null) {
         this.emitError(
           new ExternalEditorError(
-            `No suitable editors installed for Desktop Plus to launch. Install ${suggestedExternalEditor.name} for your platform and restart Desktop Plus to try again.`,
+            `No suitable editors installed for GitHub Desktop Pro Max to launch. Install ${suggestedExternalEditor.name} for your platform and restart GitHub Desktop Pro Max to try again.`,
             { suggestDefaultEditor: true }
           )
         )

@@ -188,7 +188,7 @@ describe('CopilotStore session credential wiring', () => {
         },
       },
     })
-    // Desktop Plus keeps Copilot state under the userData path.
+    // GitHub Desktop Pro Max keeps Copilot state under the userData path.
     mock.module('../../../src/ui/main-process-proxy', {
       namedExports: { ...mainProcessProxy, getPath: async () => tmpdir() },
     })
