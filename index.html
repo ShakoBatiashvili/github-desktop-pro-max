@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GitHub Desktop Pro Max: repository tabs and split panes (unofficial fork, in development)</title>
-<meta name="description" content="An unofficial fork of GitHub Desktop for macOS on Apple Silicon, in development. It is planned to add repository tabs, one to three resizable split panes and multiple windows. No download: build it from source.">
+<title>GitHub Desktop Pro Max: unofficial fork, in development</title>
+<meta name="description" content="An unofficial fork of GitHub Desktop for macOS on Apple Silicon, in development. It is planned to add repository tabs, one to three resizable split panes and multiple windows; none of these is built yet. No download: build it from source.">
 <link rel="canonical" href="https://shakobatiashvili.github.io/github-desktop-pro-max/">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#F5F6FC">
@@ -12,16 +12,16 @@
 <meta name="referrer" content="no-referrer">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="GitHub Desktop Pro Max">
-<meta property="og:title" content="GitHub Desktop Pro Max: several repositories, one window">
-<meta property="og:description" content="An unofficial fork of GitHub Desktop, in development, planned to add repository tabs, one to three split panes and multiple windows. macOS on Apple Silicon, build from source.">
+<meta property="og:title" content="GitHub Desktop Pro Max: unofficial fork, in development">
+<meta property="og:description" content="An unofficial fork of GitHub Desktop, planned to add repository tabs, one to three split panes and multiple windows (not built yet). macOS on Apple Silicon, build from source.">
 <meta property="og:url" content="https://shakobatiashvili.github.io/github-desktop-pro-max/">
 <meta property="og:image" content="https://shakobatiashvili.github.io/github-desktop-pro-max/assets/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="The Pro Max icon, three overlapping panes, next to the words: Several repositories, one window. Unofficial fork, in development.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="GitHub Desktop Pro Max: several repositories, one window">
-<meta name="twitter:description" content="An unofficial fork of GitHub Desktop, in development, planned to add repository tabs and split panes. Build from source.">
+<meta name="twitter:title" content="GitHub Desktop Pro Max: unofficial fork, in development">
+<meta name="twitter:description" content="An unofficial fork of GitHub Desktop, planned to add repository tabs and split panes (not built yet). Build from source.">
 <meta name="twitter:image" content="https://shakobatiashvili.github.io/github-desktop-pro-max/assets/og.png">
 <meta name="twitter:image:alt" content="The Pro Max icon, three overlapping panes, next to the words: Several repositories, one window.">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
@@ -81,7 +81,7 @@
         <svg class="icon icon-sun" aria-hidden="true"><use href="#g-sun"/></svg>
         <svg class="icon icon-moon" aria-hidden="true"><use href="#g-moon"/></svg>
       </button>
-      <a class="btn btn-quiet btn-sm" href="https://github.com/ShakoBatiashvili/github-desktop-pro-max">
+      <a class="btn btn-quiet btn-sm" href="https://github.com/ShakoBatiashvili/github-desktop-pro-max" rel="noopener noreferrer">
         <svg class="icon" aria-hidden="true"><use href="#g-code"/></svg><span>Source</span>
       </a>
     </div>
@@ -95,12 +95,12 @@
       <div class="hero-copy">
         <p class="chip chip-status"><span class="chip-dot" aria-hidden="true"></span>In development - unofficial fork</p>
         <h1 id="hero-title">Several repositories, one window.</h1>
-        <p class="lead">A personal fork of GitHub Desktop, being built to add repository tabs, one to three resizable split panes and multiple windows, so the repositories you work in can sit side by side. For macOS on Apple Silicon.</p>
+        <p class="lead">A personal fork of GitHub Desktop for macOS on Apple Silicon. It is planned to add repository tabs, one to three resizable split panes and multiple windows, so the repositories you work in can sit side by side.</p>
         <div class="cta-row">
           <a class="btn btn-primary" href="#demo">Try the demo</a>
           <a class="btn btn-secondary" href="#build">Build from source</a>
         </div>
-        <p class="hero-note">Nothing to install yet: tabs and split panes are planned, not built. The <a href="#roadmap">roadmap</a> shows where things stand.</p>
+        <p class="hero-note">Nothing to install yet: tabs, split panes and windows are planned, not built yet. The <a href="#roadmap">roadmap</a> shows where things stand.</p>
       </div>
       <div class="hero-art" aria-hidden="true">
         <div class="art-window">
@@ -150,7 +150,7 @@
           <p>Open a repository in another window, or move a tab to a new one. Desktop Plus's multi-window code is already merged; working with tabs across windows is the Phase 3 work.</p>
         </li>
         <li class="feature">
-          <div class="feature-top"><svg class="glyph" aria-hidden="true"><use href="#g-merge"/></svg><p class="feature-status"><span class="status status-done"><svg class="icon" aria-hidden="true"><use href="#g-check"/></svg>Done</span><span class="phase">Phase 0</span></p></div>
+          <div class="feature-top"><svg class="glyph" aria-hidden="true"><use href="#g-merge"/></svg><p class="feature-status"><span class="status status-done"><svg class="icon" aria-hidden="true"><use href="#g-check"/></svg>Done</span><span class="phase">Base</span></p></div>
           <h3>Desktop Plus features included</h3>
           <p>Desktop Plus, another fork of GitHub Desktop, is merged in as the base, with additions such as sign-in to several Git hosts and a commit graph.</p>
           <p class="checked"><strong>Not yet:</strong> its features have not been tested one by one in this fork.</p>
@@ -169,9 +169,9 @@
         </li>
         <li class="feature">
           <div class="feature-top"><svg class="glyph" aria-hidden="true"><use href="#g-noupload"/></svg><p class="feature-status"><span class="status status-done"><svg class="icon" aria-hidden="true"><use href="#g-check"/></svg>Done</span><span class="phase">Phase 1</span></p></div>
-          <h3>Nothing uploaded, no auto-update</h3>
-          <p>Auto-update, the update feed and usage-data upload are removed; you update by pulling and rebuilding. Usage statistics are still kept locally, and nothing is sent.</p>
-          <p class="checked"><strong>Checked:</strong> network logs of the test launches show no request to the update service.</p>
+          <h3>No usage upload, no auto-update</h3>
+          <p>Auto-update, the update feed and usage-data upload are removed; you update by pulling and rebuilding. Usage statistics are still kept locally, and no usage data or update check is sent.</p>
+          <p class="checked"><strong>Checked:</strong> network logs of the test launches show requests only to github.com and its avatar host, none to the usage or update services.</p>
         </li>
       </ul>
     </div>
@@ -185,7 +185,7 @@
           <h2 id="demo-title">Try the layout</h2>
           <p class="lead">A hand-built HTML model of the planned workspace, so you can try the idea before the app has it. The repositories are made up.</p>
         </div>
-        <ul class="howto">
+        <ul class="howto js-only">
           <li>Click a tab to show it in the focused pane.</li>
           <li><span data-mod-click>&#8984;-click</span> a tab, or press Split right, to open it in a new pane beside the focused one. Up to three.</li>
           <li>Drag a divider, or focus it and press the arrow keys. Panes keep a minimum width: 168&nbsp;px here, 480&nbsp;px planned for the app.</li>
@@ -260,7 +260,7 @@
     <div class="container">
       <div class="section-head">
         <h2 id="roadmap-title">Where it stands</h2>
-        <p class="lead">Status on 2 December 2026, from the project's <a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max/blob/HEAD/docs/pro-max/PROGRESS.md">progress log</a>. The base is in place: Desktop Plus merged onto GitHub Desktop 3.7.1.</p>
+        <p class="lead">Status on 2 December 2026, from the project's <a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max/blob/HEAD/docs/pro-max/PROGRESS.md" rel="noopener noreferrer">progress log</a>. The base is in place: Desktop Plus merged onto GitHub Desktop 3.7.1.</p>
       </div>
       <ol class="roadmap">
         <li class="phase-step is-done">
@@ -268,7 +268,7 @@
           <p class="phase-num">Phase 1</p>
           <h3>Identity and isolation</h3>
           <p class="phase-state"><span class="status status-done">Done</span></p>
-          <p>Own name, URL schemes, keychain names, OAuth App and icon; no auto-update; a read-only repository import. The coexistence checks passed in the first isolated test launches, except one that was skipped because GitHub Desktop was running.</p>
+          <p>Own name, URL schemes, keychain names and icon, plus support for your own OAuth App; no auto-update; a read-only repository import. The coexistence checks passed in the first isolated test launches, except one that was skipped because GitHub Desktop was running.</p>
         </li>
         <li class="phase-step is-next">
           <span class="phase-node" aria-hidden="true">2</span>
@@ -321,7 +321,7 @@ cd github-desktop-pro-max</code></pre><button class="copy js-only" type="button"
           </li>
           <li>
             <h3>Optional: your own sign-in app</h3>
-            <p>GitHub sign-in uses an OAuth App that you register yourself on GitHub. Copy <code>.env.example</code> to <code>.env.local</code>, which git ignores, and put your app's client ID and secret there. The <a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max#signing-in-to-github-own-oauth-app">README</a> lists the settings. Without it the app still builds, and personal access token sign-in is still offered. No sign-in of either kind has been tried yet.</p>
+            <p>GitHub sign-in uses an OAuth App that you register yourself on GitHub. Copy <code>.env.example</code> to <code>.env.local</code>, which git ignores, and put your app's client ID and secret there. The <a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max#signing-in-to-github-own-oauth-app" rel="noopener noreferrer">README</a> lists the settings. Without it the app still builds, and personal access token sign-in is still offered. No sign-in of either kind has been tried yet.</p>
           </li>
           <li>
             <h3>Check and build</h3>
@@ -331,7 +331,7 @@ npm run build:prod</code></pre><button class="copy js-only" type="button" aria-l
           </li>
           <li>
             <h3>Read before you launch</h3>
-            <p>So far the app has only been started in isolated, unpackaged test launches; the packaged app has never been launched or installed. The README's <a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max#build-and-run-on-macos">Build and run</a> section explains how to start it safely.</p>
+            <p>So far the app has only been started in isolated, unpackaged test launches; the packaged app has never been launched or installed. The README's <a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max#build-and-run-on-macos" rel="noopener noreferrer">Build and run</a> section explains how to start it safely.</p>
           </li>
         </ol>
       </div>
@@ -348,7 +348,7 @@ npm run build:prod</code></pre><button class="copy js-only" type="button" aria-l
           <h3>Why there is no download</h3>
           <p>A build carries the OAuth client secret of whoever built it, written into its JavaScript, so sharing a build would share that secret. Builds are also only ad-hoc signed, not notarised by Apple. So each build stays on the Mac that made it.</p>
         </div>
-        <a class="btn btn-secondary btn-block" href="https://github.com/ShakoBatiashvili/github-desktop-pro-max"><svg class="icon" aria-hidden="true"><use href="#g-code"/></svg>Open the repository</a>
+        <a class="btn btn-secondary btn-block" href="https://github.com/ShakoBatiashvili/github-desktop-pro-max" rel="noopener noreferrer"><svg class="icon" aria-hidden="true"><use href="#g-code"/></svg>Open the repository</a>
       </aside>
     </div>
     <p class="sr-only" role="status" aria-live="polite" data-copy-status></p>
@@ -376,7 +376,7 @@ npm run build:prod</code></pre><button class="copy js-only" type="button" aria-l
         </details>
         <details>
           <summary>Does it work yet?</summary>
-          <p>The fork builds and starts in isolated test launches. Tabs, split panes and multiple windows are planned and not built, so the demo on this page is a mock of the plan.</p>
+          <p>The fork builds and starts in isolated test launches. Tabs, split panes and multiple windows are planned, not built yet, so the demo on this page is a mock of the plan.</p>
         </details>
         <details>
           <summary>What licence is it under?</summary>
@@ -399,15 +399,15 @@ npm run build:prod</code></pre><button class="copy js-only" type="button" aria-l
     </div>
     <nav class="footer-links" aria-label="Project">
       <ul>
-        <li><a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max">Repository</a></li>
-        <li><a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max#readme">README</a></li>
-        <li><a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max/blob/HEAD/docs/pro-max/PROGRESS.md">Progress log</a></li>
-        <li><a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max/blob/HEAD/LICENSE">Licence (MIT)</a></li>
-        <li><a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max/blob/HEAD/NOTICE.md">Notice</a></li>
+        <li><a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max" rel="noopener noreferrer">Repository</a></li>
+        <li><a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max#readme" rel="noopener noreferrer">README</a></li>
+        <li><a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max/blob/HEAD/docs/pro-max/PROGRESS.md" rel="noopener noreferrer">Progress log</a></li>
+        <li><a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max/blob/HEAD/LICENSE" rel="noopener noreferrer">Licence (MIT)</a></li>
+        <li><a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max/blob/HEAD/NOTICE.md" rel="noopener noreferrer">Notice</a></li>
       </ul>
     </nav>
     <div class="footer-legal">
-      <p>Unofficial, and not affiliated with or endorsed by GitHub. Based on <a href="https://github.com/desktop/desktop">GitHub Desktop</a> (MIT, GitHub, Inc.) and <a href="https://github.com/desktop-plus/desktop-plus">Desktop Plus</a> (MIT). This project is MIT licensed. "GitHub" and "GitHub Desktop" are trademarks of GitHub, Inc.</p>
+      <p>Unofficial, and not affiliated with or endorsed by GitHub. Based on <a href="https://github.com/desktop/desktop" rel="noopener noreferrer">GitHub Desktop</a> (MIT, GitHub, Inc.) and <a href="https://github.com/desktop-plus/desktop-plus" rel="noopener noreferrer">Desktop Plus</a> (MIT). This project is MIT licensed. "GitHub" and "GitHub Desktop" are trademarks of GitHub, Inc.</p>
       <p>This site sets no cookies and loads nothing from other servers.</p>
     </div>
   </div>
