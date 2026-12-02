@@ -8,7 +8,8 @@ import * as Path from 'path'
 //
 // - A VISIBLE repository (shown in a pane) gets a recursive watcher over its
 //   working tree. Every accepted event restarts a debounce, and when it fires
-//   `refreshFull` runs.
+//   `refreshFull` runs (at the latest MaxDebounceWaitMs after the first event
+//   that no refresh has served yet, however often events keep arriving).
 // - A BACKGROUND repository (a tab that is not shown) is polled for a badge
 //   (changed files, ahead, behind) about once a minute.
 //
@@ -17,9 +18,29 @@ import * as Path from 'path'
 // against the last list of the other kind, so the other order briefly sees
 // the repository in neither list and tears it down; it is then added as a
 // brand-new visible repository, which works but skips the catch-up refresh.
+//
+// Rules for the dependencies:
+// - `refreshFull` and `readBadge` must always settle (resolve or reject). The
+//   refresher never runs two `refreshFull` for one repository, so one that
+//   hangs forever disables live refresh for that repository id for the whole
+//   life of the refresher, and a hung `readBadge` stops that badge polling.
+// - A dependency must not call back into `setVisible` or `setBackground`
+//   synchronously from inside one of its own calls (for example `watch` or
+//   `refreshFull` calling `setVisible` before it returns): a call reconciles
+//   the whole state and is not re-entrant. Calling later, from a callback or a
+//   promise, is fine.
 
 /** How long events must be quiet before a visible repository is refreshed. */
 export const WatchDebounceMs = 600
+
+/**
+ * Every accepted event restarts the debounce, so a file that is written more
+ * often than WatchDebounceMs (a dev-server log inside the working tree, say)
+ * would postpone the refresh for ever. When events keep arriving, the refresh
+ * is therefore started at most this long after the FIRST event that no refresh
+ * has served yet: whichever of the two timers comes first wins.
+ */
+export const MaxDebounceWaitMs = 5000
 
 /** How often a background repository's badge is read. */
 export const BackgroundPollMs = 60_000
@@ -53,8 +74,12 @@ const BackgroundStaggerMs = 500
  * - An entry without a `/` is a directory or file name. A path is ignored when
  *   any of its segments equals it, but only outside of `.git`.
  * - An entry with a `/` is matched from a `.git` segment on: `.git/objects`
- *   ignores everything under a repository's `.git/objects` (also a nested one,
- *   for a submodule).
+ *   ignores everything under a `.git/objects` directory, also one that is
+ *   below the root (a nested repository's own `.git`). It does NOT match a
+ *   submodule's objects in the superproject, which modern git keeps in
+ *   `.git/modules/<name>/objects`: such events are accepted. (When the
+ *   submodule's own `.git` is a file, the adapter reports its gitdir under
+ *   `<root>/.git`, so its `objects` directory is ignored like any other.)
  *
  * Everything else under `.git` is accepted (HEAD, index, refs, packed-refs, the
  * merge and rebase state), so a branch that happens to be called `build` or
@@ -181,9 +206,15 @@ interface ITracked {
   handle: IWatchHandle | null
   watchFailed: boolean
   debounceTimer: unknown | null
+  /** Started by the first event no refresh has served yet. */
+  maxWaitTimer: unknown | null
   fallbackTimer: unknown | null
   suppressTimer: unknown | null
-  /** True from the start of our refresh until SelfEventSuppressionMs after. */
+  /**
+   * True from the start of a refresh of this repository until
+   * SelfEventSuppressionMs after it settles, also when the refresh was started
+   * by an earlier entry of the same repository (see startVisible).
+   */
   suppressing: boolean
   /** An event came in during a refresh, so one more refresh is owed. */
   dirty: boolean
@@ -204,6 +235,7 @@ const newTracked = (
   handle: null,
   watchFailed: false,
   debounceTimer: null,
+  maxWaitTimer: null,
   fallbackTimer: null,
   suppressTimer: null,
   suppressing: false,
@@ -350,6 +382,7 @@ export class RepositoryLiveRefresher {
 
     this.closeHandle(entry)
     this.clearTimer(entry, 'debounceTimer', this.stopTimeout)
+    this.clearTimer(entry, 'maxWaitTimer', this.stopTimeout)
     this.clearTimer(entry, 'suppressTimer', this.stopTimeout)
     this.clearTimer(entry, 'firstPollTimer', this.stopTimeout)
     this.clearTimer(entry, 'fallbackTimer', this.stopInterval)
@@ -360,6 +393,7 @@ export class RepositoryLiveRefresher {
     entry: ITracked,
     key:
       | 'debounceTimer'
+      | 'maxWaitTimer'
       | 'suppressTimer'
       | 'firstPollTimer'
       | 'fallbackTimer'
@@ -407,6 +441,10 @@ export class RepositoryLiveRefresher {
 
   private startVisible(repository: ILiveRefresherRepository): ITracked {
     const entry = newTracked(repository, 'visible')
+    // A refresh that an earlier entry of this repository started is still
+    // running: its window (and the tail after it settles, see
+    // onRefreshSettled) covers the new entry too.
+    entry.suppressing = this.refreshing.has(repository.id)
     this.tracked.set(repository.id, entry)
 
     try {
@@ -468,19 +506,39 @@ export class RepositoryLiveRefresher {
       }
     }
 
+    // Every event restarts the quiet-period debounce...
     this.clearTimer(entry, 'debounceTimer', this.stopTimeout)
     entry.debounceTimer = this.startTimeout(() => {
       entry.debounceTimer = null
-      if (!entry.alive) {
-        return
-      }
-      if (this.refreshing.has(entry.repository.id)) {
-        entry.dirty = true
-      } else {
-        entry.dirty = false
-        this.refresh(entry)
-      }
+      this.onQuiet(entry)
     }, WatchDebounceMs)
+
+    // ...but the first one that no refresh has served yet also starts a timer
+    // that is NOT restarted, so a steady stream of events cannot starve the
+    // refresh for ever.
+    if (entry.maxWaitTimer === null) {
+      entry.maxWaitTimer = this.startTimeout(() => {
+        entry.maxWaitTimer = null
+        this.onQuiet(entry)
+      }, MaxDebounceWaitMs)
+    }
+  }
+
+  /** The debounce or the max-wait timer fired: refresh, or owe one. */
+  private onQuiet(entry: ITracked) {
+    // This refresh serves every event so far: both timers are done.
+    this.clearTimer(entry, 'debounceTimer', this.stopTimeout)
+    this.clearTimer(entry, 'maxWaitTimer', this.stopTimeout)
+
+    if (!entry.alive) {
+      return
+    }
+    if (this.refreshing.has(entry.repository.id)) {
+      entry.dirty = true
+    } else {
+      entry.dirty = false
+      this.refresh(entry)
+    }
   }
 
   /**
@@ -522,7 +580,10 @@ export class RepositoryLiveRefresher {
 
     this.refreshing.add(id)
     entry.suppressing = true
+    // The tail of an earlier refresh must not end this one's window early.
     this.clearTimer(entry, 'suppressTimer', this.stopTimeout)
+    // Every event so far is served by this refresh.
+    this.clearTimer(entry, 'maxWaitTimer', this.stopTimeout)
 
     let result: Promise<void>
     try {
@@ -543,17 +604,22 @@ export class RepositoryLiveRefresher {
     const id = entry.repository.id
     this.refreshing.delete(id)
 
-    if (entry.alive) {
-      // Keep ignoring our own index writes a little longer.
-      entry.suppressTimer = this.startTimeout(() => {
-        entry.suppressTimer = null
-        entry.suppressing = false
-      }, SelfEventSuppressionMs)
+    // The repository may have been torn down and re-added while this refresh
+    // was running. The window belongs to the repository, not to the entry that
+    // started the refresh, so the tail starts on the current entry.
+    const current = this.tracked.get(id)
+    if (current === undefined || current.mode !== 'visible') {
+      return
     }
 
-    // The repository may have been re-added while the old refresh was running.
-    const current = this.tracked.get(id)
-    if (current === undefined || current.mode !== 'visible' || !current.dirty) {
+    // Keep ignoring our own index writes a little longer.
+    this.clearTimer(current, 'suppressTimer', this.stopTimeout)
+    current.suppressTimer = this.startTimeout(() => {
+      current.suppressTimer = null
+      current.suppressing = false
+    }, SelfEventSuppressionMs)
+
+    if (!current.dirty) {
       return
     }
 

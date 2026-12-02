@@ -12,6 +12,7 @@ import {
   ILiveRefresherDeps,
   IRepositoryBadge,
   IWatchHandle,
+  MaxDebounceWaitMs,
   RepositoryLiveRefresher,
   SelfEventSuppressionMs,
   VisibleFallbackPollMs,
@@ -57,6 +58,11 @@ class FakeClock {
 
   public pendingCount() {
     return this.timers.size
+  }
+
+  /** The virtual time, in ms since the clock was made. */
+  public get time() {
+    return this.now
   }
 
   public advance(ms: number) {
@@ -157,6 +163,8 @@ class Harness {
   public readonly clock = new FakeClock()
   public readonly watcher = new FakeWatchService()
   public readonly refreshCalls: number[] = []
+  /** The virtual time of each refreshFull call. */
+  public readonly refreshTimes: number[] = []
   public readonly readCalls: number[] = []
   public readonly badges: Array<{ id: number; badge: IRepositoryBadge }> = []
   public readonly logs: Array<{ message: string; error?: unknown }> = []
@@ -170,7 +178,8 @@ class Harness {
   private readonly active = new Map<number, number>()
   private readonly peak = new Map<number, number>()
 
-  public constructor(options: { log?: boolean } = {}) {
+  /** `log: false` gives no log function, `'throws'` one that always throws. */
+  public constructor(options: { log?: boolean | 'throws' } = {}) {
     const deps: ILiveRefresherDeps = {
       watch: this.watcher.watch,
       refreshFull: id => this.refreshFull(id),
@@ -190,6 +199,9 @@ class Harness {
           ? undefined
           : (message, error) => {
               this.logs.push({ message, error })
+              if (options.log === 'throws') {
+                throw new Error('the logger broke')
+              }
             },
     }
     this.refresher = new RepositoryLiveRefresher(deps)
@@ -227,6 +239,7 @@ class Harness {
 
   private refreshFull(id: number): Promise<void> {
     this.refreshCalls.push(id)
+    this.refreshTimes.push(this.clock.time)
 
     const count = (this.active.get(id) ?? 0) + 1
     this.active.set(id, count)
@@ -296,6 +309,7 @@ const F = { id: 6, path: '/work/repo-f' }
 describe('timings', () => {
   it('match the spec and the controller rulings', () => {
     assert.strictEqual(WatchDebounceMs, 600)
+    assert.strictEqual(MaxDebounceWaitMs, 5000)
     assert.strictEqual(BackgroundPollMs, 60_000)
     assert.strictEqual(VisibleFallbackPollMs, 10_000)
     assert.strictEqual(SelfEventSuppressionMs, 500)
@@ -673,6 +687,73 @@ describe('RepositoryLiveRefresher', () => {
         assert.deepStrictEqual(h.refreshCalls, [1, 1])
       })
     })
+
+    it('keeps ignoring the index while a refresh that an earlier entry started is still running', async () => {
+      const h = new Harness()
+      h.refreshBehavior = 'manual'
+      h.refresher.setVisible([A])
+
+      h.emit(A, 'src/a.ts')
+      h.clock.advance(WatchDebounceMs)
+      await flush()
+      assert.deepStrictEqual(h.refreshCalls, [1])
+
+      // Torn down and added back while the refresh is in flight.
+      h.refresher.setVisible([])
+      h.refresher.setVisible([A])
+
+      // The refresh of the repository is still ours: its index writes are too.
+      h.emit(A, '.git/index')
+      h.emit(A, '.git/index.lock')
+      h.clock.advance(WatchDebounceMs * 2)
+      await flush()
+
+      h.settleRefresh()
+      await flush()
+      h.clock.advance(10_000)
+      await flush()
+      assert.deepStrictEqual(
+        h.refreshCalls,
+        [1],
+        'no refresh for our own writes'
+      )
+    })
+
+    it('keeps ignoring the index for 500ms after a refresh that an earlier entry started settles', async () => {
+      const h = new Harness()
+      h.refreshBehavior = 'manual'
+      h.refresher.setVisible([A])
+
+      h.emit(A, 'src/a.ts')
+      h.clock.advance(WatchDebounceMs)
+      await flush()
+      assert.deepStrictEqual(h.refreshCalls, [1])
+
+      h.refresher.setVisible([])
+      h.refresher.setVisible([A])
+
+      h.settleRefresh()
+      await flush()
+
+      // Inside the tail of the window, on the entry that exists now.
+      h.clock.advance(SelfEventSuppressionMs - 1)
+      h.emit(A, '.git/index')
+      h.emit(A, '.git/index.lock')
+      h.clock.advance(WatchDebounceMs + 1)
+      await flush()
+      assert.deepStrictEqual(h.refreshCalls, [1])
+
+      // After the tail the index is a real change again, and the tail left no
+      // timer behind.
+      h.emit(A, '.git/index')
+      h.clock.advance(WatchDebounceMs)
+      await flush()
+      assert.deepStrictEqual(h.refreshCalls, [1, 1])
+      h.settleRefresh()
+      await flush()
+      h.clock.advance(SelfEventSuppressionMs)
+      assert.strictEqual(h.clock.pendingCount(), 0)
+    })
   })
 
   // -------------------------------------------------------------------------
@@ -743,7 +824,7 @@ describe('RepositoryLiveRefresher', () => {
       assert.strictEqual(h.peakConcurrentRefreshes(A.id), 1)
     })
 
-    it('waits for the debounce when events are still arriving as a refresh settles', async () => {
+    it('an event during a refresh is refreshed by its own debounce when the refresh settles first', async () => {
       const h = new Harness()
       h.refreshBehavior = 'manual'
       h.refresher.setVisible([A])
@@ -754,7 +835,7 @@ describe('RepositoryLiveRefresher', () => {
       assert.deepStrictEqual(h.refreshCalls, [1])
 
       h.clock.advance(100)
-      h.emit(A, 'src/b.ts') // debounce due 600 ms later
+      h.emit(A, 'src/b.ts') // debounce due 600 ms later, nothing owed yet
       h.clock.advance(100)
       h.settleRefresh()
       await flush()
@@ -766,6 +847,79 @@ describe('RepositoryLiveRefresher', () => {
       h.clock.advance(1)
       await flush()
       assert.deepStrictEqual(h.refreshCalls, [1, 1])
+    })
+
+    it('waits for the debounce when a refresh is owed and events are still arriving as it settles', async () => {
+      const h = new Harness()
+      h.refreshBehavior = 'manual'
+      h.refresher.setVisible([A])
+
+      h.emit(A, 'src/a.ts')
+      h.clock.advance(WatchDebounceMs)
+      await flush()
+      assert.deepStrictEqual(h.refreshCalls, [1])
+
+      // A first event during the refresh: its debounce fires while the refresh
+      // still runs, so one more refresh is owed (dirty).
+      h.emit(A, 'src/b.ts')
+      h.clock.advance(WatchDebounceMs)
+      await flush()
+      assert.deepStrictEqual(h.refreshCalls, [1])
+
+      // More events, so a new debounce is pending when the refresh settles.
+      h.emit(A, 'src/c.ts')
+      h.clock.advance(100)
+      h.settleRefresh()
+      await flush()
+      assert.deepStrictEqual(
+        h.refreshCalls,
+        [1],
+        'no immediate refresh while events are still arriving'
+      )
+
+      // Exactly one refresh, after the debounce.
+      h.clock.advance(WatchDebounceMs - 101)
+      await flush()
+      assert.deepStrictEqual(h.refreshCalls, [1])
+      h.clock.advance(1)
+      await flush()
+      assert.deepStrictEqual(h.refreshCalls, [1, 1])
+
+      h.settleRefresh()
+      await flush()
+      h.clock.advance(10_000)
+      await flush()
+      assert.deepStrictEqual(h.refreshCalls, [1, 1])
+      assert.strictEqual(h.peakConcurrentRefreshes(A.id), 1)
+    })
+
+    it('the window of the first refresh does not end the window of the refresh that follows at once', async () => {
+      const h = new Harness()
+      h.refreshBehavior = 'manual'
+      h.refresher.setVisible([A])
+
+      h.emit(A, 'src/a.ts')
+      h.clock.advance(WatchDebounceMs)
+      await flush()
+      h.emit(A, 'src/b.ts')
+      h.clock.advance(WatchDebounceMs) // owed: dirty
+      h.settleRefresh() // #1 settles and #2 starts at once
+      await flush()
+      assert.deepStrictEqual(h.refreshCalls, [1, 1])
+
+      // #1's 500 ms tail would be over by now; #2 is still running.
+      h.clock.advance(SelfEventSuppressionMs + 50)
+      h.emit(A, '.git/index') // written by #2
+      h.clock.advance(WatchDebounceMs)
+      h.settleRefresh()
+      await flush()
+      h.clock.advance(10_000)
+      await flush()
+      assert.deepStrictEqual(
+        h.refreshCalls,
+        [1, 1],
+        "#2's own index write was suppressed"
+      )
     })
 
     it('refreshes different repositories independently', async () => {
@@ -803,6 +957,34 @@ describe('RepositoryLiveRefresher', () => {
       assert.strictEqual(h.peakConcurrentRefreshes(A.id), 1)
     })
 
+    it('the catch-up refresh of a background to visible move never overlaps a refresh in flight', async () => {
+      const h = new Harness()
+      h.refreshBehavior = 'manual'
+      h.refresher.setVisible([A])
+      h.refresher.setBackground([A])
+
+      h.emit(A, 'src/a.ts')
+      h.clock.advance(WatchDebounceMs)
+      await flush()
+      assert.deepStrictEqual(h.refreshCalls, [1], 'a refresh is in flight')
+
+      h.refresher.setVisible([]) // to the background
+      h.refresher.setVisible([A]) // and back: a catch-up refresh is owed
+      assert.deepStrictEqual(h.refreshCalls, [1], 'not started on top of it')
+      assert.strictEqual(h.peakConcurrentRefreshes(A.id), 1)
+
+      h.settleRefresh()
+      await flush()
+      assert.deepStrictEqual(h.refreshCalls, [1, 1], 'one catch-up refresh')
+      assert.strictEqual(h.peakConcurrentRefreshes(A.id), 1)
+
+      h.settleRefresh()
+      await flush()
+      h.clock.advance(10_000)
+      await flush()
+      assert.deepStrictEqual(h.refreshCalls, [1, 1])
+    })
+
     it('starts nothing when a refresh settles after its repository was removed', async () => {
       const h = new Harness()
       h.refreshBehavior = 'manual'
@@ -821,6 +1003,131 @@ describe('RepositoryLiveRefresher', () => {
       h.clock.advance(60_000)
       await flush()
       assert.deepStrictEqual(h.refreshCalls, [1])
+    })
+  })
+
+  // -------------------------------------------------------------------------
+  // Starvation
+  // -------------------------------------------------------------------------
+
+  describe('the max-wait guard', () => {
+    it('refreshes about every 5 seconds while a file in the tree is written every 500ms', async () => {
+      const h = new Harness()
+      h.refresher.setVisible([A])
+
+      // A dev-server log: more often than the 600 ms debounce, for 20 s.
+      for (let i = 0; i < 40; i++) {
+        h.emit(A, 'logs/dev-server.log')
+        h.clock.advance(500)
+        await flush()
+      }
+
+      // From the first event that no refresh had served, not from the last.
+      assert.deepStrictEqual(h.refreshTimes, [
+        MaxDebounceWaitMs,
+        2 * MaxDebounceWaitMs,
+        3 * MaxDebounceWaitMs,
+        4 * MaxDebounceWaitMs,
+      ])
+      assert.strictEqual(h.peakConcurrentRefreshes(A.id), 1)
+
+      // When the writes stop nothing more runs, and no timer is left behind.
+      h.clock.advance(SelfEventSuppressionMs)
+      assert.strictEqual(h.clock.pendingCount(), 0)
+      h.clock.advance(60_000)
+      await flush()
+      assert.strictEqual(h.refreshCalls.length, 4)
+    })
+
+    it('does not refresh before the max wait while events keep restarting the debounce', async () => {
+      const h = new Harness()
+      h.refresher.setVisible([A])
+
+      for (let i = 0; i < 9; i++) {
+        h.emit(A, 'logs/dev-server.log')
+        h.clock.advance(500)
+        await flush()
+      }
+      h.emit(A, 'logs/dev-server.log') // t = 4500
+      h.clock.advance(499) // t = 4999
+      await flush()
+      assert.deepStrictEqual(h.refreshCalls, [])
+
+      h.clock.advance(1)
+      await flush()
+      assert.deepStrictEqual(h.refreshTimes, [MaxDebounceWaitMs])
+    })
+
+    it('still gives a single burst exactly one refresh after 600ms and leaves no timer', async () => {
+      const h = new Harness()
+      h.refresher.setVisible([A])
+
+      for (let i = 0; i < 5; i++) {
+        h.emit(A, `src/file-${i}.ts`)
+      }
+      h.clock.advance(WatchDebounceMs - 1)
+      await flush()
+      assert.deepStrictEqual(h.refreshCalls, [])
+
+      h.clock.advance(1)
+      await flush()
+      assert.deepStrictEqual(h.refreshTimes, [WatchDebounceMs])
+
+      // The max-wait timer of the burst was cleared with its debounce.
+      h.clock.advance(SelfEventSuppressionMs)
+      assert.strictEqual(h.clock.pendingCount(), 0)
+      h.clock.advance(60_000)
+      await flush()
+      assert.deepStrictEqual(h.refreshCalls, [1])
+    })
+
+    it('follows a running refresh at once when the events kept coming for the max wait', async () => {
+      const h = new Harness()
+      h.refreshBehavior = 'manual'
+      h.refresher.setVisible([A])
+
+      h.emit(A, 'src/a.ts')
+      h.clock.advance(WatchDebounceMs)
+      await flush()
+      assert.deepStrictEqual(h.refreshCalls, [1], 'refresh #1 is running')
+
+      // Events every 500 ms for the whole max wait, all during refresh #1.
+      for (let i = 0; i < 10; i++) {
+        h.emit(A, 'logs/dev-server.log')
+        h.clock.advance(500)
+        await flush()
+      }
+      assert.deepStrictEqual(h.refreshCalls, [1], 'never two at once')
+
+      // The max wait passed during the refresh, so one more is owed: it starts
+      // as soon as #1 settles, without waiting for a quiet moment.
+      h.settleRefresh()
+      await flush()
+      assert.deepStrictEqual(h.refreshCalls, [1, 1])
+      assert.strictEqual(h.peakConcurrentRefreshes(A.id), 1)
+    })
+
+    it('is cleared by teardown and by dispose', async () => {
+      const h = new Harness()
+      h.refresher.setVisible([A, B])
+
+      h.emit(A, 'src/a.ts')
+      h.emit(B, 'src/b.ts')
+      assert.strictEqual(
+        h.clock.pendingCount(),
+        4,
+        'a debounce and a max-wait timer for each repository'
+      )
+
+      h.refresher.setVisible([A]) // B is torn down
+      assert.strictEqual(h.clock.pendingCount(), 2)
+
+      h.refresher.dispose()
+      assert.strictEqual(h.clock.pendingCount(), 0)
+
+      h.clock.advance(2 * MaxDebounceWaitMs)
+      await flush()
+      assert.deepStrictEqual(h.refreshCalls, [])
     })
   })
 
@@ -883,6 +1190,30 @@ describe('RepositoryLiveRefresher', () => {
         h.clock.advance(WatchDebounceMs)
         await flush()
         assert.deepStrictEqual(h.refreshCalls, [1])
+      })
+    })
+
+    it('a log function that throws does not stall the schedule', async () => {
+      await withoutUnhandledRejections(async () => {
+        const h = new Harness({ log: 'throws' })
+        h.refreshBehavior = 'reject'
+        h.refresher.setVisible([A])
+
+        h.emit(A, 'src/a.ts')
+        h.clock.advance(WatchDebounceMs)
+        await flush()
+        await flush()
+        assert.deepStrictEqual(h.refreshCalls, [1])
+        assert.strictEqual(h.logs.length, 1, 'the failure was reported')
+
+        // The repository is not dead: the next change still refreshes.
+        h.refreshBehavior = 'auto'
+        h.clock.advance(SelfEventSuppressionMs + 1)
+        h.emit(A, 'src/b.ts')
+        h.clock.advance(WatchDebounceMs)
+        await flush()
+        await flush()
+        assert.deepStrictEqual(h.refreshCalls, [1, 1])
       })
     })
 
@@ -1112,6 +1443,24 @@ describe('RepositoryLiveRefresher', () => {
       const h = new Harness()
       h.refresher.setVisible([A, { id: A.id, path: A.path }])
       assert.strictEqual(h.watcher.watchers.length, 1)
+    })
+
+    it('a repeated id with two different paths is stable across identical calls', () => {
+      const h = new Harness()
+      const list = [A, { id: A.id, path: '/work/other-path' }]
+
+      // The first entry wins, and calling again with the same list changes
+      // nothing: the watcher is not restarted every time.
+      h.refresher.setVisible(list)
+      h.refresher.setVisible(list)
+      h.refresher.setVisible(list)
+      assert.strictEqual(h.watcher.watchers.length, 1)
+      assert.strictEqual(h.watcher.watchers[0].path, A.path)
+      assert.strictEqual(h.watcher.watchers[0].closeCount, 0)
+
+      h.refresher.setBackground([B, { id: B.id, path: '/work/other-path' }])
+      h.refresher.setBackground([B, { id: B.id, path: '/work/other-path' }])
+      assert.deepStrictEqual(h.readCalls, [2], 'one read, not one per call')
     })
 
     it('a repo moving from visible to background stops its watcher and starts polling', async () => {

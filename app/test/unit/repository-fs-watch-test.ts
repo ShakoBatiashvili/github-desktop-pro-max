@@ -210,7 +210,7 @@ describe('createFsWatch', () => {
   )
 
   it(
-    'stops reporting after close, and close can be called twice',
+    'one close stops both the root and the gitdir watcher, and close can then be called again',
     { skip, timeout: 20_000 },
     async () => {
       await withScenario(
@@ -219,11 +219,23 @@ describe('createFsWatch', () => {
           Fs.writeFileSync(Path.join(root, '.git'), 'gitdir: ../gitdir\n')
         },
         async ({ temp, root, changes, handle }) => {
-          handle.close()
+          // A single close() must stop everything (a second call must not be
+          // needed to finish the job).
           handle.close()
 
           Fs.writeFileSync(Path.join(root, 'file.txt'), 'x')
           Fs.writeFileSync(Path.join(temp, 'gitdir', 'index'), 'x')
+          await sleep(1_000)
+          assert.deepStrictEqual(
+            changes,
+            [],
+            'neither the root nor the gitdir reports after one close'
+          )
+
+          // Idempotent: closing again is harmless, and it stays quiet.
+          assert.doesNotThrow(() => handle.close())
+          Fs.writeFileSync(Path.join(root, 'file.txt'), 'y')
+          Fs.writeFileSync(Path.join(temp, 'gitdir', 'index'), 'y')
           await sleep(1_000)
           assert.deepStrictEqual(changes, [])
         }
