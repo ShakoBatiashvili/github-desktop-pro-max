@@ -44,12 +44,14 @@
 
 - [x] **Step 1:** Merge `plus/main` into `pro-max/main` (done: merge commit `6cba9e984`, no conflicts, tree equals Plus plus our docs, `.gitignore` and `.env.example`).
 - [ ] **Step 2:** `npm ci` completes (running at plan time).
-- [ ] **Step 3:** Run `npm run compile:dev` or the repo's TypeScript compile and lint script (read `package.json` scripts; do not run any script that builds an app bundle, packages, or starts Electron). Run `npm run test:unit`. Record pass/fail counts and the list of failing tests in `docs/pro-max/BASES.md` together with the SHAs of `upstream/development`, `plus/main` and our merge commit. Failures that are not ours are listed, not fixed.
+- [ ] **Step 3:** Allowed commands only: `npx tsc --noEmit -p app/tsconfig.json` and `npx tsc --noEmit -p script/tsconfig.json` (use the tsconfig names that exist), `npm run lint:src`, `npm run test:unit`. **Forbidden:** `compile:*` (webpack bundle), `build:*`, `start*`, `test:e2e*`, `package`. Record pass/fail counts and the list of failing tests in `docs/pro-max/BASES.md` together with the SHAs of `upstream/development`, `plus/main` and our merge commit. Failures that are not ours are listed, not fixed.
 - [ ] **Step 4:** Commit; `git push -u origin pro-max/main`; `gh repo edit ShakoBatiashvili/github-desktop-pro-max --default-branch pro-max/main`.
 
 ---
 
 ## Phase 1: Identity, isolation and de-Plus
+
+**Execution order: Tasks 1, 9, 2, 3, 4, 5, 6, 7, 8, 10, 11** (Task 9 deletes files that Task 2 would otherwise rename, so it goes first after the preflight).
 
 Phase 1 is test-first at project level: Task 1 writes a static preflight that fails on today's tree; Tasks 2-10 make it pass; Task 11 is the gate.
 
@@ -62,6 +64,7 @@ Phase 1 is test-first at project level: Task 1 writes a static preflight that fa
 **Interfaces:**
 - Produces: `findForbiddenStrings(files: ReadonlyArray<{path: string; content: string}>, rules: ReadonlyArray<IPreflightRule>, allowlist: ReadonlyArray<string>): ReadonlyArray<IPreflightHit>` where `IPreflightRule = {id: string; pattern: RegExp; description: string}` and `IPreflightHit = {rule: string; path: string; line: number}`.
 - Produces: `npm run preflight` script in root `package.json` running `ts-node -P script/tsconfig.json script/pro-max/preflight.ts`; it scans `git ls-files` (tracked files only, skipping binaries and lockfiles) and, if present, the built `Info.plist` files under `dist/`.
+- Produces: default allowlist (the only entries ever allowed, Task 11 may not add more): `docs/**`, `NOTICE.md`, `README.md`, `LICENSE*`, `script/pro-max/preflight-rules.ts`, `script/pro-max/preflight-allowlist.json`, `app/test/unit/pro-max/**`, `script/pro-max/fixtures/**`.
 - Produces: rules = the Global Constraints forbidden strings, plus: any `x-scheme-handler`/`CFBundleURLSchemes` other than the two allowed schemes, and any 20-40 character hex or `Ov23li`-style string assigned to a `devClientId*`/`devClientSecret*` variable.
 
 - [ ] **Step 1: Write failing tests** in `preflight-test.ts`: `reports a hit with rule id, path and 1-based line`, `ignores allowlisted paths (docs/, NOTICE.md, README.md, LICENSE)`, `matches x-github-client but not x-github-desktop-pro-max-client`, `flags a hardcoded client secret assigned to devClientSecret`, `returns no hits for clean content`.
@@ -76,7 +79,7 @@ Phase 1 is test-first at project level: Task 1 writes a static preflight that fa
 
 **Interfaces:** Consumes: Task 1 preflight. Produces: `productName` `GitHub Desktop Pro Max`, `bundleID`, package `name` `github-desktop-pro-max`, `desktopName` removed (Linux only), `author` `{name: "Shako Batiashvili"}` with no email and no URL pointing at Plus, repository URL `https://github.com/ShakoBatiashvili/github-desktop-pro-max.git`.
 
-- [ ] **Step 1:** Update package metadata as above; `getExecutableName()` returns `github-desktop-pro-max` on macOS.
+- [ ] **Step 1:** Update package metadata as above, including the root `name` and `packages[""].name` fields in `package-lock.json` and `app/package-lock.json` (edit by hand; do not run `npm install`); `getExecutableName()` returns `github-desktop-pro-max` on macOS.
 - [ ] **Step 2:** Replace user-facing `Desktop Plus` strings with `GitHub Desktop Pro Max` (keep sentence grammar; the acknowledgements link to Plus's website becomes plain credit text pointing at the repository `NOTICE.md`). Rename CLI shim references to `github-desktop-pro-max-cli`.
 - [ ] **Step 3:** Run `npm run preflight`; the identity-related rules (`Desktop Plus`, `desktop-plus`, `org.desktop-plus`, `pol-rivero`) must report zero hits outside files owned by Tasks 3-10 (Linux/Windows packaging, which Task 9 deletes). Run `npm run test:unit` for the touched areas.
 - [ ] **Step 4:** Commit `chore: rename app to GitHub Desktop Pro Max`.
@@ -110,7 +113,7 @@ Phase 1 is test-first at project level: Task 1 writes a static preflight that fa
 **Interfaces:**
 - Produces: `app/app-info.ts` loads `<repo root>/.env.local` with `process.loadEnvFile` when present (ignore a missing file), then reads `DESKTOP_OAUTH_CLIENT_ID` / `DESKTOP_OAUTH_CLIENT_SECRET`. **No hardcoded fallbacks**: delete every `devClientId*` / `devClientSecret*` constant (GitHub Desktop's, GitLab's, Bitbucket's, Codeberg's and Gitea's). When a value is missing, the define is the empty string and sign-in shows the existing "cannot authenticate new users" message. `__DEV_SECRETS__` no longer selects schemes or redirects.
 - Produces: GitHub sign-in sends no `redirect_uri`; GitHub uses the OAuth App's single registered callback `x-github-desktop-pro-max-auth://oauth`. `oauthRedirectUri` is removed or set to that callback; the `desktop-plus.org` URLs are gone.
-- Produces: `shouldRequestShortLivedTokens(endpoint: string): Promise<boolean>` returns `false` without any network call, and `enableShortLivedTokens()` returns `false`. **Why (corrects the spec):** upstream's `enableBetaFeatures()` returns `true` outside tests, so today's code already requests `offline_access` (expiring tokens) on github.com. Our OAuth App has "Expire user access tokens" **unchecked** (owner's choice), so we request plain long-lived tokens to match. The refresh code stays in the tree for a later switch.
+- Produces: `shouldRequestShortLivedTokens(endpoint: string): Promise<boolean>` returns `false` without any network call (delete the `central.github.com` `FeatureEndpoint` constant and the fetch code behind it), and `enableShortLivedTokens()` returns `false`. **Why (corrects the spec):** upstream's `enableBetaFeatures()` returns `true` outside tests, so today's code already requests `offline_access` (expiring tokens) on github.com. Our OAuth App has "Expire user access tokens" **unchecked** (owner's choice), so we request plain long-lived tokens to match. The refresh code stays in the tree for a later switch.
 - Produces: third-party hosts (Bitbucket, GitLab, Codeberg, Gitea) show OAuth sign-in as unavailable; token (PAT) sign-in keeps working.
 
 - [ ] **Step 1: Write failing tests**: `app/test/unit/pro-max/oauth-config-test.ts` with `loads client id and secret from .env.local` (use a temp dir and a pure helper `loadOAuthEnv(rootDir: string, env: NodeJS.ProcessEnv): {clientId: string; clientSecret: string}` exported from `app/oauth-env.ts`), `returns empty strings when .env.local is missing`, `never falls back to a hardcoded id`; and `shouldRequestShortLivedTokens resolves false and calls no fetch` (spy on global `fetch`).
@@ -122,6 +125,8 @@ Phase 1 is test-first at project level: Task 1 writes a static preflight that fa
 ### Task 6: Updates, telemetry and network calls
 
 **Files:** Modify: `app/src/main-process/main.ts` (auto-updater setup near lines 733-762), `app/src/main-process/squirrel-updater.ts`, `app/src/ui/lib/update-store.ts`, `app/src/ui/banners/update-available.tsx` and callers, `script/dist-info.ts` (`getUpdatesURL`), `app/src/lib/release-notes.ts` (changelog fetch from `central.github.com`), `app/src/lib/stats/*` (confirm no network upload), menu items "Check for Updates".
+
+**Also:** remove `DESKTOP_E2E_UPDATES_URL=http://127.0.0.1:51789/update` from the `test:e2e:*` scripts in `package.json`, delete `app/test/e2e/mock-update-server.ts` and any e2e or unit spec that exists only to test updating.
 
 **Interfaces:** Produces: `UpdateStore.checkForUpdates(...)` resolves without any network request and the UI never shows update banners; the "Check for Updates" menu item is removed; `getUpdatesURL()` and `__UPDATES_URL__` are removed; the release-notes fetch returns an empty list without a request; stats are never posted (confirm by reading `stats-store.ts`; if an upload path exists, delete it).
 
@@ -184,7 +189,7 @@ Phase 1 is test-first at project level: Task 1 writes a static preflight that fa
 - Produces: `script/pro-max/run-isolated.sh <command...>` exports `HOME`, `XDG_CONFIG_HOME` to a fresh temp dir and `PROMAX_IMPORT_SOURCE` to the fixture, and refuses to run if `npm run preflight` fails.
 - Produces: `script/pro-max/verify-coexistence.sh` implementing spec checks (a)-(f): (a) import unit tests pass; (b) `lsregister -dump` snapshot of the `x-github-client` and `github-mac` handlers taken before and after launch must be identical; (c) with `--log-net-log=<tmp>` a full launch shows no request to `central.github.com` or `desktop-plus.org`; (d) both apps can run together (skipped with a note if the real app is not running); (e) attribute-only `security find-generic-password -s "GitHub Desktop - ..."`-style checks show no new or modified GitHub or Plus items; (f) real-profile directory hash only if `GitHub Desktop` is not running, otherwise print `skipped: GitHub Desktop running`.
 
-- [ ] **Step 1:** `npm run preflight` must exit 0; fix any remaining hit by fixing the source, not the allowlist (the allowlist may only contain `docs/`, `NOTICE.md`, `README.md`, `LICENSE*`).
+- [ ] **Step 1:** `npm run preflight` must exit 0; fix any remaining hit by fixing the source, not the allowlist (the allowlist may only contain the entries listed in Task 1).
 - [ ] **Step 2:** Write the wrapper scripts and wire the guard into the package scripts.
 - [ ] **Step 3: First launch, isolated:** run the unpackaged e2e launch test through the wrapper (`npm run test:e2e:unpackaged` after the guard, or the narrowest equivalent). Capture the `lsregister` before/after snapshots and the net-log.
 - [ ] **Step 4:** Run `verify-coexistence.sh`; write results to `docs/pro-max/PROGRESS.md`. Commit `feat: preflight gate, isolated launch tooling and coexistence verification`; tag `promax-p1`; push.
