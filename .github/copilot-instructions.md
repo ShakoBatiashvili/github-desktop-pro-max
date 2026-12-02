@@ -1,6 +1,10 @@
-# GitHub Desktop - Copilot Instructions
+# GitHub Desktop Pro Max - Agent Instructions
 
-This repository contains GitHub Desktop, an open-source Electron-based GitHub application written in TypeScript and React.
+This repository contains GitHub Desktop Pro Max, a personal fork of GitHub Desktop, an open-source Electron-based Git client written in TypeScript and React. See the [README](../README.md) for what exists today and what is planned, and [docs/pro-max/PLAN.md](../docs/pro-max/PLAN.md) for the design.
+
+## Safety rule (read first)
+
+Do not build or launch the app: no `npm start`, `npm run build:*`, `npm run compile:*`, `npm run package`, `npm run test:e2e*` and no Electron launch. A stock build can take over GitHub Desktop's URL schemes and touch its data. Follow the "Build and run on macOS" section of the [README](../README.md): the isolated-launch tooling is added by Task 11 of [docs/pro-max/TASKS.md](../docs/pro-max/TASKS.md), and until it has passed only the static commands (type checks, `npm run lint:src`, `npm run test:unit`, `npm run test:script`, `npm run preflight`) are allowed. Never read OAuth client IDs or secrets (`.env.local`) or GitHub Desktop's data folder.
 
 ## Agent workflow
 
@@ -101,8 +105,10 @@ The codebase uses comprehensive ESLint rules. Key custom rules:
 # Install dependencies
 npm ci
 
-# Development build
-npm run build:dev
+# Static checks (these never start the app)
+npx tsc --noEmit -p tsconfig.json
+npm run lint:src
+npm run preflight
 ```
 
 ### Testing
@@ -167,7 +173,7 @@ npm run prettier -- --write
   - `docs/process/`: Process documentation
   - `docs/technical/`: Technical documentation
 - **`eslint-rules/`**: Custom ESLint rules
-- **`.github/`**: GitHub-specific files (workflows, issue templates, contributing guide)
+- **`.github/`**: GitHub-specific files (issue templates, pull request template, contributing guide, agent instructions and skills)
 
 ## Development Tips
 
@@ -179,7 +185,6 @@ npm run prettier -- --write
 
 - See [CONTRIBUTING.md](CONTRIBUTING.md) for detailed contribution guidelines
 - Follow the [Engineering Values](../docs/contributing/engineering-values.md)
-- Check [help wanted](https://github.com/desktop/desktop/issues?q=is%3Aissue+is%3Aopen+label%3A%22help%20wanted%22) label for good first issues
 - Review [Style Guide](../docs/contributing/styleguide.md) before submitting code
 - Setup instructions: [../docs/contributing/setup.md](../docs/contributing/setup.md)
 
@@ -189,9 +194,8 @@ This project adheres to the Contributor Covenant [Code of Conduct](../CODE_OF_CO
 
 ## Resources
 
-- [Official website](https://desktop.github.com)
-- [Getting started docs](https://docs.github.com/en/desktop/overview/getting-started-with-github-desktop)
-- [Release notes](https://desktop.github.com/release-notes/)
+- [README](../README.md) and [project plan](../docs/pro-max/PLAN.md)
+- [Upstream GitHub Desktop](https://github.com/desktop/desktop), the project this is forked from
 - [Known issues](../docs/known-issues.md)
 
 ## When Making Changes

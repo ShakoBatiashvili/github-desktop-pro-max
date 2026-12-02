@@ -8,7 +8,13 @@ description: >-
   and videos for Pull Request documentation.
 ---
 
-# Testing in GitHub Desktop
+# Testing in GitHub Desktop Pro Max
+
+> **E2E tests launch the app, so they are off limits until the isolated-launch tooling from
+> Task 11 exists** (see "Build and run on macOS" in the README and
+> `docs/pro-max/TASKS.md`). Until then use only unit and UI tests (`npm test`),
+> `npm run lint:src` and `npm run preflight`. Even after that, launch only
+> through the isolated wrapper.
 
 This document describes the three tiers of tests in GitHub Desktop, how to run
 them, and the patterns you should follow when writing new tests or updating
@@ -382,7 +388,7 @@ functions in JSX are fine in tests.
 
 ## Ad-hoc E2E Tests
 
-E2E tests launch the real Desktop app via Playwright's Electron support. Use
+E2E tests launch the real app via Playwright's Electron support. Use
 them **only for temporary validation** of your work — to capture screenshots
 and video for the Pull Request. Do **not** add tests to the permanent smoke
 suite (`app-launch.e2e.ts`) unless explicitly asked.
@@ -395,8 +401,8 @@ suite (`app-launch.e2e.ts`) unless explicitly asked.
 
 > ⚠️ **Delete ad-hoc specs before opening your PR.** Playwright's config
 > matches every `*.e2e.ts` file in `app/test/e2e/`, so any file you create
-> there will run in CI. Ad-hoc specs are for local validation only — stage and
-> run them locally, then `git rm` them before committing.
+> there will run with the e2e suite. Ad-hoc specs are for local validation only
+> — stage and run them locally, then `git rm` them before committing.
 
 ### Imports
 
