@@ -49,8 +49,9 @@ These are the goals, not features you can use today.
   GitHub Desktop's look.
 
 The full decision table, architecture and phase list are in
-[`docs/pro-max/PLAN.md`](docs/pro-max/PLAN.md); the task-by-task implementation plan is in
-[`docs/pro-max/TASKS.md`](docs/pro-max/TASKS.md).
+[`docs/pro-max/PLAN.md`](docs/pro-max/PLAN.md), which is the original plan: where it differs from
+[`docs/pro-max/TASKS.md`](docs/pro-max/TASKS.md) (the task-by-task implementation plan) or from
+this README, TASKS.md and this README win.
 
 ### What is in the source tree today
 
@@ -142,29 +143,49 @@ it has been observed in a running app yet; Task 11 does that.
 
 ### Importing your repository list from GitHub Desktop
 
-Pro Max can copy your repository list from GitHub Desktop once, so you do not have to add each
-repository again. It only reads GitHub Desktop's data and never writes to it.
+Pro Max can copy your repository list from GitHub Desktop, so you do not have to add each
+repository again. It only reads GitHub Desktop's data and never writes to it. This is what the
+code does; none of it (the dialogs, the relaunch, reading a real GitHub Desktop profile) has been
+observed in a real launch yet.
 
-- **When.** Automatically on the first launch of a packaged app, but only if GitHub Desktop is
-  not running. If it is running, nothing is imported and the app shows a one-time notice. You can
-  then quit GitHub Desktop and choose **File > Import Repositories from GitHub Desktop…**, which
-  asks for confirmation and relaunches the app to apply the import. Development, unpackaged, test
-  and `--user-data-dir` launches never touch GitHub Desktop's data unless `PROMAX_IMPORT_SOURCE`
-  names a profile folder explicitly (that is how the tests, and the planned isolated tooling, use a
-  fixture).
+- **Automatic import at the first launch.** Only the installed (packaged) app does this, and only
+  when it was not started with `--user-data-dir`. It happens at most once per profile, before any
+  window opens, and it fills an **empty** profile only: if Pro Max already has a repository
+  database, the import is skipped, the skip is recorded and nothing is replaced.
+  - If GitHub Desktop is running at that first launch (or the app cannot tell), nothing is
+    imported. The app shows a one-time notice pointing at the menu item below, and the import is
+    not retried automatically.
+  - If GitHub Desktop has no data on this Mac, nothing is imported and that is recorded too.
+  - If the automatic import fails, the first failure shows a one-time notice. It is tried again at
+    a later launch only while the profile is still empty.
+- **Importing later: File > Import Repositories from GitHub Desktop….** This is the way to import
+  after the first launch, and the only way an existing repository list is replaced. It asks for
+  confirmation and needs GitHub Desktop to be closed (otherwise it says so and changes nothing),
+  then relaunches Pro Max and imports at startup. An existing list is first moved to
+  `import-backup-<timestamp>/` inside Pro Max's own data folder; there is no restore command,
+  the backup is a raw copy of the database folder. If GitHub Desktop is running again when Pro Max
+  relaunches, the import is cancelled with a notice and nothing changes; a failed import shows a
+  notice. Outside the installed app, without `PROMAX_IMPORT_SOURCE`, the menu item reports that
+  there is nothing to import from.
+- **Development, unpackaged, test and `--user-data-dir` launches** never use GitHub Desktop's real
+  data folder unless `PROMAX_IMPORT_SOURCE` names a profile folder explicitly (that is how the
+  tests, and the planned isolated tooling, use a fixture). A `PROMAX_IMPORT_SOURCE` that is the
+  real GitHub Desktop profile in any spelling (different letter case, a symlink) counts as the real
+  profile, so GitHub Desktop must be closed for it. A fixture elsewhere is imported even while
+  GitHub Desktop is open, but it must not overlap the app's own user-data folder: the importer
+  refuses to import between overlapping folders.
 - **What is imported.** Only the repository list, together with which group each repository is in.
-  It is copied as GitHub Desktop's repository database, so the pull request, issue and user caches
-  stored in the same database come along.
+  It is copied as GitHub Desktop's repository database folder, so the pull request, issue and user
+  caches and the local statistics stored in the same database come along.
 - **What is not imported.** Pinned repositories, the order of groups, collapsed groups, accounts,
   tokens and other preferences. Accounts and tokens are never touched: sign in again in Pro Max.
-- **Repeating the import.** The import replaces Pro Max's repository list and moves the previous one
-  to `import-backup-<timestamp>/` inside Pro Max's own data folder. Because the new list restarts
-  repository numbering, the next launch also resets the settings Pro Max keeps per repository (such
-  as pins, the last selected and recent repositories, snoozed repositories, push-after-commit,
-  commit mode, tags to push and commit-graph view state), so they cannot end up applied to a
-  different repository.
-  Accounts and other preferences are kept. This reset is covered by unit tests only; running it
-  against a real profile is part of Task 11.
+- **Per-repository settings are reset after an import.** The imported list restarts repository
+  numbering, so after any import that copies a list (the first-launch one included) the next
+  launch clears the settings Pro Max keeps per repository (such as pins, the last selected and
+  recent repositories, snoozed repositories, push-after-commit, commit mode, tags to push and
+  commit-graph view state), so they cannot end up applied to a different repository. Accounts and
+  other preferences are kept. This reset is covered by unit tests only; running it against a real
+  profile is part of Task 11.
 
 ## Signing in to GitHub (own OAuth App)
 
