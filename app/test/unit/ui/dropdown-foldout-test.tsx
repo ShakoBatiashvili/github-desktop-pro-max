@@ -104,7 +104,7 @@ function rightEdge(style: CSSStyleDeclaration): number {
  * and `worktree-dropdown.tsx`, with the dropdown width set to 300 so that the
  * 365px minimum applies.
  */
-function renderListDropdown() {
+function renderListDropdown(width: number = 300) {
   return render(
     <ToolbarDropdown
       title="main"
@@ -112,7 +112,7 @@ function renderListDropdown() {
       onDropdownStateChanged={() => {}}
       dropdownContentRenderer={() => <div className="list">branches</div>}
       enableFocusTrap={false}
-      foldoutStyleOverrides={{ width: 300, maxWidth: 1000, minWidth: 365 }}
+      foldoutStyleOverrides={{ width, maxWidth: 1000, minWidth: 365 }}
     />
   )
 }
@@ -176,6 +176,30 @@ describe('ToolbarDropdown foldout clamp', () => {
       assert.strictEqual(rightEdge(style), 1432, `button at ${left}`)
       view.unmount()
     }
+  })
+
+  it('a foldout wider than its 365px minimum is clamped by its own width', t => {
+    windowWidthSetter(t)(960)
+
+    // A dropdown the user widened to 500px: the width, not the minimum, is
+    // what has to fit. 960 - 500 - 8 = 452.
+    stubDropdownRect(t, 662, 52)
+    const view = renderListDropdown(500)
+    const style = foldoutStyle(view.container)
+
+    assert.strictEqual(usedWidth(style), 500)
+    assert.strictEqual(px(style.marginLeft), 452)
+    assert.strictEqual(rightEdge(style), 952)
+  })
+
+  it('a foldout wider than the window starts at its left edge', t => {
+    windowWidthSetter(t)(300)
+
+    // 300 - 365 - 8 is negative: the left edge never goes below 0.
+    stubDropdownRect(t, 120, 52)
+    const view = renderListDropdown()
+
+    assert.strictEqual(px(foldoutStyle(view.container).marginLeft), 0)
   })
 
   it('a foldout that fits keeps marginLeft equal to rect.left', t => {

@@ -78,6 +78,30 @@ describe('pane-activity', () => {
     assert.ok(queryInActivePane('.does-not-exist') === null)
   })
 
+  it('queryInActivePane finds nothing when panes are rendered and the active pane has no match', () => {
+    // Two panes; the active one shows History, so it has no commit button.
+    render(
+      <div>
+        <div className="workspace-pane workspace-pane--inactive">
+          <button className="commit-button">first</button>
+        </div>
+        <div className="workspace-pane workspace-pane--active">
+          <button className="history-tab">history</button>
+        </div>
+      </div>
+    )
+
+    // Not the first pane's button: focusing it would activate that pane.
+    assert.strictEqual(
+      document.querySelectorAll('button.commit-button').length,
+      1,
+      'another pane has a match'
+    )
+    assert.ok(
+      queryInActivePane<HTMLButtonElement>('button.commit-button') === null
+    )
+  })
+
   it('getElementByIdInPane finds the id in its own pane when two panes repeat it', () => {
     const view = render(
       <div>

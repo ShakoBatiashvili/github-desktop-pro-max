@@ -5,6 +5,8 @@ import * as Path from 'path'
 
 import type { App as AppComponent } from '../../../src/ui/app'
 import {
+  Foldout,
+  FoldoutType,
   IAppState,
   IRepositoryState,
   SelectionType,
@@ -68,6 +70,7 @@ function createApp(state: Partial<IAppState>) {
     loadInitialState: () => new Promise<void>(() => {}),
     closePopupById: mock.fn(async (popupId: number) => {}),
     focusPane: mock.fn(async (paneId: PaneId) => {}),
+    closeFoldout: mock.fn(async (foldout: FoldoutType) => {}),
     openInExternalEditor: mock.fn(
       async (repository: Repository | null, fullPath: string) => {}
     ),
@@ -205,6 +208,43 @@ describe('App popups follow their repository', () => {
 
 describe('App.onPopupDismissed', () => {
   it("onPopupDismissed returns focus to the active pane's commit button", () => {
+    const { commitButtons, dispatcher, app } = dismissCommitProgress(true)
+
+    assert.deepStrictEqual(
+      dispatcher.closePopupById.mock.calls.map(call => call.arguments),
+      [[11]]
+    )
+    assert.strictEqual(
+      commitButtons.findIndex(button => button === document.activeElement),
+      1,
+      "focus is on the second pane's commit button"
+    )
+    // A lookup that hit the first pane's button would have focused that pane.
+    assert.strictEqual(dispatcher.focusPane.mock.callCount(), 0)
+    assert.strictEqual(app.state.workspace.activePaneId, 'p2')
+  })
+
+  it('onPopupDismissed focuses no other pane when the active pane has no commit button', () => {
+    // The second pane shows History (no commit button) when the dialog closes.
+    const { commitButtons, dispatcher, app } = dismissCommitProgress(false)
+
+    assert.strictEqual(commitButtons.length, 1, "only the first pane's")
+    assert.strictEqual(
+      commitButtons.findIndex(button => button === document.activeElement),
+      -1,
+      "the first pane's commit button is not focused"
+    )
+    assert.strictEqual(dispatcher.focusPane.mock.callCount(), 0)
+    assert.strictEqual(app.state.workspace.activePaneId, 'p2')
+  })
+
+  /**
+   * Opens a commit progress popup in a window with two panes, the second
+   * (B's) active, then dismisses it and closes its dialog. Each pane renders
+   * upstream's `#repository-sidebar`, so the id repeats; the second pane has
+   * a commit button only when `secondHasCommitButton`.
+   */
+  function dismissCommitProgress(secondHasCommitButton: boolean) {
     assert.ok(
       document.createElement('dialog') instanceof HTMLDialogElement,
       'jsdom has dialogs'
@@ -241,7 +281,6 @@ describe('App.onPopupDismissed', () => {
       }
     })
 
-    // Each pane renders upstream's `#repository-sidebar`, so the id repeats.
     const view = render(
       <div>
         {(['p1', 'p2'] as const).map(paneId => (
@@ -255,7 +294,11 @@ describe('App.onPopupDismissed', () => {
             onFocus={app['onPaneFocus']}
           >
             <div id="repository-sidebar">
-              <button className="commit-button">Commit to main</button>
+              {paneId === 'p1' || secondHasCommitButton ? (
+                <button className="commit-button">Commit to main</button>
+              ) : (
+                <button className="history-item">History</button>
+              )}
             </div>
           </Pane>
         ))}
@@ -275,17 +318,90 @@ describe('App.onPopupDismissed', () => {
     app['onPopupDismissed'](11)
     dialog.dispatchEvent(new Event('close'))
 
+    return { commitButtons, dispatcher, app }
+  }
+})
+
+describe('App follows the active pane', () => {
+  /** App's state with B focused in the second of two panes. */
+  function twoPanes(
+    activePaneId: PaneId,
+    currentFoldout: Foldout | null
+  ): IAppState {
+    return {
+      ...focusedOnB(),
+      currentFoldout,
+      workspace: {
+        tabs: [
+          { id: 't1', repositoryId: a.id },
+          { id: 't2', repositoryId: b.id },
+        ],
+        panes: [
+          { id: 'p1', tabId: 't1' },
+          { id: 'p2', tabId: 't2' },
+        ],
+        activePaneId,
+        paneWidths: [0.5, 0.5],
+      },
+    } as IAppState
+  }
+
+  /** Runs App.componentDidUpdate for a change from `previous` to `current`. */
+  function update(previous: IAppState, current: IAppState) {
+    const { app, dispatcher } = createApp(current)
+    app.componentDidUpdate(
+      {} as React.ComponentProps<typeof AppComponent>,
+      previous
+    )
+    return dispatcher.closeFoldout.mock.calls.map(call => call.arguments)
+  }
+
+  it('closes the open header foldout when the active pane changes', () => {
+    const branch: Foldout = { type: FoldoutType.Branch }
+
     assert.deepStrictEqual(
-      dispatcher.closePopupById.mock.calls.map(call => call.arguments),
-      [[11]]
+      update(twoPanes('p1', branch), twoPanes('p2', branch)),
+      [[FoldoutType.Branch]]
+    )
+  })
+
+  it('keeps the foldout when the active pane is unchanged', () => {
+    const branch: Foldout = { type: FoldoutType.Branch }
+
+    assert.deepStrictEqual(
+      update(twoPanes('p2', branch), twoPanes('p2', branch)),
+      []
+    )
+  })
+
+  it('keeps the repository foldout when the active pane changes', () => {
+    const repositoryList: Foldout = { type: FoldoutType.Repository }
+
+    assert.deepStrictEqual(
+      update(twoPanes('p1', repositoryList), twoPanes('p2', repositoryList)),
+      []
+    )
+  })
+
+  it("the window title is the active pane's repository, through windowTitleFor", () => {
+    const aliased = new Repository('/repos/b', 2, null, false, 'Backend')
+    const state = {
+      ...twoPanes('p2', null),
+      selectedState: {
+        type: SelectionType.Repository,
+        repository: aliased,
+        state: states.get(b)!,
+      },
+    } as IAppState
+    const { app } = createApp(state)
+
+    assert.strictEqual(
+      app['getWindowTitle'](),
+      'Backend - GitHub Desktop Pro Max'
     )
     assert.strictEqual(
-      commitButtons.findIndex(button => button === document.activeElement),
-      1,
-      "focus is on the second pane's commit button"
+      app['getWindowTitle']({ ...state, selectedState: null }),
+      'GitHub Desktop Pro Max'
     )
-    // A lookup that hit the first pane's button would have focused that pane.
-    assert.strictEqual(dispatcher.focusPane.mock.callCount(), 0)
-    assert.strictEqual(app.state.workspace.activePaneId, 'p2')
   })
 })

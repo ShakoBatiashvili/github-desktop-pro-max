@@ -38,16 +38,25 @@ export function getElementByIdInPane(
 }
 
 /**
- * The first match of `selector` inside the active pane, else the first match
- * in the whole document (one pane: there is no pane root). `selector` must be
- * a single selector, not a comma-separated list: only its first part would be
- * scoped to the pane.
+ * The first match of `selector` inside the active pane. With one pane there is
+ * no pane root, so it is the first match in the whole document. While panes
+ * are rendered it is never another pane's element, even when the active pane
+ * has no match: focusing that element would make its pane the active one.
+ * `selector` must be a single selector, not a comma-separated list: only its
+ * first part would be scoped to the pane.
  */
 export function queryInActivePane<T extends Element>(
   selector: string
 ): T | null {
-  return (
-    document.querySelector<T>(`.${ActivePaneClassName} ${selector}`) ??
-    document.querySelector<T>(selector)
+  const inActivePane = document.querySelector<T>(
+    `.${ActivePaneClassName} ${selector}`
   )
+  if (
+    inActivePane !== null ||
+    document.querySelector(`.${PaneClassName}`) !== null
+  ) {
+    return inActivePane
+  }
+
+  return document.querySelector<T>(selector)
 }

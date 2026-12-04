@@ -330,4 +330,3 @@ Other rows left for later phases, unchanged by Phase 2:
 - X03 / R31: `openBypassPushProtection`, `bypassPushProtection` and `_createPushProtectionBypass` use the selection at click time; the popup carries no repository (Phase 5).
 - X02: `NotificationsStore` follows the focused repository only (product decision; Phase 4/5).
 - A01, W01-W04: the main process knows one repository path per window (Phase 3).
-- `queryInActivePane` (16a) falls back to the whole document when the active pane has no match, so with panes rendered a missing commit button in the active pane would focus (and activate) another pane's (Phase 5 hardening; no known path reaches it).
