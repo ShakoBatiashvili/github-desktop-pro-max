@@ -18,6 +18,26 @@ export function isInsideInactivePane(element: Element | null): boolean {
 }
 
 /**
+ * Looks up an id inside the pane that contains `from` (or the document when
+ * there is none). With two or more panes each pane renders its own copy of
+ * ids like `repository-sidebar`, so `document.getElementById` would find the
+ * first pane's. Inside a pane only that pane is searched.
+ */
+export function getElementByIdInPane(
+  from: Element | null,
+  id: string
+): HTMLElement | null {
+  const pane = from?.closest(`.${PaneClassName}`) ?? null
+  if (pane === null) {
+    return document.getElementById(id)
+  }
+
+  // An attribute selector, so that the id needs no CSS escaping.
+  const quoted = id.replace(/["\\]/g, '\\$&')
+  return pane.querySelector<HTMLElement>(`[id="${quoted}"]`)
+}
+
+/**
  * The first match of `selector` inside the active pane, else the first match
  * in the whole document (one pane: there is no pane root). `selector` must be
  * a single selector, not a comma-separated list: only its first part would be

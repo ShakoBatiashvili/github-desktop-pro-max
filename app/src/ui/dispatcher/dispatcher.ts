@@ -5079,13 +5079,17 @@ export class Dispatcher {
     this.statsStore.recordPullRequestReviewDialogSwitchToPullRequest(reviewType)
   }
 
-  public showUnreachableCommits(selectedTab: UnreachableCommitsTab) {
+  public showUnreachableCommits(
+    repository: Repository,
+    selectedTab: UnreachableCommitsTab
+  ) {
     this.statsStore.increment(
       'multiCommitDiffUnreachableCommitsDialogOpenedCount'
     )
 
     this.showPopup({
       type: PopupType.UnreachableCommits,
+      repository,
       selectedTab,
     })
   }

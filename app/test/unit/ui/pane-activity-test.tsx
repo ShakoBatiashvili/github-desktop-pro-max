@@ -6,6 +6,7 @@ import {
   ActivePaneClassName,
   InactivePaneClassName,
   PaneClassName,
+  getElementByIdInPane,
   isInsideInactivePane,
   queryInActivePane,
 } from '../../../src/ui/workspace/pane-activity'
@@ -75,5 +76,59 @@ describe('pane-activity', () => {
     )
     // Not strictEqual: a failing comparison of a DOM node stalls the runner.
     assert.ok(queryInActivePane('.does-not-exist') === null)
+  })
+
+  it('getElementByIdInPane finds the id in its own pane when two panes repeat it', () => {
+    const view = render(
+      <div>
+        <div className="workspace-pane workspace-pane--inactive">
+          <div id="line-numbers-3-1">first</div>
+          <span className="from-first">a</span>
+        </div>
+        <div className="workspace-pane workspace-pane--active">
+          <div>
+            <div id="line-numbers-3-1">second</div>
+          </div>
+          <span className="from-second">b</span>
+          <div id="only-in-second">x</div>
+        </div>
+      </div>
+    )
+    const find = (selector: string) =>
+      view.container.querySelector(selector) as Element
+    const textOf = (from: Element | null, id: string) =>
+      getElementByIdInPane(from, id)?.textContent ?? null
+
+    assert.strictEqual(textOf(find('.from-first'), 'line-numbers-3-1'), 'first')
+    assert.strictEqual(
+      textOf(find('.from-second'), 'line-numbers-3-1'),
+      'second'
+    )
+    // The pane root itself is "in" its pane.
+    assert.strictEqual(
+      textOf(find('.workspace-pane--active'), 'line-numbers-3-1'),
+      'second'
+    )
+    // Inside a pane only that pane is searched, never the document.
+    assert.strictEqual(textOf(find('.from-first'), 'only-in-second'), null)
+
+    view.unmount()
+    const single = render(
+      <div>
+        <div id="line-numbers-3-1">only</div>
+        <span className="no-pane">c</span>
+      </div>
+    )
+
+    // No pane (one pane, or `from` is null): the document.
+    assert.strictEqual(
+      textOf(
+        single.container.querySelector('.no-pane') as Element,
+        'line-numbers-3-1'
+      ),
+      'only'
+    )
+    assert.strictEqual(textOf(null, 'line-numbers-3-1'), 'only')
+    assert.strictEqual(textOf(null, 'does-not-exist'), null)
   })
 })

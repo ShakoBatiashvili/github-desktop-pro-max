@@ -293,6 +293,9 @@ import {
   paneRepositoryViewProps,
   shouldShowTabStrip,
 } from './workspace/workspace-view'
+import { windowTitleFor } from './workspace/window-title'
+import { foldoutToCloseOnPaneChange } from './workspace/pane-foldouts'
+import { queryInActivePane } from './workspace/pane-activity'
 
 const MinuteInMilliseconds = 1000 * 60
 const HourInMilliseconds = MinuteInMilliseconds * 60
@@ -1303,6 +1306,17 @@ export class App extends React.Component<IAppProps, IAppState> {
     ) {
       this.updateSelectedRepository()
     }
+
+    // A header foldout opened for the previous pane closes when another pane
+    // takes the focus: it belongs to that pane's repository.
+    const foldoutToClose = foldoutToCloseOnPaneChange(
+      prevState.workspace.activePaneId,
+      this.state.workspace.activePaneId,
+      this.state.currentFoldout?.type ?? null
+    )
+    if (foldoutToClose !== null) {
+      this.props.dispatcher.closeFoldout(foldoutToClose)
+    }
   }
 
   private onDocumentFocus = (event: FocusEvent) => {
@@ -1310,16 +1324,8 @@ export class App extends React.Component<IAppProps, IAppState> {
   }
 
   private getWindowTitle(state: IAppState = this.state): string {
-    const repository = state.selectedState?.repository
-    if (repository) {
-      const repositoryTitle =
-        repository instanceof Repository
-          ? repository.alias ?? repository.name
-          : repository.name
-      return `${repositoryTitle} - GitHub Desktop Pro Max`
-    }
-
-    return 'GitHub Desktop Pro Max'
+    // `selectedState` is the active pane's selection.
+    return windowTitleFor(state.selectedState?.repository)
   }
 
   private updateWindowTitle() {
@@ -1784,7 +1790,9 @@ export class App extends React.Component<IAppProps, IAppState> {
             dialog.addEventListener(
               'close',
               () => {
-                const btn = document.querySelector(
+                // With 2+ panes every pane has a `#repository-sidebar`: the
+                // active pane's (the selection's) is the one that committed.
+                const btn = queryInActivePane(
                   '#repository-sidebar button.commit-button'
                 )
 
@@ -2841,16 +2849,12 @@ export class App extends React.Component<IAppProps, IAppState> {
           />
         )
       case PopupType.MultiCommitOperation: {
-        const { selectedState, emoji } = this.state
+        const { emoji } = this.state
 
-        if (
-          selectedState === null ||
-          selectedState.type !== SelectionType.Repository
-        ) {
-          return null
-        }
-
-        const { changesState, multiCommitOperationState } = selectedState.state
+        // The popup's repository, not the focused one: with 2+ panes focus
+        // can move to another pane while the operation runs.
+        const { changesState, multiCommitOperationState } =
+          this.props.repositoryStateManager.get(popup.repository)
         const { workingDirectory, conflictState } = changesState
         if (multiCommitOperationState === null) {
           log.warn(
@@ -3080,18 +3084,11 @@ export class App extends React.Component<IAppProps, IAppState> {
         )
       }
       case PopupType.UnreachableCommits: {
-        const { selectedState, emoji } = this.state
-        if (
-          selectedState == null ||
-          selectedState.type !== SelectionType.Repository
-        ) {
-          return null
-        }
-
+        const { emoji } = this.state
         const {
           commitLookup,
           commitSelection: { shas, shasInDiff },
-        } = selectedState.state
+        } = this.props.repositoryStateManager.get(popup.repository)
 
         return (
           <UnreachableCommitsDialog
@@ -3111,7 +3108,7 @@ export class App extends React.Component<IAppProps, IAppState> {
         // Intentionally chose to get the current pull request state  on
         // rerender because state variables such as file selection change
         // via the dispatcher.
-        const pullRequestState = this.getPullRequestState()
+        const pullRequestState = this.getPullRequestState(popup.repository)
         if (pullRequestState === null) {
           // This shouldn't happen..
           sendNonFatalException(
@@ -3160,7 +3157,9 @@ export class App extends React.Component<IAppProps, IAppState> {
             currentBranchHasPullRequest={currentBranchHasPullRequest}
             branchSortOrder={this.state.branchSortOrder}
             onDismissed={onPopupDismissedFn}
-            onOpenInExternalEditor={this.onOpenInExternalEditor}
+            onOpenInExternalEditor={
+              this.getPaneRepositoryActions(repository).onOpenInExternalEditor
+            }
           />
         )
       }
@@ -3403,10 +3402,9 @@ export class App extends React.Component<IAppProps, IAppState> {
         )
       }
       case PopupType.AddWorktree: {
-        const allBranches =
-          this.state.selectedState?.type === SelectionType.Repository
-            ? this.state.selectedState.state.branchesState.allBranches
-            : []
+        const { allBranches } = this.props.repositoryStateManager.get(
+          popup.repository
+        ).branchesState
         return (
           <AddWorktreeDialog
             key="add-worktree"
@@ -3575,16 +3573,9 @@ export class App extends React.Component<IAppProps, IAppState> {
     this.props.dispatcher.setConfirmCommitFilteredChanges(value)
   }
 
-  private getPullRequestState() {
-    const { selectedState } = this.state
-    if (
-      selectedState == null ||
-      selectedState.type !== SelectionType.Repository
-    ) {
-      return null
-    }
-
-    return selectedState.state.pullRequestState
+  /** The pull request state of the popup's repository, not the focused one's. */
+  private getPullRequestState(repository: Repository) {
+    return this.props.repositoryStateManager.get(repository).pullRequestState
   }
 
   private openBypassPushProtection = (secret: ISecretScanResult) => {
@@ -4050,18 +4041,6 @@ export class App extends React.Component<IAppProps, IAppState> {
       selectedEditor,
       customEditor
     )
-  }
-
-  private onOpenInExternalEditor = (path: string) => {
-    const repository = this.state.selectedState?.repository
-    if (repository === undefined) {
-      return
-    }
-
-    const fullPath = Path.join(repository.path, path)
-    const nonCloningRepository =
-      repository instanceof CloningRepository ? null : repository
-    this.props.dispatcher.openInExternalEditor(nonCloningRepository, fullPath)
   }
 
   private showRepository = (

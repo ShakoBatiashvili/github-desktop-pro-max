@@ -396,9 +396,29 @@ export class ToolbarDropdown extends React.Component<
     const overrides: React.CSSProperties =
       this.props.foldoutStyleOverrides ?? {}
 
+    // Keep the foldout inside the window: a dropdown in the header of a
+    // right-hand pane would otherwise open past the window's right edge. The
+    // width it will take is its width (else the button's), capped by
+    // maxWidth and floored by minWidth (numeric overrides only); its right
+    // edge stays 8px inside the window and its left edge never goes below 0.
+    // A foldout that fits keeps `marginLeft === rect.left`.
+    const px = (value: unknown) =>
+      typeof value === 'number' ? value : undefined
+    const foldoutWidth = Math.max(
+      px(overrides.minWidth) ?? 0,
+      Math.min(
+        px(overrides.width) ?? rect.width,
+        px(overrides.maxWidth) ?? Infinity
+      )
+    )
+    const marginLeft = Math.max(
+      0,
+      Math.min(rect.left, window.innerWidth - foldoutWidth - 8)
+    )
+
     return {
       position: 'absolute',
-      marginLeft: rect.left,
+      marginLeft,
       top: 0,
       ...heightStyle,
       ...overrides,

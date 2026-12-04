@@ -307,7 +307,10 @@ export class SelectedCommits extends DiffPresentationStateComponent<
   }
 
   private showUnreachableCommits = (selectedTab: UnreachableCommitsTab) => {
-    this.props.dispatcher.showUnreachableCommits(selectedTab)
+    this.props.dispatcher.showUnreachableCommits(
+      this.props.repository,
+      selectedTab
+    )
   }
 
   private onHighlightShas = (shasToHighlight: ReadonlyArray<string>) => {

@@ -615,7 +615,14 @@ import {
   serializeWorkspace,
 } from '../workspace/workspace-persistence'
 import { pruneWorkspaceRepositories } from '../workspace/workspace-sync'
-import { tabIdForRepository } from '../workspace/workspace-selectors'
+import {
+  paneIdForTab,
+  tabIdForRepository,
+} from '../workspace/workspace-selectors'
+import {
+  PaneClassName,
+  getElementByIdInPane,
+} from '../../ui/workspace/pane-activity'
 import { workspaceStorageKey } from '../workspace/window-slot'
 
 const LastSelectedRepositoryIDKey = 'last-selected-repository-id'
@@ -5432,12 +5439,35 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }
 
     if (forceButtonFocus) {
-      const repoSideBar = document.getElementById('repository-sidebar')
+      const repoSideBar = this.findRepositorySidebar(repository)
       const button = repoSideBar?.querySelector(
         '.tab-bar-item.selected'
       ) as HTMLButtonElement
       button?.focus()
     }
+  }
+
+  /**
+   * The `#repository-sidebar` of the pane that shows `repository`. With two or
+   * more panes every pane renders one, so `document.getElementById` would find
+   * the first pane's (audit X09); a pane root carries `data-pane-id`. With one
+   * pane there is no pane root and the document's is the one. `null` when panes
+   * are rendered but none shows `repository`: focusing another pane's button
+   * would make that pane the active one.
+   */
+  private findRepositorySidebar(repository: Repository): HTMLElement | null {
+    const tabId = tabIdForRepository(this.workspace, repository.id)
+    const paneId = tabId === null ? null : paneIdForTab(this.workspace, tabId)
+    const paneRoot =
+      paneId === null
+        ? null
+        : document.querySelector(`.${PaneClassName}[data-pane-id="${paneId}"]`)
+
+    if (paneRoot === null && document.querySelector(`.${PaneClassName}`)) {
+      return null
+    }
+
+    return getElementByIdInPane(paneRoot, 'repository-sidebar')
   }
 
   /**

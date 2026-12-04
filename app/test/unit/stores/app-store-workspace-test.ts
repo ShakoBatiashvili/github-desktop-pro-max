@@ -1733,4 +1733,80 @@ describe('AppStore workspace', () => {
     assert.strictEqual(selectedId(), existing.id)
     assertInvariants(s)
   })
+
+  /**
+   * Adds a `#repository-sidebar` holding a selected tab button to the
+   * document, inside a pane root for `paneId` (as `Pane` renders it with two
+   * or more panes) or, for `null`, without one (one pane). Returns the button.
+   */
+  function addRepositorySidebar(t: TestContext, paneId: PaneId | null) {
+    const sidebar = document.createElement('div')
+    sidebar.id = 'repository-sidebar'
+    const button = document.createElement('button')
+    button.className = 'tab-bar-item selected'
+    sidebar.appendChild(button)
+
+    let root: HTMLElement = sidebar
+    if (paneId !== null) {
+      root = document.createElement('div')
+      root.className = 'workspace-pane'
+      root.setAttribute('data-pane-id', paneId)
+      root.appendChild(sidebar)
+    }
+    document.body.appendChild(root)
+    t.after(() => root.remove())
+    return button
+  }
+
+  /** The index of the focused button, -1 when focus is elsewhere. */
+  const focusedIndex = (buttons: ReadonlyArray<HTMLElement>) =>
+    buttons.findIndex(button => button === document.activeElement)
+
+  it("X09: undo commit focuses the selected tab button of the undone repository's pane, not the first pane's", async t => {
+    const { a, b } = await splitAB(t)
+    const c = await h.addRepository(t, 'C')
+    const buttons = [
+      addRepositorySidebar(t, paneIdOf(a.id)),
+      addRepositorySidebar(t, paneIdOf(b.id)),
+    ]
+
+    // The focus path of `_undoCommit`, for the second pane's repository.
+    await appStore._changeRepositorySection(
+      b,
+      m.RepositorySectionTab.Changes,
+      true
+    )
+    assert.strictEqual(focusedIndex(buttons), 1)
+
+    await appStore._changeRepositorySection(
+      a,
+      m.RepositorySectionTab.Changes,
+      true
+    )
+    assert.strictEqual(focusedIndex(buttons), 0)
+
+    // A repository shown in no pane focuses nothing: another pane's button
+    // would make that pane the active one.
+    buttons[0].blur()
+    await appStore._changeRepositorySection(
+      c,
+      m.RepositorySectionTab.Changes,
+      true
+    )
+    assert.strictEqual(focusedIndex(buttons), -1)
+  })
+
+  it('with one pane, undo commit focuses the selected tab button of the document', async t => {
+    const a = await h.addRepository(t, 'A')
+    await appStore._selectRepository(a)
+    const button = addRepositorySidebar(t, null)
+
+    await appStore._changeRepositorySection(
+      a,
+      m.RepositorySectionTab.Changes,
+      true
+    )
+
+    assert.strictEqual(focusedIndex([button]), 0)
+  })
 })

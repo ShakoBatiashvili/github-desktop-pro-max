@@ -275,6 +275,36 @@ describe('WorkspaceTabStrip', () => {
     assert.equal(countOf(tabs[2], '.workspace-tab__badge'), 0)
   })
 
+  it('badges update when the views change', () => {
+    const callbacks = stripCallbacks()
+    const view = render(
+      <WorkspaceTabStrip tabs={views} canSplit={true} {...callbacks} />
+    )
+    const badgeTexts = () =>
+      screen
+        .getAllByRole('tab')
+        .map(
+          tab => tab.querySelector('.workspace-tab__badge')?.textContent ?? null
+        )
+
+    assert.deepStrictEqual(badgeTexts(), [null, '3', null])
+
+    // The store refreshed the repositories: new counts, same tabs.
+    view.rerender(
+      <WorkspaceTabStrip
+        tabs={[
+          { ...views[0], changedFiles: 5 },
+          { ...views[1], changedFiles: 0 },
+          { ...views[2], changedFiles: 12 },
+        ]}
+        canSplit={true}
+        {...callbacks}
+      />
+    )
+
+    assert.deepStrictEqual(badgeTexts(), ['5', null, '12'])
+  })
+
   it('arrow keys move focus between tabs and Enter activates', () => {
     const { onActivate } = renderStrip()
     const tabs = screen.getAllByRole('tab')

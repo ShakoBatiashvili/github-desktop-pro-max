@@ -514,6 +514,7 @@ export type PopupDetail =
     }
   | {
       type: PopupType.UnreachableCommits
+      repository: Repository
       selectedTab: UnreachableCommitsTab
     }
   | {
