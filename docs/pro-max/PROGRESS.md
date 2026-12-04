@@ -150,3 +150,63 @@ tinted appearances; sign-in and keychain use; the automatic import from GitHub D
 folder (only isolated sources were used); the relaunch itself (it was stubbed, and the next launch
 was started by the test driver); the other import dialogs (GitHub Desktop running, the first-launch
 notice, a failed or cancelled import).
+
+## Task 18: Phase 2 end-to-end acceptance (2026-12-05)
+
+Machine: macOS 27.0 (Darwin 27.0.0) on Apple Silicon; primary display work area 2056x1290 points
+(scale 2), so the 1500 CSS px the three-pane scenarios ask for needed no zoom (zoom factor 1 in
+every run).
+
+**Build.** `npm run test:e2e:build:unpackaged`, outside the wrapper, behind the preflight: exit 0.
+This was the first real compile of `app/styles/ui/_workspace.scss`; it compiled without an error
+or a Sass warning, and the stylesheet check passed (the build's four webpack warnings are
+upstream's, from `@github/copilot-sdk` and `koffi`). Rebuilt once after the fix below.
+
+**Runs.** Every launch went through `script/pro-max/run-isolated.sh` and the e2e launcher, with a
+temporary `--user-data-dir` (`$TMPDIR/github-desktop-pw-e2e-workspace` for the workspace spec), an
+empty import source and a fake Git home. No sign-in, no network: the repositories were temporary
+local ones with a fake identity, and repo-e's remote a bare repository next to it. Workspace spec
+(`app/test/e2e/workspace.e2e.ts`): five runs. Runs 1-3 each stopped at a failure (two test bugs and
+one app defect, below); after the fix, **runs 4 and 5 passed 9 of 9**. Stock spec
+(`app-launch.e2e.ts`, through the refactored fixture): **3 of 3**.
+
+| # | Scenario | Result (runs 4, 5) | Measured |
+| --- | --- | --- | --- |
+| 1 | three repositories in three panes | pass, pass | pane focus (R3): 2.6-13.2 ms, 6 samples |
+| 2 | terminal edits in the right pane within 1.5 s | pass, pass | 655, 677, 687 ms; 677, 669, 668 ms |
+| 3 | a commit in pane B leaves A and C untouched (R1) | pass, pass | A and C held `not-a` / `not-c` with enabled commit buttons; only B committed |
+| 4 | opening an open repository focuses it (Enter, Cmd+click) | pass, pass | one tab each time, the pane is focused |
+| 5 | a background tab badge updates within 70 s | pass, pass | 60 068 ms, 60 053 ms (the 60 s poll) |
+| 6 | relaunch restores tabs, panes and widths | pass, pass | saved workspace deep-equal after relaunch, active pane 2 of 3, widths [0.366875, 0.3, 0.333125] |
+| 7 | a deleted folder shows the missing-repository view | pass, pass | 1555 ms, 1552 ms; view top below the header |
+| 8 | header buttons keep their accessible names in a narrow pane | pass, pass | same three names at 1600 and 1000 CSS px (500px compact panes) |
+| 9 | activating an inactive pane does not move its body | pass, pass | body top 171 and header 50px before and while held; a relaunch with pane 3 of 3 active kept it |
+
+- **R3 / ruling (8):** the time is measured in the renderer, from the mousedown on an inactive
+  pane's header to the pane carrying `.workspace-pane--active` (a MutationObserver). The class moves
+  only when the store emits after `_selectRepository` starts, so this is the delay a user sees; it
+  does not include the refresh work that `_selectRepository` goes on to do. 2.6-13.2 ms in both
+  runs, far under the 200 ms threshold.
+- **Scenario 8 names:** worktree `Current Worktree repo-e`, branch `Current Branch main`, push/pull
+  `Push origin Last fetched just now 1`. Repo-e got a linked worktree, because the worktree button
+  only shows with more than one worktree. The current stylesheet hides no label yet (that is Task
+  21), so equal names are expected today; the `display: none` check is what will guard Task 21's
+  visually-hidden rules.
+
+**Defect found and fixed:** in a pane, `#missing-repository-view` kept upstream's
+`margin-top: -60px` and slid over the pane header, so the Close button of a missing repository's
+pane could not be clicked (Playwright: the view "intercepts pointer events"). Fixed with DESIGN
+4.8's `margin-top: 0` for the missing and cloning views (`e16faadd0`, the 16a review's deferred item
+(c) of Task 21, done early because it blocks a control).
+
+**Test-side findings (not app defects):** Enter in the repository filter before the store has the
+filter text is ignored (upstream; the spec waits for the filtered row). A window that sticks out of
+its display is not restored at the next launch: electron-window-state resets it to 960x660, so the
+spec places the window inside the work area. The "Move to Applications" dialog appears once the
+relaunched app is idle, after the launcher's first check, so the spec dismisses it after a relaunch.
+
+**Left for Task 21 (seen, not fixed):** at 500px the header's controls overflow: the worktree button
+showed 230 of 230 px, the branch 213 of 230 and **push/pull 0 of 197 px** (clipped by the header's
+`overflow: hidden`; Push stays reachable from the menu and Cmd+P). In the screenshots the title of
+an active header is cut to a few letters, and upstream's "No local changes" blank slate wraps into a
+narrow column in a 500px pane. All are DESIGN 4.2 / 4.8 work that Task 21 implements.

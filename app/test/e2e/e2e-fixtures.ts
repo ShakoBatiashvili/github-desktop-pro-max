@@ -10,6 +10,9 @@
  * All fixtures are scoped to the **worker** so the app launches once
  * and all tests in the file share the same session (one Electron
  * session runs all specs sequentially).
+ *
+ * `launchIsolatedApp` launches the app the same way for specs that manage
+ * their own profile (the workspace spec relaunches on it).
  */
 
 import fs from 'fs'
@@ -82,40 +85,178 @@ function getPackagedAppExecutablePath() {
 const e2eAppExecutablePath =
   installedAppExecutablePath ?? getPackagedAppExecutablePath()
 
-function getE2ELaunchOptions() {
+/**
+ * The executable and arguments of a launch into `userDataDir`, which is always
+ * passed: under `script/pro-max/run-isolated.sh` (PROMAX_ISOLATED=1) the app
+ * refuses to start without it. `cliOpen` adds `--cli-open=<path>`.
+ */
+function getE2ELaunchOptions(userDataDir: string, cliOpen: string | undefined) {
+  if (userDataDir === '' || !path.isAbsolute(userDataDir)) {
+    throw new Error(
+      `The e2e user data directory must be an absolute path: "${userDataDir}"`
+    )
+  }
+
+  const args = [
+    `--user-data-dir=${userDataDir}`,
+    ...(cliOpen === undefined ? [] : [`--cli-open=${cliOpen}`]),
+    ...netLogArgs,
+  ]
+
   if (installedAppExecutablePath !== undefined) {
     return {
       executablePath: installedAppExecutablePath,
-      args: [
-        `--user-data-dir=${userDataDir}`,
-        `--cli-open=${smokeRepoPath}`,
-        ...netLogArgs,
-      ],
+      args,
       missingPath: installedAppExecutablePath,
     }
   }
 
   if (e2eAppMode === 'unpackaged') {
     return {
-      args: [
-        unpackagedAppEntryPoint,
-        `--user-data-dir=${userDataDir}`,
-        `--cli-open=${smokeRepoPath}`,
-        ...netLogArgs,
-      ],
+      args: [unpackagedAppEntryPoint, ...args],
       missingPath: unpackagedAppEntryPoint,
     }
   }
 
   return {
     executablePath: e2eAppExecutablePath,
-    args: [
-      `--user-data-dir=${userDataDir}`,
-      `--cli-open=${smokeRepoPath}`,
-      ...netLogArgs,
-    ],
+    args,
     missingPath: e2eAppExecutablePath,
   }
+}
+
+/** The environment of a launched app: a fake Git home and an empty import. */
+function getE2EEnv(): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    // After the spread, so that a PROMAX_IMPORT_SOURCE in the environment
+    // that started the tests cannot point the app anywhere else.
+    PROMAX_IMPORT_SOURCE: importSourceDir,
+    GIT_CONFIG_GLOBAL: path.join(fakeHomeDir, '.gitconfig'),
+    GIT_CONFIG_SYSTEM: path.join(fakeHomeDir, '.gitconfig-system'),
+    XDG_CONFIG_HOME: path.join(fakeHomeDir, '.config'),
+    SSH_AUTH_SOCK: '',
+    GIT_SSH_COMMAND: 'false',
+  }
+}
+
+/** The environment without its unset variables, as `electron.launch` takes it. */
+function definedEnv(env: NodeJS.ProcessEnv): { [key: string]: string } {
+  const defined: { [key: string]: string } = {}
+  for (const [key, value] of Object.entries(env)) {
+    if (value !== undefined) {
+      defined[key] = value
+    }
+  }
+  return defined
+}
+
+// Opt-in (PROMAX_E2E_VIDEO=1): with recordVideo, Playwright 1.65 and Electron
+// 44 get a first window without a URL and tracing.start in the mainWindow
+// fixture never returns, so no test runs.
+const recordVideoOptions = recordVideo
+  ? {
+      recordVideo: {
+        dir: path.join(projectRoot, 'playwright-videos'),
+        size: { width: 1280, height: 800 },
+      },
+    }
+  : {}
+
+/** Throws unless the directory is inside the system's temporary directory. */
+function assertInsideTempDir(directory: string) {
+  const relative = path.relative(
+    fs.realpathSync(os.tmpdir()),
+    path.resolve(
+      fs.realpathSync(path.dirname(directory)),
+      path.basename(directory)
+    )
+  )
+  if (
+    relative === '' ||
+    relative === '..' ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  ) {
+    throw new Error(
+      `The e2e user data directory (${directory}) must be inside ${os.tmpdir()}.`
+    )
+  }
+}
+
+/** Empties the import source, so that the app imports nothing. */
+function resetImportSource(userDataDir: string) {
+  assertSeparateDirectories(userDataDir, importSourceDir)
+  fs.rmSync(importSourceDir, { recursive: true, force: true })
+  fs.mkdirSync(importSourceDir, { recursive: true })
+}
+
+/** Logs the renderer's errors to the test output, as the fixture does. */
+function logPageErrors(page: Page) {
+  page.on('console', message => {
+    const text = message.text()
+    if (message.type() === 'error' || text.includes('Uncaught exception')) {
+      console.log(`[e2e:console:${message.type()}] ${text}`)
+    }
+  })
+
+  page.on('pageerror', error => {
+    const details = error.stack ?? error.message
+    console.log(`[e2e:pageerror] ${details}`)
+  })
+}
+
+/**
+ * Launches the app into its own temporary profile, for specs that need more
+ * than the shared fixture (another profile, a relaunch on the same profile).
+ *
+ * `freshUserData` empties `userDataDir` and the fake home first; without it
+ * the previous launch's profile is reused. The directory must be inside the
+ * system's temporary directory and must not overlap the import source. The
+ * launch always passes `--user-data-dir`. Resolves with the first window, once
+ * the "Move to Applications" dialog is dismissed.
+ */
+export async function launchIsolatedApp(options: {
+  readonly userDataDir: string
+  readonly cliOpen?: string
+  readonly freshUserData: boolean
+}): Promise<{ readonly app: ElectronApplication; readonly window: Page }> {
+  const { userDataDir, cliOpen, freshUserData } = options
+  const launchOptions = getE2ELaunchOptions(userDataDir, cliOpen)
+
+  if (!fs.existsSync(launchOptions.missingPath)) {
+    throw new Error(
+      `E2E app not found at ${launchOptions.missingPath}. Run the matching E2E build step first.`
+    )
+  }
+
+  assertInsideTempDir(userDataDir)
+  assertSeparateDirectories(userDataDir, importSourceDir)
+
+  if (freshUserData) {
+    fs.rmSync(userDataDir, { recursive: true, force: true })
+    fs.mkdirSync(userDataDir, { recursive: true })
+    fs.rmSync(fakeHomeDir, { recursive: true, force: true })
+    fs.mkdirSync(fakeHomeDir, { recursive: true })
+  } else {
+    fs.mkdirSync(userDataDir, { recursive: true })
+    fs.mkdirSync(fakeHomeDir, { recursive: true })
+  }
+
+  resetImportSource(userDataDir)
+
+  const app = await electron.launch({
+    ...launchOptions,
+    env: definedEnv(getE2EEnv()),
+    ...recordVideoOptions,
+    timeout: 30000,
+  })
+
+  const window = await app.firstWindow()
+  logPageErrors(window)
+  await dismissMoveToApplicationsDialog(window)
+
+  return { app, window }
 }
 
 /** Throws if one of the two directories is the other or inside it. */
@@ -166,7 +307,7 @@ export const test = base.extend<{}, E2EFixtures>({
       // Setup directories
       ensureSmokeTestRepository()
 
-      const launchOptions = getE2ELaunchOptions()
+      const launchOptions = getE2ELaunchOptions(userDataDir, smokeRepoPath)
 
       if (!fs.existsSync(launchOptions.missingPath)) {
         throw new Error(
@@ -179,34 +320,12 @@ export const test = base.extend<{}, E2EFixtures>({
       fs.rmSync(fakeHomeDir, { recursive: true, force: true })
       fs.mkdirSync(fakeHomeDir, { recursive: true })
 
-      assertSeparateDirectories(userDataDir, importSourceDir)
-      fs.rmSync(importSourceDir, { recursive: true, force: true })
-      fs.mkdirSync(importSourceDir, { recursive: true })
+      resetImportSource(userDataDir)
 
       const app = await electron.launch({
         ...launchOptions,
-        env: {
-          ...process.env,
-          // After the spread, so that a PROMAX_IMPORT_SOURCE in the environment
-          // that started the tests cannot point the app anywhere else.
-          PROMAX_IMPORT_SOURCE: importSourceDir,
-          GIT_CONFIG_GLOBAL: path.join(fakeHomeDir, '.gitconfig'),
-          GIT_CONFIG_SYSTEM: path.join(fakeHomeDir, '.gitconfig-system'),
-          XDG_CONFIG_HOME: path.join(fakeHomeDir, '.config'),
-          SSH_AUTH_SOCK: '',
-          GIT_SSH_COMMAND: 'false',
-        },
-        // Opt-in (PROMAX_E2E_VIDEO=1): with recordVideo, Playwright 1.65 and
-        // Electron 44 get a first window without a URL and tracing.start in
-        // the mainWindow fixture never returns, so no test runs.
-        ...(recordVideo
-          ? {
-              recordVideo: {
-                dir: path.join(projectRoot, 'playwright-videos'),
-                size: { width: 1280, height: 800 },
-              },
-            }
-          : {}),
+        env: definedEnv(getE2EEnv()),
+        ...recordVideoOptions,
         timeout: 30000,
       })
 
@@ -221,18 +340,7 @@ export const test = base.extend<{}, E2EFixtures>({
   mainWindow: [
     async ({ app }, use) => {
       const page = await app.firstWindow()
-
-      page.on('console', message => {
-        const text = message.text()
-        if (message.type() === 'error' || text.includes('Uncaught exception')) {
-          console.log(`[e2e:console:${message.type()}] ${text}`)
-        }
-      })
-
-      page.on('pageerror', error => {
-        const details = error.stack ?? error.message
-        console.log(`[e2e:pageerror] ${details}`)
-      })
+      logPageErrors(page)
 
       // Start tracing for this worker session
       await page.context().tracing.start({
