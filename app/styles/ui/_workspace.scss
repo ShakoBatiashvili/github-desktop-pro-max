@@ -318,11 +318,14 @@ body {
   background-color: var(--background-color);
 }
 
-// Upstream gives these a fixed 600px width, wider than a 480px pane.
+// Upstream gives these a fixed 600px width, wider than a 480px pane, and
+// `margin-top: -60px`, which slides the view (it grows to fill the body) up
+// over the pane header, where it takes the header's clicks (DESIGN 4.8).
 .workspace-pane #missing-repository-view,
 .workspace-pane #cloning-repository-view {
   width: auto;
   max-width: 600px;
+  margin-top: 0;
 }
 
 // Pane headers
