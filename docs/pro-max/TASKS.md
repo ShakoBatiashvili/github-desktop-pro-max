@@ -463,7 +463,7 @@ readonly workspaceLiveModes: ReadonlyMap<number, LiveRefreshMode>
 
 // app-store.ts
 private readonly backgroundFetchers = new Map<number, { readonly hash: string; readonly fetcher: Pick<BackgroundFetcher, 'start' | 'stop'> }>()
-private hasStartedBackgroundFetching = false        // first start uses withInitialSkew = false (upstream: !previouslySelectedRepository)
+private backgroundFetchLaunchDone = false          // set after the launch selection in loadInitialState; fetcher.start(!backgroundFetchLaunchDone) (upstream: !previouslySelectedRepository: the launch is skewed, later selections fetch at once; controller ruling after the 15c review)
 private createBackgroundFetcher: (repository: Repository) => Pick<BackgroundFetcher, 'start' | 'stop'>   // seam; default = the upstream construction
 private liveRefresher: Pick<RepositoryLiveRefresher, 'setVisible' | 'setBackground' | 'dispose'> | null = null
 private readonly liveModes = new Map<number, LiveRefreshMode>()
@@ -491,7 +491,7 @@ Replacements in `app-store.ts`:
 - [ ] **Step 2: Coordinator, tests first** in `pull-request-coordinator-sync-test.ts` (construct `PullRequestCoordinator` as `app-store-indicators-test.ts` does; replace `createUpdater` with a recording fake): `sync starts one updater per target`, `sync stops updaters no longer targeted`, `sync keeps an unchanged updater running` (no stop/start), `sync restarts an updater whose account changed`, `startPullRequestUpdater and stopPullRequestUpdater keep their single-updater behavior`. **Check:** file passes.
 - [ ] **Step 3: Store services, tests first** in `app-store-workspace-services-test.ts` (harness from 15b; repositories built with `gitHubRepoFixture` from `app/test/helpers/github-repo-builder.ts`; fake fetcher factory, fake coordinator `createUpdater`, fake `liveRefresher` assigned to `appStore['liveRefresher']` recording calls; `appStore['appIsFocused'] = true`; a matching account in `appStore['accounts']`):
   - `starts one background fetcher per visible GitHub repository` (A | B: two fakes started; select C into A's pane: A's stopped, C's started).
-  - `the first fetcher starts without skew and later ones with skew`.
+  - `fetchers started during the launch are skewed and later ones start immediately` (restored A|B|C all skewed; a later split immediate; a launch with no GitHub repository still ends the launch).
   - `starts pull request updaters only for visible repositories while the app is focused` (blur: all stopped; focus: started again).
   - `the live refresher gets visible and background repositories, visible first` (call order `setVisible` then `setBackground`; sets disjoint; hidden tab in background).
   - `missing and cloning repositories are not watched or polled`.
