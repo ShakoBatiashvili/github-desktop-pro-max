@@ -1,6 +1,7 @@
 import * as React from 'react'
 import classNames from 'classnames'
 
+import { MinPaneWidth } from '../../lib/workspace/pane-layout'
 import { splitFitsWindow } from '../../lib/workspace/workspace-menu-state'
 import { TabId } from '../../lib/workspace/workspace-state'
 import { Dispatcher } from '../dispatcher'
@@ -27,7 +28,8 @@ interface IWorkspaceProps {
   /**
    * The body: the pane area, or the one repository view with a single pane.
    * A function receives the measured width of the body, `null` until the
-   * first measurement.
+   * first measurement. With one pane it is called again only when the number
+   * of 480px columns that fit changes, not on every resize frame.
    */
   readonly children:
     | React.ReactNode
@@ -35,7 +37,11 @@ interface IWorkspaceProps {
 }
 
 interface IWorkspaceState {
-  /** The body's width in pixels, `null` until the first measurement. */
+  /**
+   * The body's width in pixels, `null` until the first measurement. Exact
+   * with two panes or more; with one, it changes only when the number of
+   * 480px columns that fit does (see onResized).
+   */
   readonly containerWidth: number | null
 
   /** The tab of this window's strip that is being dragged. */
@@ -72,6 +78,9 @@ export class Workspace extends React.Component<
   private observer: ResizeObserver | null = null
   private observed: Element | null = null
 
+  /** The latest positive width measured, which the state may lag behind. */
+  private measuredWidth: number | null = null
+
   /** dragenter minus dragleave on the zone, so its children do not flicker it. */
   private splitZoneEnterCount = 0
 
@@ -84,10 +93,28 @@ export class Workspace extends React.Component<
     }
   }
 
+  public componentDidUpdate() {
+    // A split: the pane area needs the exact width, which the state may not
+    // hold yet (see onResized).
+    const width = this.measuredWidth
+    if (
+      width !== null &&
+      width !== this.state.containerWidth &&
+      this.needsExactWidth
+    ) {
+      this.setState({ containerWidth: width })
+    }
+  }
+
   public componentWillUnmount() {
     this.observer?.disconnect()
     this.observer = null
     this.observed = null
+  }
+
+  /** The pane area lays out two or more panes in the exact width. */
+  private get needsExactWidth() {
+    return this.props.paneCount >= 2
   }
 
   private onBodyRef = (element: HTMLDivElement | null) => {
@@ -111,6 +138,11 @@ export class Workspace extends React.Component<
    * no panes: a width of 0 would give one visible pane and refocus pane 1,
    * which the store would persist over the restored active pane. A width of 0
    * later on (a body hidden for a moment) is ignored for the same reason.
+   *
+   * With one pane nothing lays out in the width: the split rule needs only
+   * how many 480px columns fit. So the state (and the body, which with one
+   * pane is the whole repository view) changes only when that number does,
+   * not on every frame of a window resize.
    */
   private onResized = (entries: ReadonlyArray<ResizeObserverEntry>) => {
     const entry =
@@ -118,11 +150,17 @@ export class Workspace extends React.Component<
       entries[entries.length - 1]
     const width = entry?.contentRect.width
 
+    if (width === undefined || !Number.isFinite(width) || width <= 0) {
+      return
+    }
+
+    this.measuredWidth = width
+    const current = this.state.containerWidth
+    const columns = (w: number) => Math.floor(w / MinPaneWidth)
     if (
-      width !== undefined &&
-      Number.isFinite(width) &&
-      width > 0 &&
-      width !== this.state.containerWidth
+      current === null ||
+      (width !== current &&
+        (this.needsExactWidth || columns(width) !== columns(current)))
     ) {
       this.setState({ containerWidth: width })
     }

@@ -288,6 +288,22 @@ describe('Workspace split zone', () => {
     assert.ok(!zones()[0].classList.contains('workspace__split-zone--refused'))
   })
 
+  it('at three panes in a narrow window the zone gives the pane limit as the reason', () => {
+    // Both reasons hold below 1920px with three panes; `panes` wins.
+    const { zones } = renderWorkspace({ canSplit: false, paneCount: 3 })
+    const [observer] = StubResizeObserver.instances
+    observer.resize(1440)
+    dragTab('docs')
+
+    const [zone] = zones()
+    assert.ok(zone.classList.contains('workspace__split-zone--refused'))
+    assert.strictEqual(zone.getAttribute('data-reason'), 'panes')
+    assert.strictEqual(
+      zone.querySelector('.workspace__split-zone-pill')?.textContent,
+      '3 panes max'
+    )
+  })
+
   it('Cmd+click on a tab splits only while the window has room for another pane', () => {
     const { splitTab, activateTab } = renderWorkspace({ paneCount: 2 })
     const [observer] = StubResizeObserver.instances
@@ -320,5 +336,84 @@ describe('Workspace split zone', () => {
 
     assert.deepStrictEqual(dataTransfer.types, [TabDragMimeType])
     assert.strictEqual(dataTransfer.getData(TabDragMimeType), 't3')
+  })
+})
+
+describe('Workspace body width', () => {
+  let originalGlobal: typeof ResizeObserver
+  let originalWindow: typeof ResizeObserver
+
+  beforeEach(() => {
+    StubResizeObserver.instances = []
+    originalGlobal = globalThis.ResizeObserver
+    originalWindow = window.ResizeObserver
+    Object.assign(globalThis, { ResizeObserver: StubResizeObserver })
+    Object.assign(window, { ResizeObserver: StubResizeObserver })
+  })
+
+  afterEach(() => {
+    Object.assign(globalThis, { ResizeObserver: originalGlobal })
+    Object.assign(window, { ResizeObserver: originalWindow })
+  })
+
+  function renderBody(paneCount: number) {
+    const body = mock.fn((containerWidth: number | null) => (
+      <div className="test-child" />
+    ))
+    const element = (count: number) => (
+      <Workspace
+        tabs={views}
+        showTabStrip={true}
+        canSplit={true}
+        paneCount={count}
+        dispatcher={{} as Dispatcher}
+        onTabContextMenu={() => {}}
+      >
+        {body}
+      </Workspace>
+    )
+    const view = render(element(paneCount))
+    const [observer] = StubResizeObserver.instances
+    const widths = () => body.mock.calls.map(call => call.arguments[0])
+    return { view, observer, widths, element }
+  }
+
+  it('with one pane, a resize re-renders the body only when the number of 480px columns changes', () => {
+    const { observer, widths } = renderBody(1)
+    assert.deepStrictEqual(widths(), [null])
+
+    // The first measurement always counts.
+    observer.resize(1000)
+    assert.deepStrictEqual(widths(), [null, 1000])
+
+    // floor(W / 480) stays 2.
+    observer.resize(1100)
+    observer.resize(1200)
+    assert.deepStrictEqual(widths(), [null, 1000])
+
+    // 3 columns: a split would now fit.
+    observer.resize(1440)
+    assert.deepStrictEqual(widths(), [null, 1000, 1440])
+  })
+
+  it('with two panes, every width reaches the body', () => {
+    const { observer, widths } = renderBody(2)
+
+    observer.resize(1000)
+    observer.resize(1100)
+    observer.resize(1200)
+
+    assert.deepStrictEqual(widths(), [null, 1000, 1100, 1200])
+  })
+
+  it('a second pane gets the latest width, not the one-pane state', () => {
+    const { view, observer, widths, element } = renderBody(1)
+    observer.resize(1000)
+    observer.resize(1200)
+
+    view.rerender(element(2))
+
+    const all = widths()
+    assert.strictEqual(all[all.length - 1], 1200)
   })
 })

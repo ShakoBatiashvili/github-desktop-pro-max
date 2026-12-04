@@ -264,10 +264,7 @@ import {
   TabId,
 } from '../lib/workspace/workspace-state'
 import { PaneHeaderCompactWidthPx } from '../lib/workspace/pane-layout'
-import {
-  getWorkspaceMenuState,
-  splitFitsWindow,
-} from '../lib/workspace/workspace-menu-state'
+import { getWorkspaceMenuState } from '../lib/workspace/workspace-menu-state'
 import {
   activeTabId,
   cycleTabId,
@@ -281,6 +278,7 @@ import { PaneHeader } from './workspace/pane-header'
 import { pixelsToFractions } from './workspace/pane-resize'
 import { TabDragMimeType } from './workspace/workspace-tab-strip'
 import { workspaceShortcutFor } from './workspace/workspace-shortcuts'
+import { canSplitNow, openRowInSplit } from './workspace/open-mode'
 import {
   DividerMenuResize,
   buildDividerContextMenu,
@@ -5010,8 +5008,19 @@ export class App extends React.Component<IAppProps, IAppState> {
 
   /** Cmd+click on a repository-list row. */
   private onOpenInSplit = (repository: Repository | CloningRepository) => {
-    this.props.dispatcher.openRepositoryInSplit(repository)
-    this.props.dispatcher.closeFoldout(FoldoutType.Repository)
+    // Checked again now: the window may have been resized since the render
+    // that offered the split; then it is a plain select.
+    const { dispatcher } = this.props
+    openRowInSplit(
+      repository,
+      this.state.workspace.panes.length,
+      window.innerWidth,
+      {
+        openInSplit: r => dispatcher.openRepositoryInSplit(r),
+        select: r => dispatcher.selectRepository(r, true),
+      }
+    )
+    dispatcher.closeFoldout(FoldoutType.Repository)
   }
 
   /**
@@ -5020,8 +5029,7 @@ export class App extends React.Component<IAppProps, IAppState> {
    * for the pane area's, which spans it.
    */
   private get canOpenInSplit() {
-    const paneCount = this.state.workspace.panes.length
-    return paneCount < MaxPanes && splitFitsWindow(paneCount, window.innerWidth)
+    return canSplitNow(this.state.workspace.panes.length, window.innerWidth)
   }
 
   private onBranchDeleted = (repository: Repository) => {
