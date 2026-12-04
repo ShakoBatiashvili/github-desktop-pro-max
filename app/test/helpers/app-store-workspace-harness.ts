@@ -224,6 +224,12 @@ export async function createWorkspaceAppStore(options?: {
   if (options?.restored ?? true) {
     appStore['restoreWorkspace'](appStore['repositories'])
   }
+  // Background fetchers would fetch (over the network) outside of `settle`:
+  // they do nothing here unless a test installs its own factory.
+  appStore['createBackgroundFetcher'] = () => ({
+    start: () => {},
+    stop: () => {},
+  })
 
   // `_selectRepository` and the refresh start work that nobody awaits. Track
   // it so that a test can wait for it before its folders and databases go;
@@ -294,8 +300,13 @@ export async function createWorkspaceAppStore(options?: {
       return appStore['repositories'].find(r => r.id === added.id)!
     },
     dispose() {
-      appStore['stopBackgroundFetching']()
-      appStore['stopPullRequestUpdater']()
+      for (const { fetcher } of appStore['backgroundFetchers'].values()) {
+        fetcher.stop()
+      }
+      appStore['backgroundFetchers'].clear()
+      pullRequestCoordinator.syncPullRequestUpdaters([])
+      appStore['liveRefresher']?.dispose()
+      appStore['liveRefresher'] = null
       appStore['stopBackgroundPruner']()
       statsDb.close()
     },

@@ -44,6 +44,7 @@ async function importModules() {
     ...(await import('../../../src/models/cloning-repository')),
     ...(await import('../../../src/models/account')),
     ...(await import('../../../src/models/tip')),
+    ...(await import('../../../src/models/tutorial-step')),
     newWorkspaceId: (await import('../../../src/lib/stores/app-store'))
       .newWorkspaceId,
     API: (await import('../../../src/lib/api')).API,
@@ -443,22 +444,59 @@ describe('AppStore workspace', () => {
     await h.settle()
     await h.repositoriesStore.removeRepository(b)
     await h.waitForRepositories(rs => !rs.some(r => r.id === b.id))
-    // The refresh of a removed repository trips over its stash bookkeeping,
-    // which has nothing to do with the workspace.
-    stubStoreMethod(t, 'updateStashEntryCountMetric', async () => {})
 
     // A stale instance, such as a list row or a notification still holds.
-    await appStore._selectRepository(b)
+    const selected = await appStore._selectRepository(b)
 
+    assert.strictEqual(selected, null)
     assert.strictEqual(tabOf(b.id), undefined)
     assert.deepStrictEqual(
       workspace().tabs.map(tab => tab.repositoryId),
       [a.id]
     )
-
-    // The next repositories update brings the selection back to the pane.
-    appStore['updateRepositorySelectionAfterRepositoriesChanged']()
+    // The selection stays on the repository the active pane shows.
     assert.strictEqual(selectedId(), a.id)
+    assertStoreInvariants(appStore)
+  })
+
+  it('opening a removed repository in a split opens no pane and keeps the selection', async t => {
+    const a = await h.addRepository(t, 'A')
+    const b = await h.addRepository(t, 'B')
+    await appStore._selectRepository(a)
+    await h.settle()
+    await h.repositoriesStore.removeRepository(b)
+    await h.waitForRepositories(rs => !rs.some(r => r.id === b.id))
+
+    await appStore._openRepositoryInSplit(b)
+
+    assert.strictEqual(workspace().panes.length, 1)
+    assert.strictEqual(tabOf(b.id), undefined)
+    assert.strictEqual(selectedId(), a.id)
+    assertStoreInvariants(appStore)
+  })
+
+  it('a declined stale selection keeps the snooze and the tutorial step', async t => {
+    const a = await h.addRepository(t, 'A')
+    const b = await h.addRepository(t, 'B')
+    await appStore._selectRepository(a)
+    await h.settle()
+    await h.repositoriesStore.removeRepository(b)
+    await h.waitForRepositories(rs => !rs.some(r => r.id === b.id))
+    appStore['snoozedRepositories'] = new Map([[b.id, Date.now() + 60_000]])
+    appStore['currentOnboardingTutorialStep'] = m.TutorialStep.PickEditor
+    t.after(() => {
+      appStore['snoozedRepositories'] = new Map()
+      appStore['currentOnboardingTutorialStep'] = m.TutorialStep.NotApplicable
+    })
+
+    await appStore._selectRepository(b)
+
+    assert.strictEqual(selectedId(), a.id)
+    assert.strictEqual(appStore['snoozedRepositories'].has(b.id), true)
+    assert.strictEqual(
+      appStore['currentOnboardingTutorialStep'],
+      m.TutorialStep.PickEditor
+    )
   })
 
   it('a repository selected right after it was added gets a tab and keeps it', async t => {
@@ -486,6 +524,8 @@ describe('AppStore workspace', () => {
     assert.deepStrictEqual(appStore.getVisibleRepositories(), [added])
 
     await selecting
+    // Also before the update: the active pane's entry is the selection.
+    assertStoreInvariants(appStore)
     updates.release()
     await h.waitForRepositories(rs => rs.some(r => r.id === added.id))
 
@@ -700,6 +740,144 @@ describe('AppStore workspace', () => {
     assert.strictEqual(activeRepositoryId(s), a.id)
     assert.strictEqual(selectedId(), a.id)
     assertInvariants(s)
+    assertNoCloneBookkeeping()
+  })
+
+  it('focusing the pane of a finished clone selects the clone, then the added repository takes it over', async t => {
+    const { a, path, clone, tab, pane, finish } = await splitWithClone(t)
+    await appStore._focusWorkspacePane(paneIdOf(a.id))
+    await h.settle()
+    await finish(true)
+
+    // The clone is no longer cloning, but its pane can still be focused.
+    await appStore._focusWorkspacePane(pane.id)
+    assert.strictEqual(selectedId(), clone.id)
+    assert.strictEqual(activeRepositoryId(workspace()), clone.id)
+
+    const [added] = await appStore._addRepositories([path])
+    await appStore._selectRepository(added)
+    await h.waitForRepositories(rs => rs.some(r => r.id === added.id))
+
+    const s = workspace()
+    assert.strictEqual(selectedId(), added.id)
+    assert.strictEqual(activeRepositoryId(s), added.id)
+    assert.strictEqual(tabOf(added.id, s)?.id, tab.id)
+    const state = appStore.getState()
+    assert.ok(s.activePaneId !== null)
+    assert.deepStrictEqual(
+      state.workspacePaneSelections.get(s.activePaneId),
+      state.selectedState
+    )
+    assertNoCloneBookkeeping()
+  })
+
+  it('a clone whose added repository is removed before the update loses its tab', async t => {
+    const { a, path, finish } = await splitWithClone(t)
+    await finish(true)
+    const updates = holdRepositoriesUpdates(t)
+    const [added] = await appStore._addRepositories([path])
+    assert.ok(added !== undefined)
+
+    await h.repositoriesStore.removeRepository(added)
+    updates.release()
+    await h.waitForRepositories(rs => !rs.some(r => r.id === added.id))
+    await h.settle()
+
+    // No dead tab is left for the clone or the removed repository.
+    const s = workspace()
+    assert.deepStrictEqual(
+      s.tabs.map(tab => tab.repositoryId),
+      [a.id]
+    )
+    assert.strictEqual(selectedId(), a.id)
+    assertNoCloneBookkeeping()
+  })
+
+  it('an add that throws still ends the wait of a finished clone at its path', async t => {
+    const { a, path, clone, finish } = await splitWithClone(t)
+    await finish(true)
+    const failure = new Error('the add failed')
+    stubStoreMethod(t, 'addRepositoriesCore', async () => {
+      throw failure
+    })
+
+    await assert.rejects(appStore._addRepositories([path]), e => e === failure)
+
+    const s = workspace()
+    assert.strictEqual(tabOf(clone.id, s), undefined)
+    assert.deepStrictEqual(
+      s.tabs.map(tab => tab.repositoryId),
+      [a.id]
+    )
+    assert.strictEqual(selectedId(), a.id)
+    assertNoCloneBookkeeping()
+  })
+
+  it('adding a repository that is already in the list leaves nothing waiting', async t => {
+    const a = await h.addRepository(t, 'A')
+    await appStore._selectRepository(a)
+    await h.settle()
+
+    const added = await appStore._addRepositories([a.path])
+
+    assert.deepStrictEqual(
+      added.map(r => r.id),
+      [a.id]
+    )
+    assert.deepStrictEqual([...appStore['awaitingRepositoriesUpdate']], [])
+  })
+
+  it('an add whose update came first leaves nothing waiting', async t => {
+    const a = await h.addRepository(t, 'A')
+    await appStore._selectRepository(a)
+    const folder = await m.setupEmptyRepository(t)
+    // The repositories update of the add arrives while the add still runs.
+    const addCore = appStore['addRepositoriesCore'].bind(appStore)
+    stubStoreMethod(t, 'addRepositoriesCore', async (paths: string[]) => {
+      const result = await addCore(paths)
+      await h.waitForRepositories(rs => rs.some(r => r.id === result[0]?.id))
+      return result
+    })
+
+    const [added] = await appStore._addRepositories([
+      await realpath(folder.path),
+    ])
+    await appStore._selectRepository(added)
+
+    assert.deepStrictEqual([...appStore['awaitingRepositoriesUpdate']], [])
+    assert.strictEqual(tabOf(added.id)?.repositoryId, added.id)
+    assertNoCloneBookkeeping()
+  })
+
+  it('an account change that reloads the repositories settles the ones it reloaded', async t => {
+    const a = await h.addRepository(t, 'A')
+    await appStore._selectRepository(a)
+    const folder = await m.setupEmptyRepository(t)
+    const updates = holdRepositoriesUpdates(t)
+    const [added] = await appStore._addRepositories([
+      await realpath(folder.path),
+    ])
+    await appStore._selectRepository(added)
+    assert.deepStrictEqual(
+      [...appStore['awaitingRepositoriesUpdate']],
+      [added.id]
+    )
+    // An add that is not in the reloaded list (one still running) keeps
+    // waiting for its own update.
+    const stillAdding = 987_654
+    appStore['awaitingRepositoriesUpdate'].add(stillAdding)
+
+    await appStore._updateRepositoryAccount(a, null)
+
+    assert.deepStrictEqual(
+      [...appStore['awaitingRepositoriesUpdate']],
+      [stillAdding]
+    )
+    assert.strictEqual(tabOf(added.id)?.repositoryId, added.id)
+    assert.strictEqual(selectedId(), added.id)
+
+    updates.release()
+    await h.waitForRepositories(rs => rs.some(r => r.id === added.id))
     assertNoCloneBookkeeping()
   })
 

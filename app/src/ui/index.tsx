@@ -393,15 +393,10 @@ initializeRendererNotificationHandler(notificationsStore)
 trampolineUIHelper.setDispatcher(dispatcher)
 
 ipcRenderer.on('focus', () => {
-  const { selectedState } = appStore.getState()
-
-  // Refresh the currently selected repository on focus (if
-  // we have a selected repository, that is not cloning).
-  if (
-    selectedState &&
-    !(selectedState.type === SelectionType.CloningRepository)
-  ) {
-    dispatcher.refreshRepository(selectedState.repository)
+  // Refresh every repository shown in a pane on focus (not a clone; a missing
+  // one is checked again, which is how it recovers).
+  for (const repository of appStore.getVisibleRepositories()) {
+    dispatcher.refreshRepository(repository)
   }
 
   dispatcher.setAppFocusState(true)

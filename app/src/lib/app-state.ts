@@ -45,6 +45,7 @@ import {
 } from '../models/progress'
 
 import { SignInState } from './stores/sign-in-store'
+import type { LiveRefreshMode } from './stores/helpers/repository-live-refresher'
 
 import { WindowState } from './window-state'
 import { Shell } from './shells'
@@ -135,6 +136,15 @@ export interface IAppState {
     PaneId,
     PossibleSelections | null
   >
+
+  /**
+   * How each repository of a tab is kept fresh, by repository id: `live`
+   * (shown and watched), `polling` (shown, its watcher failed) or
+   * `background` (a hidden tab whose badge is polled). A repository that is
+   * not tracked (missing, cloning, or before the refresher starts) has no
+   * entry. The same object until a mode changes.
+   */
+  readonly workspaceLiveModes: ReadonlyMap<number, LiveRefreshMode>
 
   /**
    * The state of the ongoing (if any) sign in process. See SignInState

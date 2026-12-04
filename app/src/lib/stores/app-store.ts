@@ -381,6 +381,14 @@ import { TypedBaseStore } from './base-store'
 import { MergeTreeResult } from '../../models/merge'
 import { promiseWithMinimumTimeout } from '../promise'
 import { BackgroundFetcher } from './helpers/background-fetcher'
+import {
+  ILiveRefresherDeps,
+  IRepositoryBadge,
+  LiveRefreshMode,
+  RepositoryLiveRefresher,
+} from './helpers/repository-live-refresher'
+import { createFsWatch } from './helpers/repository-fs-watch'
+import { IPullRequestUpdaterTarget } from './pull-request-coordinator'
 import { RepositoryStateCache } from './repository-state-cache'
 import {
   commitGraph_DefaultBranchListWidth,
@@ -611,6 +619,75 @@ import { tabIdForRepository } from '../workspace/workspace-selectors'
 import { workspaceStorageKey } from '../workspace/window-slot'
 
 const LastSelectedRepositoryIDKey = 'last-selected-repository-id'
+
+/**
+ * How long the live refresher waits for a refresh or a badge read of the
+ * store before it gives up on it (see `settleWithin`): the refresher never
+ * starts a second one for a repository while one runs, so one that never
+ * settles would stop the live refresh of that repository for good.
+ */
+const LiveRefreshSettleTimeoutMs = 2 * 60 * 1000
+
+/**
+ * The promise's result, or a rejection when it has not settled within `ms`
+ * (the work itself goes on).
+ */
+function settleWithin<T>(
+  promise: Promise<T>,
+  ms: number,
+  what: string
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timeout = window.setTimeout(
+      () => reject(new Error(`${what} did not settle within ${ms} ms`)),
+      ms
+    )
+    promise.then(
+      value => {
+        window.clearTimeout(timeout)
+        resolve(value)
+      },
+      error => {
+        window.clearTimeout(timeout)
+        reject(error)
+      }
+    )
+  })
+}
+
+/**
+ * Whether both workspaces show the same repositories in their panes (in pane
+ * order) and have the same repositories in their hidden tabs.
+ */
+function sameServiceRepositories(a: IWorkspaceState, b: IWorkspaceState) {
+  const visibleA = visibleRepositoryIds(a)
+  const visibleB = visibleRepositoryIds(b)
+  const hidden = (s: IWorkspaceState, visible: ReadonlyArray<number>) =>
+    s.tabs
+      .map(tab => tab.repositoryId)
+      .filter(id => !visible.includes(id))
+      .sort((x, y) => x - y)
+  const hiddenA = hidden(a, visibleA)
+  const hiddenB = hidden(b, visibleB)
+  return (
+    visibleA.length === visibleB.length &&
+    visibleA.every((id, i) => id === visibleB[i]) &&
+    hiddenA.length === hiddenB.length &&
+    hiddenA.every((id, i) => id === hiddenB[i])
+  )
+}
+
+/** The live refresher of a store (see `AppStore.liveRefresherFactory`). */
+function newLiveRefresher(deps: ILiveRefresherDeps) {
+  return new RepositoryLiveRefresher(deps)
+}
+
+/** Runs `fn` from a promise job, after the current call stack has returned. */
+function runLater(fn: () => void) {
+  Promise.resolve()
+    .then(fn)
+    .catch(e => log.error('A deferred live refresh update failed', e))
+}
 
 /** What `getState` hands out when no account's rulesets apply. */
 const NoRepoRulesets: ReadonlyMap<number, IAPIRepoRuleset> = new Map()
@@ -905,8 +982,51 @@ export class AppStore extends TypedBaseStore<IAppState> {
   /** Makes the ids of new tabs and panes. Tests may replace it. */
   private workspaceIdFactory: () => string = newWorkspaceId
 
-  /** The background fetcher for the currently selected repository. */
-  private currentBackgroundFetcher: BackgroundFetcher | null = null
+  /**
+   * One background fetcher per visible GitHub repository, by repository id,
+   * with the `hash` of the repository it was started with (see
+   * `syncBackgroundFetchers`).
+   */
+  private readonly backgroundFetchers = new Map<
+    number,
+    {
+      readonly hash: string
+      readonly fetcher: Pick<BackgroundFetcher, 'start' | 'stop'>
+    }
+  >()
+
+  /**
+   * Whether a background fetcher was ever started: the first one starts
+   * without the initial skew, every later one with it.
+   */
+  private hasStartedBackgroundFetching = false
+
+  /**
+   * Watches the visible repositories and polls the badges of the hidden tabs
+   * (see `syncLiveRefresher`). Null until `startLiveRefresher`, at the end of
+   * `loadInitialState`.
+   */
+  private liveRefresher: Pick<
+    RepositoryLiveRefresher,
+    'setVisible' | 'setBackground' | 'dispose'
+  > | null = null
+
+  /** Makes the live refresher. Tests replace it. */
+  private liveRefresherFactory: (
+    deps: ILiveRefresherDeps
+  ) => Pick<
+    RepositoryLiveRefresher,
+    'setVisible' | 'setBackground' | 'dispose'
+  > = newLiveRefresher
+
+  /** The live refresh mode of each repository the refresher tracks. */
+  private readonly liveModes = new Map<number, LiveRefreshMode>()
+
+  /**
+   * The copy of `liveModes` that `getState` hands out, made again after a
+   * change (so that it can be compared by reference), or null when stale.
+   */
+  private liveModesSnapshot: ReadonlyMap<number, LiveRefreshMode> | null = null
 
   private currentBranchPruner: BranchPruner | null = null
 
@@ -1007,7 +1127,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
   /** The current repository filter text */
   private repositoryFilterText: string = ''
 
-  private currentMergeTreePromise: Promise<void> | null = null
+  /** The merge check running for each repository, by repository id. */
+  private readonly currentMergeTreePromises = new Map<number, Promise<void>>()
   private currentCommitFilterPromise: Promise<void> | null = null
 
   /** The function to resolve the current Open in Desktop flow. */
@@ -1812,16 +1933,23 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
   /**
    * Sets the workspace and, when it changed (by reference), saves it (see
-   * `saveWorkspace`). Does not emit and does not select anything. Returns
-   * whether it changed.
+   * `saveWorkspace`); when the repositories shown in the panes or those of
+   * the hidden tabs changed, the background services follow them (see
+   * `syncVisibleRepositoryServices`). Does not emit and does not select
+   * anything. Returns whether it changed.
    */
   private applyWorkspace(next: IWorkspaceState): boolean {
     if (next === this.workspace) {
       return false
     }
 
+    const previous = this.workspace
     this.workspace = next
     this.saveWorkspace()
+
+    if (!sameServiceRepositories(previous, next)) {
+      this.syncVisibleRepositoryServices()
+    }
     return true
   }
 
@@ -1978,38 +2106,52 @@ export class AppStore extends TypedBaseStore<IAppState> {
    * the repositories awaiting it are in it now (or were removed again), and
    * finished clones whose add succeeded stop waiting (see
    * `stopWaitingForClone`).
+   *
+   * A list the store read itself (`getAll`) settles only the repositories in
+   * it: an add that is still running may have added its repository after that
+   * read, and it waits for the update that reports it.
    */
-  private settleAwaitingRepositories(): void {
-    for (const id of this.awaitingRepositoriesUpdate) {
-      this.finishedClones.delete(id)
+  private settleAwaitingRepositories(
+    reloaded?: ReadonlyArray<Repository>
+  ): void {
+    for (const id of [...this.awaitingRepositoriesUpdate]) {
+      if (reloaded === undefined || reloaded.some(r => r.id === id)) {
+        this.finishedClones.delete(id)
+        this.awaitingRepositoriesUpdate.delete(id)
+      }
     }
-    this.awaitingRepositoriesUpdate.clear()
   }
 
   /**
    * Ends the wait of the finished clones whose path was just added (see
    * `finishedClones`): when a repository was added there, the next
-   * repositories update hands the tab over; otherwise the tab closes now and
-   * the selection follows the active pane. Also makes the added repositories
-   * count as known until that update.
+   * repositories update hands the tab over (now, when the list has it
+   * already); otherwise the tab closes now and the selection follows the
+   * active pane. Also makes the added repositories that the list does not
+   * have yet count as known until that update.
    */
   private async endCloneAdds(
     paths: ReadonlyArray<string>,
     added: ReadonlyArray<Repository>
   ): Promise<void> {
+    // One that is in the list already (the update came while the add still
+    // ran, or the add returned a repository that was there) waits for nothing.
+    const waitingPaths = new Set<string>()
     for (const repository of added) {
-      this.awaitingRepositoriesUpdate.add(repository.id)
+      if (!this.repositories.some(r => r.id === repository.id)) {
+        this.awaitingRepositoriesUpdate.add(repository.id)
+        waitingPaths.add(normalizePath(repository.path))
+      }
     }
 
     const requested = new Set(paths.map(normalizePath))
-    const addedPaths = new Set(added.map(r => normalizePath(r.path)))
     let dropped = false
     for (const id of [...this.finishedClones.keys()]) {
       const path = this.cloneTabPaths.get(id)
       if (path === undefined || !requested.has(path)) {
         continue
       }
-      if (addedPaths.has(path)) {
+      if (waitingPaths.has(path)) {
         this.awaitingRepositoriesUpdate.add(id)
       } else {
         this.stopWaitingForClone(id)
@@ -2099,6 +2241,14 @@ export class AppStore extends TypedBaseStore<IAppState> {
     )
   }
 
+  /** A copy of `liveModes` that stays the same object until a mode changes. */
+  private getWorkspaceLiveModes(): ReadonlyMap<number, LiveRefreshMode> {
+    if (this.liveModesSnapshot === null) {
+      this.liveModesSnapshot = new Map(this.liveModes)
+    }
+    return this.liveModesSnapshot
+  }
+
   public getState(): IAppState {
     const repositories = [
       ...this.repositories,
@@ -2118,6 +2268,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       selectedState: this.getSelectedState(),
       workspace: this.workspace,
       workspacePaneSelections: this.getWorkspacePaneSelections(),
+      workspaceLiveModes: this.getWorkspaceLiveModes(),
       signInState: this.signInStore.getState(),
       currentPopup: this.popupManager.currentPopup,
       allPopups: this.popupManager.allPopups,
@@ -2893,12 +3044,15 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
     await this.updateOrSelectFirstCommit(repository, commitSHAs)
 
-    if (this.currentMergeTreePromise != null) {
-      return this.currentMergeTreePromise
+    // One merge check per repository at a time: a check of another repository
+    // (another pane) must not stand in for this one's.
+    const running = this.currentMergeTreePromises.get(repository.id)
+    if (running !== undefined) {
+      return running
     }
 
     if (tip.kind === TipState.Valid && aheadBehind.behind > 0) {
-      this.currentMergeTreePromise = this.setupMergabilityPromise(
+      const promise = this.setupMergabilityPromise(
         repository,
         tip.branch,
         action.branch
@@ -2911,10 +3065,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
           this.emitUpdate()
         })
         .finally(() => {
-          this.currentMergeTreePromise = null
+          if (this.currentMergeTreePromises.get(repository.id) === promise) {
+            this.currentMergeTreePromises.delete(repository.id)
+          }
         })
+      this.currentMergeTreePromises.set(repository.id, promise)
 
-      return this.currentMergeTreePromise
+      return promise
     } else {
       this.repositoryStateCache.updateCompareState(repository, () => ({
         mergeStatus: null,
@@ -3497,6 +3654,24 @@ export class AppStore extends TypedBaseStore<IAppState> {
     // The cached repository rulesets are kept per account and are not reset
     // here: a repository shown in another pane may be refreshing with them.
 
+    // The selected repository is the one the active pane shows. Selecting
+    // nothing leaves the workspace alone.
+    if (repository !== null) {
+      this.openSelectedRepositoryInWorkspace(repository)
+
+      // The workspace declined it (a stale instance of a repository that is
+      // gone, such as a list row or a notification still holds): while panes
+      // show other repositories the selection stays on the active pane, and
+      // nothing below (snooze, tutorial, services) acts on it.
+      if (
+        this.workspace.panes.length > 0 &&
+        activeRepositoryId(this.workspace) !== repository.id
+      ) {
+        await this.selectActiveWorkspaceRepository()
+        return null
+      }
+    }
+
     // do this quick check to see if we have a tutorial repository
     // cause if its not we can quickly hide the tutorial pane
     // in the first `emitUpdate` below
@@ -3517,17 +3692,10 @@ export class AppStore extends TypedBaseStore<IAppState> {
       this.removeSnooze(repository)
     }
 
-    // The selected repository is the one the active pane shows. Selecting
-    // nothing leaves the workspace alone.
-    if (repository !== null) {
-      this.openSelectedRepositoryInWorkspace(repository)
-    }
-
     this.selectedRepository = repository
 
     this.emitUpdate()
-    this.stopBackgroundFetching()
-    this.stopPullRequestUpdater()
+    this.syncVisibleRepositoryServices()
     this._clearBanner()
     this.stopBackgroundPruner()
 
@@ -3577,10 +3745,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
     this.notificationsStore.selectRepository(repository)
 
-    return this._selectRepositoryRefreshTasks(
-      refreshedRepository,
-      previouslySelectedRepository
-    )
+    return this._selectRepositoryRefreshTasks(refreshedRepository)
   }
 
   /**
@@ -3723,8 +3888,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
   // finish `_selectRepository`s refresh tasks
   private async _selectRepositoryRefreshTasks(
-    repository: Repository,
-    previouslySelectedRepository: Repository | CloningRepository | null
+    repository: Repository
   ): Promise<Repository | null> {
     this._refreshRepository(repository)
 
@@ -3746,13 +3910,10 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
     // "Clone in Desktop" from a cold start can trigger this twice, and
     // for edge cases where _selectRepository is re-entract, calling this here
-    // ensures we clean up the existing background fetcher correctly (if set)
-    this.stopBackgroundFetching()
-    this.stopPullRequestUpdater()
+    // ensures we clean up the existing background pruner correctly (if set).
+    // The fetchers and pull request updaters follow every visible repository.
+    this.syncVisibleRepositoryServices()
     this.stopBackgroundPruner()
-
-    this.startBackgroundFetching(repository, !previouslySelectedRepository)
-    this.startPullRequestUpdater(repository)
 
     this.startBackgroundPruner(repository)
 
@@ -3802,14 +3963,6 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }
   }
 
-  private stopBackgroundFetching() {
-    const backgroundFetcher = this.currentBackgroundFetcher
-    if (backgroundFetcher) {
-      backgroundFetcher.stop()
-      this.currentBackgroundFetcher = null
-    }
-  }
-
   private refreshMentionables(repository: Repository) {
     const account = getAccountForRepository(this.accounts, repository)
     if (!account || !isRepositoryWithGitHubRepository(repository)) {
@@ -3822,24 +3975,272 @@ export class AppStore extends TypedBaseStore<IAppState> {
     )
   }
 
-  private startPullRequestUpdater(repository: Repository) {
-    // We don't want to run the pull request updater when the app is in
-    // the background.
-    if (this.appIsFocused && isRepositoryWithGitHubRepository(repository)) {
-      const account = getAccountForRepository(this.accounts, repository)
-      if (account !== null) {
-        return this.pullRequestCoordinator.startPullRequestUpdater(
-          repository,
-          account
-        )
-      }
-    }
-    // we always want to stop the current one, to be safe
-    this.pullRequestCoordinator.stopPullRequestUpdater()
+  /** Makes the background fetchers. Tests replace it. */
+  private createBackgroundFetcher: (
+    repository: Repository
+  ) => Pick<BackgroundFetcher, 'start' | 'stop'> = repository =>
+    // Todo: add logic to background checker to check the API before fetching
+    // similar to what's being done in `refreshAllIndicators`
+    new BackgroundFetcher(
+      repository,
+      this.accountsStore,
+      r => this._fetch(r, FetchType.BackgroundTask),
+      r => this.shouldBackgroundFetch(r, null)
+    )
+
+  /**
+   * Whether the repository is shown in a pane (see `getVisibleRepositories`),
+   * or is the selected one.
+   */
+  private isVisibleRepository(repository: Repository): boolean {
+    return (
+      visibleRepositoryIds(this.workspace).includes(repository.id) ||
+      this.isSelectedRepository(repository)
+    )
   }
 
-  private stopPullRequestUpdater() {
-    this.pullRequestCoordinator.stopPullRequestUpdater()
+  /**
+   * The visible repositories that get background services: not missing (a
+   * cloning repository is never one, see `getVisibleRepositories`).
+   */
+  private getServiceRepositories(): ReadonlyArray<Repository> {
+    return this.getVisibleRepositories().filter(r => !r.missing)
+  }
+
+  /**
+   * Makes the background services follow the visible repositories: one
+   * background fetcher per visible GitHub repository, one pull request
+   * updater per visible GitHub repository with a signed-in account while the
+   * app is focused, and the live refresher (see `syncLiveRefresher`).
+   * Idempotent: what is unchanged keeps running.
+   */
+  private syncVisibleRepositoryServices(): void {
+    this.syncBackgroundFetchers()
+    this.syncVisiblePullRequestUpdaters()
+    this.syncLiveRefresher()
+  }
+
+  /**
+   * One fetcher per visible GitHub repository. A fetcher whose repository
+   * changed (another `hash`) or is no longer visible stops; a new one starts.
+   */
+  private syncBackgroundFetchers(): void {
+    const wanted = new Map<number, Repository>()
+    for (const repository of this.getServiceRepositories()) {
+      if (repository.gitHubRepository !== null) {
+        wanted.set(repository.id, repository)
+      }
+    }
+
+    for (const [id, running] of [...this.backgroundFetchers]) {
+      if (wanted.get(id)?.hash !== running.hash) {
+        this.backgroundFetchers.delete(id)
+        running.fetcher.stop()
+      }
+    }
+
+    for (const repository of wanted.values()) {
+      if (!this.backgroundFetchers.has(repository.id)) {
+        const fetcher = this.createBackgroundFetcher(repository)
+        // The very first fetcher fetches at once; the ones after it wait a
+        // random skew, so that panes shown together do not all fetch at once.
+        fetcher.start(this.hasStartedBackgroundFetching)
+        this.hasStartedBackgroundFetching = true
+        this.backgroundFetchers.set(repository.id, {
+          hash: repository.hash,
+          fetcher,
+        })
+      }
+    }
+  }
+
+  /**
+   * One pull request updater per visible GitHub repository that has a
+   * signed-in account, while the app is focused; none while it is not.
+   */
+  private syncVisiblePullRequestUpdaters(): void {
+    const targets = new Array<IPullRequestUpdaterTarget>()
+    if (this.appIsFocused) {
+      for (const repository of this.getServiceRepositories()) {
+        if (isRepositoryWithGitHubRepository(repository)) {
+          const account = getAccountForRepository(this.accounts, repository)
+          if (account !== null) {
+            targets.push({ repository, account })
+          }
+        }
+      }
+    }
+    this.pullRequestCoordinator.syncPullRequestUpdaters(targets)
+  }
+
+  /**
+   * Tells the live refresher what to watch: the visible repositories, THEN
+   * the repositories of the hidden tabs (so that a tab that moves into a pane
+   * is never in neither list). Missing repositories and clones are left out.
+   * Does nothing before `startLiveRefresher`.
+   */
+  private syncLiveRefresher(): void {
+    const refresher = this.liveRefresher
+    if (refresher === null) {
+      return
+    }
+
+    const visible = this.getServiceRepositories()
+    const visibleIds = new Set(visibleRepositoryIds(this.workspace))
+    const background = new Array<Repository>()
+    for (const tab of this.workspace.tabs) {
+      if (!visibleIds.has(tab.repositoryId)) {
+        const repository = this.repositories.find(
+          r => r.id === tab.repositoryId
+        )
+        if (repository !== undefined && !repository.missing) {
+          background.push(repository)
+        }
+      }
+    }
+
+    refresher.setVisible(visible)
+    refresher.setBackground(background)
+  }
+
+  /**
+   * Creates the live refresher once, at the end of `loadInitialState`, and
+   * gives it the repositories: the restored panes were selected while it did
+   * not exist yet.
+   */
+  private startLiveRefresher(): void {
+    if (this.liveRefresher !== null) {
+      return
+    }
+
+    const logWarning = (message: string, error?: unknown) =>
+      log.warn(message, error instanceof Error ? error : undefined)
+
+    // Every call into the store is made from a promise, never synchronously
+    // from inside the refresher (which is not re-entrant): an update of the
+    // store can reach the UI and come back as a `syncLiveRefresher`. And
+    // whatever the store does, the promises the refresher waits on settle.
+    this.liveRefresher = this.liveRefresherFactory({
+      watch: createFsWatch({ log: logWarning }),
+      refreshFull: async id => {
+        await Promise.resolve()
+        return settleWithin(
+          this.refreshLiveRepository(id),
+          LiveRefreshSettleTimeoutMs,
+          `Refreshing repository ${id}`
+        )
+      },
+      readBadge: async id => {
+        await Promise.resolve()
+        return settleWithin(
+          this.readRepositoryBadge(id),
+          LiveRefreshSettleTimeoutMs,
+          `Reading the badge of repository ${id}`
+        )
+      },
+      onBadge: (id, badge) => {
+        runLater(() => this.applyRepositoryBadge(id, badge))
+      },
+      onModeChange: (id, mode) => {
+        if (mode === null) {
+          this.liveModes.delete(id)
+        } else {
+          this.liveModes.set(id, mode)
+        }
+        this.liveModesSnapshot = null
+        runLater(() => this.emitUpdate())
+      },
+      setTimeout: (callback, ms) => window.setTimeout(callback, ms),
+      clearTimeout: handle => window.clearTimeout(handle as number),
+      setInterval: (callback, ms) => window.setInterval(callback, ms),
+      clearInterval: handle => window.clearInterval(handle as number),
+      log: logWarning,
+    })
+
+    this.syncLiveRefresher()
+  }
+
+  /**
+   * The repository with the id as the store knows it now: the selected
+   * instance when it is the selected one, otherwise the one in the list.
+   */
+  private findKnownRepository(id: number): Repository | null {
+    const selected = this.selectedRepository
+    if (selected instanceof Repository && selected.id === id) {
+      return selected
+    }
+    return this.repositories.find(r => r.id === id) ?? null
+  }
+
+  /** The live refresher's full refresh: none for an unknown or missing one. */
+  private async refreshLiveRepository(repositoryId: number): Promise<void> {
+    const repository = this.findKnownRepository(repositoryId)
+    if (repository !== null && !repository.missing) {
+      await this._refreshRepository(repository)
+    }
+  }
+
+  /**
+   * The live refresher's badge of a background repository: its changed files
+   * and how far its branch is ahead of and behind its upstream. Throws when
+   * the repository is unknown, missing or paused, or has no status.
+   */
+  private async readRepositoryBadge(
+    repositoryId: number
+  ): Promise<IRepositoryBadge> {
+    const repository = this.findKnownRepository(repositoryId)
+    if (repository === null || repository.missing) {
+      throw new Error(`Repository ${repositoryId} is unknown or missing`)
+    }
+    if (isRepositoryGitPaused(repository.path)) {
+      throw new Error(`Repository ${repositoryId} is paused`)
+    }
+
+    const status = await withRepositoryGitOperation(
+      repository.path,
+      'read',
+      () => getStatus(repository, true)
+    )
+    if (status === null) {
+      throw new Error(`Repository ${repositoryId} has no status`)
+    }
+
+    return {
+      changedFiles: status.workingDirectory.files.length,
+      ahead: status.branchAheadBehind?.ahead ?? 0,
+      behind: status.branchAheadBehind?.behind ?? 0,
+    }
+  }
+
+  /**
+   * Puts the badge in the repository's indicator (changed files, ahead and
+   * behind; no tracking branch counts as 0 and 0) and emits when that
+   * changed. A repository with no indicator yet is skipped: the indicator
+   * refresh makes it.
+   */
+  private applyRepositoryBadge(
+    repositoryId: number,
+    badge: IRepositoryBadge
+  ): void {
+    const existing = this.localRepositoryStateLookup.get(repositoryId)
+    if (existing === undefined) {
+      return
+    }
+
+    if (
+      existing.changedFilesCount === badge.changedFiles &&
+      (existing.aheadBehind?.ahead ?? 0) === badge.ahead &&
+      (existing.aheadBehind?.behind ?? 0) === badge.behind
+    ) {
+      return
+    }
+
+    this.localRepositoryStateLookup.set(repositoryId, {
+      ...existing,
+      changedFilesCount: badge.changedFiles,
+      aheadBehind: { ahead: badge.ahead, behind: badge.behind },
+    })
+    this.emitUpdate()
   }
 
   public async fetchPullRequest(repoUrl: string, pr: string) {
@@ -3935,32 +4336,6 @@ export class AppStore extends TypedBaseStore<IAppState> {
     )
 
     return false
-  }
-
-  private startBackgroundFetching(
-    repository: Repository,
-    withInitialSkew: boolean
-  ) {
-    if (this.currentBackgroundFetcher) {
-      fatalError(
-        `We should only have on background fetcher active at once, but we're trying to start background fetching on ${repository.name} while another background fetcher is still active!`
-      )
-    }
-
-    if (!repository.gitHubRepository) {
-      return
-    }
-
-    // Todo: add logic to background checker to check the API before fetching
-    // similar to what's being done in `refreshAllIndicators`
-    const fetcher = new BackgroundFetcher(
-      repository,
-      this.accountsStore,
-      r => this._fetch(r, FetchType.BackgroundTask),
-      r => this.shouldBackgroundFetch(r, null)
-    )
-    fetcher.start(withInitialSkew)
-    this.currentBackgroundFetcher = fetcher
   }
 
   /** Load the initial state for the app. */
@@ -4270,6 +4645,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
     this.accountsStore.refresh()
 
     this.updateMenuLabelsForSelectedRepository()
+
+    this.startLiveRefresher()
   }
 
   /**
@@ -4615,6 +4992,10 @@ export class AppStore extends TypedBaseStore<IAppState> {
       this._selectRepository(newSelectedRepository)
       this.emitUpdate()
     }
+
+    // The visible repositories may have changed in place (missing, moved,
+    // renamed) or gone away: the background services follow them.
+    this.syncVisibleRepositoryServices()
   }
 
   /** This shouldn't be called directly. See `Dispatcher`. */
@@ -5966,7 +6347,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
     await this._initializeCompare(repository)
 
-    await this.updateCurrentTutorialStep(repository)
+    // The tutorial step is global and follows focus: the refresh of a
+    // repository in another pane must not overwrite it.
+    if (this.isSelectedRepository(repository)) {
+      await this.updateCurrentTutorialStep(repository)
+    }
 
     if (!repository.defaultBranch && gitStore.defaultBranch) {
       // Don't call _updateRepositoryDefaultBranch, it refreshes the repository
@@ -5983,8 +6368,27 @@ export class AppStore extends TypedBaseStore<IAppState> {
     desktopStashEntryCount: number,
     stashEntryCount: number
   ) {
-    const lastStashEntryCheck =
-      await this.repositoriesStore.getLastStashCheckDate(repository)
+    // A repository removed while its refresh ran has no record any more, and
+    // the store throws for it: there is nothing to measure. The list can still
+    // have it for a moment after the record is gone, hence the catch too.
+    if (
+      this.findKnownRepository(repository.id) === null &&
+      !this.awaitingRepositoriesUpdate.has(repository.id)
+    ) {
+      return
+    }
+    let lastStashEntryCheck: number | null
+    try {
+      lastStashEntryCheck = await this.repositoriesStore.getLastStashCheckDate(
+        repository
+      )
+    } catch (e) {
+      log.warn(
+        `Could not read the last stash check of repository ${repository.id} (removed meanwhile?)`,
+        e
+      )
+      return
+    }
     const threshold = offsetFromNow(-24, 'hours')
     // `lastStashEntryCheck` being equal to `null` means
     // we've never checked for the given repo
@@ -6131,10 +6535,10 @@ export class AppStore extends TypedBaseStore<IAppState> {
   }
 
   private getRepositoriesForIndicatorRefresh = () => {
-    // The currently selected repository will get refreshed by both the
-    // BackgroundFetcher and the refreshRepository call from the
-    // focus event. No point in having the RepositoryIndicatorUpdater do
-    // it as well.
+    // The visible repositories (every pane, and the selected one) will get
+    // refreshed by their BackgroundFetchers, the live refresher and the
+    // refreshRepository calls from the focus event. No point in having the
+    // RepositoryIndicatorUpdater do it as well.
     //
     // Repository-list reloads can create a different object for the selected
     // database row, so compare IDs rather than references. Cloning selections
@@ -6143,12 +6547,12 @@ export class AppStore extends TypedBaseStore<IAppState> {
     // Note that this method should never leak the actual repositories
     // instance since that's a mutable array. We should always return
     // a copy.
-    const selectedRepositoryID =
-      this.selectedRepository instanceof Repository
-        ? this.selectedRepository.id
-        : null
+    const excluded = new Set(visibleRepositoryIds(this.workspace))
+    if (this.selectedRepository instanceof Repository) {
+      excluded.add(this.selectedRepository.id)
+    }
     return this.repositories
-      .filter(x => x.id !== selectedRepositoryID)
+      .filter(x => !excluded.has(x.id))
       .filter(x => !this.snoozedRepositories.has(x.id))
   }
 
@@ -6440,9 +6844,10 @@ export class AppStore extends TypedBaseStore<IAppState> {
     edits: ReadonlyArray<ICommitIdentityEdit>
   ): Promise<void> {
     this.accountsStore.updateCommitIdentitySettings(mode, edits)
-    if (this.selectedRepository instanceof Repository) {
-      await this._refreshAuthor(this.selectedRepository)
-    }
+    // Each visible pane shows its own commit author.
+    await Promise.all(
+      this.getVisibleRepositories().map(r => this._refreshAuthor(r))
+    )
     this.emitUpdate()
   }
 
@@ -6775,10 +7180,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       checkoutProgress,
     }))
 
-    if (
-      this.selectedRepository instanceof Repository &&
-      this.selectedRepository.id === repository.id
-    ) {
+    if (this.isVisibleRepository(repository)) {
       this.emitUpdate()
     }
   }
@@ -7419,29 +7821,28 @@ export class AppStore extends TypedBaseStore<IAppState> {
   }
 
   /**
-   * Refreshes the GitHub repository information for the currently selected
-   * repository when the active account changes. This ensures that permission
-   * information is updated after signing in/out.
+   * Refreshes the GitHub repository information of every visible repository
+   * when the accounts change. This ensures that permission information is
+   * updated after signing in/out. The pull request updaters restart, since
+   * each holds the account it started with.
    */
   private async refreshSelectedRepositoryAfterAccountChange() {
-    const repository = this.selectedRepository
+    this.pullRequestCoordinator.syncPullRequestUpdaters([])
+    this.syncVisibleRepositoryServices()
 
-    if (repository === null || repository instanceof CloningRepository) {
-      return
-    }
-
-    if (!isRepositoryWithGitHubRepository(repository)) {
-      return
-    }
-
-    if (this.accountsStore.getCommitIdentitySettings().mode === 'desktop') {
-      await this._refreshAuthor(repository)
-    }
-
-    this.stopPullRequestUpdater()
-    this.startPullRequestUpdater(repository)
-    this.clearBranchProtectionState(repository)
-    await this.repositoryWithRefreshedGitHubRepository(repository)
+    const refreshAuthor =
+      this.accountsStore.getCommitIdentitySettings().mode === 'desktop'
+    await Promise.all(
+      this.getVisibleRepositories()
+        .filter(isRepositoryWithGitHubRepository)
+        .map(async repository => {
+          if (refreshAuthor) {
+            await this._refreshAuthor(repository)
+          }
+          this.clearBranchProtectionState(repository)
+          await this.repositoryWithRefreshedGitHubRepository(repository)
+        })
+    )
   }
 
   private async updateBranchProtectionsFromAPI(repository: Repository) {
@@ -7896,7 +8297,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     this.repositoryStateCache.update(repository, () => ({
       pushPullFetchProgress,
     }))
-    if (this.isSelectedRepository(repository)) {
+    if (this.isVisibleRepository(repository)) {
       this.emitUpdate()
     }
   }
@@ -11923,11 +12324,14 @@ export class AppStore extends TypedBaseStore<IAppState> {
       this.emitUpdate()
     }
 
+    // Pull request updaters run for every visible repository while the app
+    // is focused, and for none while it is not.
+    this.syncVisiblePullRequestUpdaters()
+
     if (this.appIsFocused) {
       this.updateMenuLabelsForSelectedRepository()
       this.repositoryIndicatorUpdater.resume()
       if (this.selectedRepository instanceof Repository) {
-        this.startPullRequestUpdater(this.selectedRepository)
         // if we're in the tutorial and we don't have an editor yet, check for one!
         if (this.currentOnboardingTutorialStep === TutorialStep.PickEditor) {
           await this._resolveCurrentEditor()
@@ -11935,7 +12339,6 @@ export class AppStore extends TypedBaseStore<IAppState> {
       }
     } else {
       this.repositoryIndicatorUpdater.pause()
-      this.stopPullRequestUpdater()
     }
   }
 
@@ -12054,9 +12457,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
       login
     )
     this.adoptRepository(updated)
-    this.setRepositories(await this.repositoriesStore.getAll())
-    this.updateRepositorySelectionAfterRepositoriesChanged()
-    if (this.isSelectedRepository(updated)) {
+    this.reloadRepositories(await this.repositoriesStore.getAll())
+    if (this.isVisibleRepository(updated)) {
       await this._refreshAuthor(updated)
     }
     this.emitUpdate()
@@ -12147,9 +12549,18 @@ export class AppStore extends TypedBaseStore<IAppState> {
       return
     }
     await this.repositoriesStore.updateRepositoryAccounts(changes)
-    this.setRepositories(await this.repositoriesStore.getAll())
-    this.updateRepositorySelectionAfterRepositoriesChanged()
+    this.reloadRepositories(await this.repositoriesStore.getAll())
     this.emitUpdate()
+  }
+
+  /**
+   * Takes a list of the repositories that the store read itself, as a
+   * repositories update would (see `settleAwaitingRepositories`).
+   */
+  private reloadRepositories(repositories: ReadonlyArray<Repository>) {
+    this.setRepositories(repositories)
+    this.settleAwaitingRepositories(repositories)
+    this.updateRepositorySelectionAfterRepositoriesChanged()
   }
 
   public async _chooseRepositoryAccount(
@@ -12834,7 +13245,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       revertProgress: progress,
     }))
 
-    if (this.isSelectedRepository(repository)) {
+    if (this.isVisibleRepository(repository)) {
       this.emitUpdate()
     }
   }
