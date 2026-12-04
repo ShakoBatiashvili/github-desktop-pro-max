@@ -73,6 +73,7 @@ describe('pane-activity', () => {
       queryInActivePane<HTMLButtonElement>('button.commit-button')?.textContent,
       'only'
     )
-    assert.strictEqual(queryInActivePane('.does-not-exist'), null)
+    // Not strictEqual: a failing comparison of a DOM node stalls the runner.
+    assert.ok(queryInActivePane('.does-not-exist') === null)
   })
 })

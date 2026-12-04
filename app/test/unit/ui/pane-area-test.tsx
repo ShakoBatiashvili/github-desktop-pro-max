@@ -5,6 +5,7 @@ import { act } from 'react-dom/test-utils'
 
 import { MeasuredPaneArea, PaneArea } from '../../../src/ui/workspace/pane-area'
 import { Pane } from '../../../src/ui/workspace/pane'
+import { PaneDivider } from '../../../src/ui/workspace/pane-divider'
 import {
   KeyboardResizeStepPx,
   dividerOffsetsPx,
@@ -242,6 +243,62 @@ describe('PaneArea', () => {
     assert.strictEqual(onResize.mock.callCount(), 1)
   })
 
+  it('a drag stops at the 480px minimum', () => {
+    const workspace = workspaceOf([0.5, 0.5])
+    const { panes, dividers, onResize } = renderArea(workspace, 1200)
+
+    fireEvent.mouseDown(dividers()[0], { clientX: 600, button: 0 })
+    fireEvent.mouseMove(document, { clientX: 1100 })
+    assert.deepStrictEqual(panes().map(widthOf), ['720px', '480px'])
+
+    fireEvent.mouseUp(document, { clientX: 1100 })
+    assert.strictEqual(onResize.mock.callCount(), 1)
+    const [left, right] = onResize.mock.calls[0].arguments[0]
+    assert.ok(Math.abs(left - 0.6) < 1e-9, `left ${left}`)
+    assert.ok(Math.abs(right - 0.4) < 1e-9, `right ${right}`)
+  })
+
+  it('a keyboard step at the 480px minimum writes nothing', () => {
+    // [480, 720]: the left pane is already at the minimum.
+    const { panes, dividers, onResize } = renderArea(
+      workspaceOf([0.4, 0.6]),
+      1200
+    )
+    assert.deepStrictEqual(panes().map(widthOf), ['480px', '720px'])
+
+    fireEvent.keyDown(dividers()[0], { key: 'ArrowLeft' })
+
+    assert.strictEqual(onResize.mock.callCount(), 0)
+    assert.deepStrictEqual(panes().map(widthOf), ['480px', '720px'])
+  })
+
+  it('a divider unmounted in the middle of a drag drops its document listeners', () => {
+    const onDrag = mock.fn((index: number, deltaPx: number) => {})
+    const onDragEnd = mock.fn(() => {})
+    const view = render(
+      <PaneDivider
+        index={0}
+        offsetPx={600}
+        leftFraction={0.5}
+        onDrag={onDrag}
+        onDragEnd={onDragEnd}
+        onKeyboardResize={() => {}}
+        onContextMenu={() => {}}
+      />
+    )
+
+    fireEvent.mouseDown(
+      view.container.querySelector('.workspace-pane-divider') as Element,
+      { clientX: 600, button: 0 }
+    )
+    view.unmount()
+    fireEvent.mouseMove(document, { clientX: 700 })
+    fireEvent.mouseUp(document, { clientX: 700 })
+
+    assert.strictEqual(onDrag.mock.callCount(), 0)
+    assert.strictEqual(onDragEnd.mock.callCount(), 0)
+  })
+
   it('every pane root carries data-repository-name', () => {
     const { panes } = renderArea(workspaceOf([third, third, third]), 1600)
 
@@ -285,6 +342,7 @@ describe('MeasuredPaneArea', () => {
   class StubResizeObserver {
     public static instances: Array<StubResizeObserver> = []
     public readonly observed = new Array<Element>()
+    public disconnects = 0
 
     public constructor(private readonly callback: ResizeObserverCallback) {
       StubResizeObserver.instances.push(this)
@@ -296,7 +354,9 @@ describe('MeasuredPaneArea', () => {
 
     public unobserve() {}
 
-    public disconnect() {}
+    public disconnect() {
+      this.disconnects++
+    }
 
     public resize(width: number) {
       const entries = this.observed.map(
@@ -339,7 +399,7 @@ describe('MeasuredPaneArea', () => {
     )
 
     assert.ok(view.container.querySelector('.workspace-pane-area') !== null)
-    assert.strictEqual(view.container.querySelector('.workspace-pane'), null)
+    assert.equal(view.container.querySelectorAll('.workspace-pane').length, 0)
     assert.strictEqual(onActivePaneHidden.mock.callCount(), 0)
 
     const [observer] = StubResizeObserver.instances
@@ -352,7 +412,7 @@ describe('MeasuredPaneArea', () => {
 
     // A zero width is not a measurement either.
     observer.resize(0)
-    assert.strictEqual(view.container.querySelector('.workspace-pane'), null)
+    assert.equal(view.container.querySelectorAll('.workspace-pane').length, 0)
     assert.strictEqual(onActivePaneHidden.mock.callCount(), 0)
 
     observer.resize(1000)
@@ -364,5 +424,25 @@ describe('MeasuredPaneArea', () => {
       onActivePaneHidden.mock.calls.map(call => call.arguments[0]),
       ['p2']
     )
+  })
+
+  it('disconnects its ResizeObserver when it unmounts', () => {
+    const view = render(
+      <MeasuredPaneArea
+        workspace={workspaceOf([0.5, 0.5])}
+        renderPane={renderPane}
+        onResize={() => {}}
+        onActivePaneHidden={() => {}}
+        onDividerContextMenu={() => {}}
+      />
+    )
+    const [observer] = StubResizeObserver.instances
+    observer.resize(1200)
+    assert.equal(view.container.querySelectorAll('.workspace-pane').length, 2)
+
+    const before = observer.disconnects
+    view.unmount()
+
+    assert.ok(observer.disconnects > before, 'disconnected on unmount')
   })
 })

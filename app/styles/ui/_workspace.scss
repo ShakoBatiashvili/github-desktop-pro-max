@@ -197,12 +197,22 @@ body {
 }
 
 // Pane headers
+// One fixed height in every state (active, inactive, compact), so that a pane
+// that becomes active on mousedown does not move its body under the pointer
+// (a diff selection starts on mousedown and follows the row under the mouse).
+// The interim value is the toolbar's, which the header's buttons are built
+// for; Task 21 sets DESIGN 4.2's 36px row. No state modifier may change it.
 .workspace-pane-header {
   flex: none;
   display: flex;
   align-items: center;
   gap: var(--spacing-half);
+  box-sizing: border-box;
+  height: var(--toolbar-height);
+  min-height: var(--toolbar-height);
+  max-height: var(--toolbar-height);
   min-width: 0;
+  overflow: hidden;
   padding: 0 var(--spacing-half) 0 var(--spacing);
   box-shadow: inset 0 -1px 0 var(--workspace-border-color);
 
@@ -247,20 +257,25 @@ body {
   }
 }
 
+// The toolbar buttons fill the header's fixed height.
 .workspace-pane-header__controls {
   display: flex;
   align-items: stretch;
+  align-self: stretch;
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
 }
 
+// One line, centred in the header's fixed height.
 .workspace-pane-header__summary {
   display: flex;
   align-items: center;
+  align-self: center;
   gap: var(--spacing-half);
   flex: 1 1 0;
   min-width: 0;
+  max-height: 100%;
   overflow: hidden;
   white-space: nowrap;
   color: var(--text-secondary-color);

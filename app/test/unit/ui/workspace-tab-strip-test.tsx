@@ -63,6 +63,17 @@ function renderStrip(
 const callArgs = (fn: { mock: { calls: ReadonlyArray<{ arguments: any }> } }) =>
   fn.mock.calls.map(call => call.arguments[0])
 
+/**
+ * How many elements match. Tests compare counts and indexes, not nodes: a
+ * failing comparison of a DOM node prints the whole node and stalls the runner.
+ */
+const countOf = (root: ParentNode, selector: string) =>
+  root.querySelectorAll(selector).length
+
+/** The index of the focused tab among `tabs`, -1 when focus is elsewhere. */
+const focusedIndex = (tabs: ReadonlyArray<HTMLElement>) =>
+  tabs.findIndex(tab => tab === document.activeElement)
+
 describe('WorkspaceTabStrip', () => {
   afterEach(() => resetTestTimers())
 
@@ -75,7 +86,7 @@ describe('WorkspaceTabStrip', () => {
 
     const tablist = screen.getByRole('tablist')
     assert.ok(tablist.classList.contains('workspace-tab-strip__tabs'))
-    assert.strictEqual(tablist.parentElement, strip)
+    assert.ok(tablist.parentElement === strip, 'the tablist is in the strip')
     assert.strictEqual(tablist.getAttribute('aria-label'), 'Open repositories')
     assert.strictEqual(tablist.getAttribute('aria-orientation'), 'horizontal')
 
@@ -104,10 +115,7 @@ describe('WorkspaceTabStrip', () => {
       ['-1', '0', '-1']
     )
     // Ahead/behind renders only when there is something to show.
-    assert.strictEqual(
-      tabs[0].querySelector('.workspace-tab__ahead-behind'),
-      null
-    )
+    assert.equal(countOf(tabs[0], '.workspace-tab__ahead-behind'), 0)
     assert.match(
       tabs[2].querySelector('.workspace-tab__ahead-behind')?.textContent ?? '',
       /2.*1/
@@ -176,7 +184,11 @@ describe('WorkspaceTabStrip', () => {
 
     // A second click during the fade does nothing.
     fireEvent.click(close)
-    advanceTimersBy(120)
+
+    // Exactly 120ms: not a moment earlier.
+    advanceTimersBy(119)
+    assert.strictEqual(onClose.mock.callCount(), 0)
+    advanceTimersBy(1)
 
     assert.deepStrictEqual(callArgs(onClose), ['t3'])
     assert.strictEqual(onActivate.mock.callCount(), 0)
@@ -210,8 +222,8 @@ describe('WorkspaceTabStrip', () => {
       tabs[1].querySelector('.workspace-tab__badge')?.textContent,
       '3'
     )
-    assert.strictEqual(tabs[0].querySelector('.workspace-tab__badge'), null)
-    assert.strictEqual(tabs[2].querySelector('.workspace-tab__badge'), null)
+    assert.equal(countOf(tabs[0], '.workspace-tab__badge'), 0)
+    assert.equal(countOf(tabs[2], '.workspace-tab__badge'), 0)
   })
 
   it('arrow keys move focus between tabs and Enter activates', () => {
@@ -220,13 +232,13 @@ describe('WorkspaceTabStrip', () => {
 
     tabs[1].focus()
     fireEvent.keyDown(tabs[1], { key: 'ArrowRight' })
-    assert.strictEqual(document.activeElement, tabs[2])
+    assert.strictEqual(focusedIndex(tabs), 2)
 
     // Wraps around both ends.
     fireEvent.keyDown(tabs[2], { key: 'ArrowRight' })
-    assert.strictEqual(document.activeElement, tabs[0])
+    assert.strictEqual(focusedIndex(tabs), 0)
     fireEvent.keyDown(tabs[0], { key: 'ArrowLeft' })
-    assert.strictEqual(document.activeElement, tabs[2])
+    assert.strictEqual(focusedIndex(tabs), 2)
 
     // Moving focus does not activate (manual activation).
     assert.strictEqual(onActivate.mock.callCount(), 0)
@@ -298,10 +310,7 @@ describe('Workspace', () => {
         <div className="test-child" />
       </Workspace>
     )
-    assert.strictEqual(
-      view.container.querySelector('.workspace-tab-strip'),
-      null
-    )
+    assert.equal(countOf(view.container, '.workspace-tab-strip'), 0)
     assert.ok(view.container.querySelector('.workspace__body > .test-child'))
   })
 })

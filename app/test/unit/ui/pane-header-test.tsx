@@ -40,6 +40,13 @@ function renderHeader(
   return { view, header, onFocus, onClose }
 }
 
+/**
+ * How many elements match. Tests compare counts, not nodes: a failing
+ * comparison of a DOM node prints the whole node and stalls the runner.
+ */
+const countOf = (root: ParentNode, selector: string) =>
+  root.querySelectorAll(selector).length
+
 describe('PaneHeader', () => {
   it('the active header renders the controls', () => {
     const { header } = renderHeader()
@@ -53,10 +60,7 @@ describe('PaneHeader', () => {
     const controls = header.querySelector('.workspace-pane-header__controls')
     assert.ok(controls !== null)
     assert.ok(controls.querySelector('.test-control') !== null)
-    assert.strictEqual(
-      header.querySelector('.workspace-pane-header__summary'),
-      null
-    )
+    assert.equal(countOf(header, '.workspace-pane-header__summary'), 0)
   })
 
   it('an inactive header renders the summary and focuses on click', () => {
@@ -68,10 +72,7 @@ describe('PaneHeader', () => {
     })
 
     assert.ok(header.classList.contains('workspace-pane-header--inactive'))
-    assert.strictEqual(
-      header.querySelector('.workspace-pane-header__controls'),
-      null
-    )
+    assert.equal(countOf(header, '.workspace-pane-header__controls'), 0)
     const summary = header.querySelector('.workspace-pane-header__summary')
     assert.ok(summary !== null)
     assert.match(summary.textContent ?? '', /main/)
@@ -103,20 +104,22 @@ describe('PaneHeader', () => {
       'Checking every 10 seconds'
     )
 
-    assert.strictEqual(
-      renderHeader({ liveMode: null }).header.querySelector(
+    assert.equal(
+      countOf(
+        renderHeader({ liveMode: null }).header,
         '.workspace-pane-header__live'
       ),
-      null
+      0
     )
   })
 
   it('the close button is absent when canClose is false', () => {
-    assert.strictEqual(
-      renderHeader({ canClose: false }).header.querySelector(
+    assert.equal(
+      countOf(
+        renderHeader({ canClose: false }).header,
         '.workspace-pane-header__close'
       ),
-      null
+      0
     )
 
     const { header, onClose, onFocus } = renderHeader({ isActive: false })
@@ -197,11 +200,8 @@ describe('PaneHeader', () => {
       const { header } = renderHeader(state)
 
       assert.ok(header.classList.contains('workspace-pane-header--active'))
-      assert.strictEqual(
-        header.querySelector('.workspace-pane-header__controls'),
-        null
-      )
-      assert.strictEqual(header.querySelector('.test-control'), null)
+      assert.equal(countOf(header, '.workspace-pane-header__controls'), 0)
+      assert.equal(countOf(header, '.test-control'), 0)
       const summary = header.querySelector('.workspace-pane-header__summary')
       assert.ok(summary !== null)
       assert.match(
@@ -234,10 +234,7 @@ describe('PaneHeader', () => {
     )
 
     const none = renderHeader({ isActive: false, changedFiles: 0 })
-    assert.strictEqual(
-      none.header.querySelector('.workspace-pane-header__badge'),
-      null
-    )
+    assert.equal(countOf(none.header, '.workspace-pane-header__badge'), 0)
     assert.ok(
       none.header.querySelector('.workspace-pane-header__glyph') !== null
     )
