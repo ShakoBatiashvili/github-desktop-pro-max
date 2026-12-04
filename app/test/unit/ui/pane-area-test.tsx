@@ -3,9 +3,11 @@ import { afterEach, beforeEach, describe, it, mock } from 'node:test'
 import * as React from 'react'
 import { act } from 'react-dom/test-utils'
 
-import { MeasuredPaneArea, PaneArea } from '../../../src/ui/workspace/pane-area'
+import { PaneArea } from '../../../src/ui/workspace/pane-area'
 import { Pane } from '../../../src/ui/workspace/pane'
 import { PaneDivider } from '../../../src/ui/workspace/pane-divider'
+import { Workspace } from '../../../src/ui/workspace/workspace'
+import { Dispatcher } from '../../../src/ui/dispatcher'
 import {
   KeyboardResizeStepPx,
   dividerOffsetsPx,
@@ -272,7 +274,7 @@ describe('PaneArea', () => {
     assert.deepStrictEqual(panes().map(widthOf), ['480px', '720px'])
   })
 
-  it('a divider unmounted in the middle of a drag drops its document listeners', () => {
+  it('a divider unmounted in the middle of a drag drops its document listeners', t => {
     const onDrag = mock.fn((index: number, deltaPx: number) => {})
     const onDragEnd = mock.fn(() => {})
     const view = render(
@@ -287,14 +289,37 @@ describe('PaneArea', () => {
       />
     )
 
+    // Spies installed after the render, so React's own document listeners
+    // are not among the calls.
+    const added = t.mock.method(document, 'addEventListener')
+    const removed = t.mock.method(document, 'removeEventListener')
+    const dragListeners = () =>
+      added.mock.calls
+        .map(call => call.arguments)
+        .filter(([type]) => type === 'mousemove' || type === 'mouseup')
+
     fireEvent.mouseDown(
       view.container.querySelector('.workspace-pane-divider') as Element,
       { clientX: 600, button: 0 }
     )
+    assert.deepStrictEqual(
+      dragListeners().map(([type]) => type),
+      ['mousemove', 'mouseup']
+    )
+
     view.unmount()
+
+    for (const [type, listener] of dragListeners()) {
+      assert.ok(
+        removed.mock.calls.some(
+          call => call.arguments[0] === type && call.arguments[1] === listener
+        ),
+        `the ${type} listener was removed`
+      )
+    }
+
     fireEvent.mouseMove(document, { clientX: 700 })
     fireEvent.mouseUp(document, { clientX: 700 })
-
     assert.strictEqual(onDrag.mock.callCount(), 0)
     assert.strictEqual(onDragEnd.mock.callCount(), 0)
   })
@@ -338,7 +363,7 @@ describe('PaneArea', () => {
   })
 })
 
-describe('MeasuredPaneArea', () => {
+describe('Workspace measuring the pane area', () => {
   class StubResizeObserver {
     public static instances: Array<StubResizeObserver> = []
     public readonly observed = new Array<Element>()
@@ -386,27 +411,55 @@ describe('MeasuredPaneArea', () => {
     Object.assign(window, { ResizeObserver: originalWindow })
   })
 
+  /**
+   * A Workspace whose body is the pane area at the width the Workspace
+   * measured (as App renders it with two panes or more).
+   */
+  function renderMeasured(
+    workspace: IWorkspaceState,
+    onActivePaneHidden: (paneId: PaneId) => void = () => {}
+  ) {
+    return render(
+      <Workspace
+        tabs={[]}
+        showTabStrip={false}
+        canSplit={true}
+        paneCount={workspace.panes.length}
+        dispatcher={{} as Dispatcher}
+        onTabContextMenu={() => {}}
+      >
+        {containerWidth => (
+          <PaneArea
+            workspace={workspace}
+            containerWidth={containerWidth}
+            renderPane={renderPane}
+            onResize={() => {}}
+            onActivePaneHidden={onActivePaneHidden}
+            onDividerContextMenu={() => {}}
+          />
+        )}
+      </Workspace>
+    )
+  }
+
   it('does not render panes or report a hidden active pane before the first measurement', () => {
     const onActivePaneHidden = mock.fn((paneId: PaneId) => {})
-    const view = render(
-      <MeasuredPaneArea
-        workspace={workspaceOf([third, third, third], 'p3')}
-        renderPane={renderPane}
-        onResize={() => {}}
-        onActivePaneHidden={onActivePaneHidden}
-        onDividerContextMenu={() => {}}
-      />
+    const view = renderMeasured(
+      workspaceOf([third, third, third], 'p3'),
+      onActivePaneHidden
     )
 
     assert.ok(view.container.querySelector('.workspace-pane-area') !== null)
     assert.equal(view.container.querySelectorAll('.workspace-pane').length, 0)
     assert.strictEqual(onActivePaneHidden.mock.callCount(), 0)
 
+    // One observer, on the workspace body that holds the pane area.
+    assert.strictEqual(StubResizeObserver.instances.length, 1)
     const [observer] = StubResizeObserver.instances
     assert.ok(observer !== undefined)
     assert.ok(
       observer.observed.includes(
-        view.container.querySelector('.workspace-pane-area') as Element
+        view.container.querySelector('.workspace__body') as Element
       )
     )
 
@@ -427,15 +480,7 @@ describe('MeasuredPaneArea', () => {
   })
 
   it('disconnects its ResizeObserver when it unmounts', () => {
-    const view = render(
-      <MeasuredPaneArea
-        workspace={workspaceOf([0.5, 0.5])}
-        renderPane={renderPane}
-        onResize={() => {}}
-        onActivePaneHidden={() => {}}
-        onDividerContextMenu={() => {}}
-      />
-    )
+    const view = renderMeasured(workspaceOf([0.5, 0.5]))
     const [observer] = StubResizeObserver.instances
     observer.resize(1200)
     assert.equal(view.container.querySelectorAll('.workspace-pane').length, 2)

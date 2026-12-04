@@ -48,3 +48,7 @@ export type MenuIDs =
   | 'increase-active-resizable-width'
   | 'toggle-changes-filter'
   | 'toggle-view-mode-switches'
+  | 'close-tab'
+  | 'split-tab-right'
+  | 'show-next-tab'
+  | 'show-previous-tab'

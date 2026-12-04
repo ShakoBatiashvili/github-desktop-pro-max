@@ -75,6 +75,8 @@ body {
 }
 
 .workspace-tab-strip__tabs {
+  // The tabs' offsetParent: a drag measures its slots from their offsetLeft.
+  position: relative;
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
@@ -157,6 +159,133 @@ body {
   background-color: var(--workspace-badge-background);
   color: var(--workspace-badge-color);
   font-size: var(--font-size-sm);
+}
+
+// Reordering by drag (DESIGN 5.1, provisional: Task 21 sets the final
+// values). Slide mode moves the tabs by whole slots; bar mode (reduced
+// motion) moves nothing and marks the landing side.
+.workspace-tab-strip__tabs[data-drag='slide'] .workspace-tab {
+  transition: transform 160ms ease-out;
+}
+
+.workspace-tab--shift-left {
+  transform: translateX(calc(-1 * var(--workspace-drag-pitch)));
+}
+
+.workspace-tab--shift-right {
+  transform: translateX(var(--workspace-drag-pitch));
+}
+
+// The source is an empty dashed slot at the landing position.
+.workspace-tab--dragging {
+  transform: translateX(calc(var(--workspace-drag-slots, 0) * var(--workspace-drag-pitch, 0px)));
+
+  > * {
+    visibility: hidden;
+  }
+
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border: 1px dashed var(--text-secondary-color);
+    border-radius: inherit;
+    pointer-events: none;
+  }
+}
+
+.workspace-tab--drop-before::before,
+.workspace-tab--drop-after::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  width: 2px;
+  height: 20px;
+  margin-top: -10px;
+  background-color: var(--workspace-accent);
+  pointer-events: none;
+}
+
+.workspace-tab--drop-before::before {
+  left: calc(-1 * var(--workspace-tab-gap) / 2 - 1px);
+}
+
+.workspace-tab--drop-after::before {
+  right: calc(-1 * var(--workspace-tab-gap) / 2 - 1px);
+}
+
+// The drag image: off-screen but laid out, since setDragImage needs a
+// rendered element (DESIGN 5.4).
+.workspace-tab-drag-preview {
+  position: fixed;
+  top: 0;
+  left: -10000px;
+  padding: 16px;
+  pointer-events: none;
+}
+
+.workspace-tab-drag-preview__card {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-half);
+  height: var(--workspace-tab-height);
+  padding: 0 var(--spacing-half);
+  border-radius: var(--workspace-tab-radius);
+  background-color: var(--background-color);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+  color: var(--text-color);
+}
+
+// Split by dragging a tab to the right edge (DESIGN 5.2, 5.3; provisional).
+// It covers the pane area only, never the strip.
+.workspace__split-zone {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 13;
+  width: 64px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-left: 1px dashed var(--workspace-accent);
+  background-color: var(--workspace-hover-overlay);
+
+  &--over {
+    border-left: 2px solid var(--workspace-accent);
+  }
+
+  &--refused {
+    border-left-color: var(--error-color);
+  }
+}
+
+.workspace__split-zone-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 48px;
+  padding: 8px 0;
+  border-radius: var(--workspace-tab-radius);
+  background-color: var(--background-color);
+  color: var(--text-color);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+  pointer-events: none;
+
+  .octicon {
+    color: var(--workspace-accent);
+  }
+
+  .workspace__split-zone--refused & {
+    width: 56px;
+
+    .octicon {
+      color: var(--error-color);
+    }
+  }
 }
 
 // Panes

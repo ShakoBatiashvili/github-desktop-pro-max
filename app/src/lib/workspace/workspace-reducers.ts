@@ -306,16 +306,19 @@ export function reorderTab(
 }
 
 /**
- * Shows the tab in a new pane immediately to the right of the active pane,
- * which becomes active. The new pane takes 1/(n+1) of the width and the n
- * existing panes keep their proportions in the rest. A tab that is already
- * visible is focused instead (no duplicate pane for it), and nothing happens
- * at `MaxPanes` panes or for an unknown tab.
+ * Shows the tab in a new pane immediately to the right of the active pane
+ * (`placement: 'active'`, the default) or after the last pane (`'end'`, a drop
+ * on the split zone at the window's right edge). The new pane becomes active.
+ * It takes 1/(n+1) of the width and the n existing panes keep their
+ * proportions in the rest. A tab that is already visible is focused instead
+ * (no duplicate pane for it), and nothing happens at `MaxPanes` panes or for
+ * an unknown tab.
  */
 export function splitTab(
   s: IWorkspaceState,
   tabId: TabId,
-  newId: () => string
+  newId: () => string,
+  options?: { readonly placement?: 'active' | 'end' }
 ): IWorkspaceState {
   if (findTabById(s, tabId) === undefined) {
     return s
@@ -331,8 +334,10 @@ export function splitTab(
     return s
   }
 
-  // Right of the active pane; at the far right if, wrongly, none is active.
-  const at = (activePaneIndex(s) === -1 ? count - 1 : activePaneIndex(s)) + 1
+  // Right of the active pane; at the far right if asked to or if, wrongly,
+  // none is active.
+  const active = activePaneIndex(s)
+  const at = options?.placement === 'end' || active === -1 ? count : active + 1
   const pane: IWorkspacePane = { id: newId(), tabId }
   const widths = s.paneWidths.map(width => (width * count) / (count + 1))
   widths.splice(at, 0, 1 / (count + 1))

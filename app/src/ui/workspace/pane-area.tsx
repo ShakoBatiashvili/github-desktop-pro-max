@@ -19,8 +19,13 @@ import {
 interface IPaneAreaProps {
   readonly workspace: IWorkspaceState
 
-  /** The width of the pane area, in pixels. */
-  readonly containerWidth: number
+  /**
+   * The width of the pane area, in pixels: the width `Workspace` measured.
+   * `null` until the first measurement: then no pane renders and
+   * `onActivePaneHidden` is never called (a width of 0 would refocus pane 1,
+   * which the store would persist over the restored active pane).
+   */
+  readonly containerWidth: number | null
 
   /** Renders one visible pane (a `Pane`) at its layout width. */
   readonly renderPane: (
@@ -77,9 +82,6 @@ interface IDragStart {
  * the store has them, so the panes do not jump back for a frame.
  */
 export class PaneArea extends React.Component<IPaneAreaProps, IPaneAreaState> {
-  /** The root element, for `MeasuredPaneArea` to observe. */
-  public element: HTMLDivElement | null = null
-
   private dragStart: IDragStart | null = null
 
   /** The hidden active pane last reported, so that it is reported once. */
@@ -119,10 +121,14 @@ export class PaneArea extends React.Component<IPaneAreaProps, IPaneAreaState> {
   }
 
   private get layout() {
-    return computePaneLayout(this.props.containerWidth, this.fractions)
+    return computePaneLayout(this.props.containerWidth ?? 0, this.fractions)
   }
 
   private reportHiddenActivePane() {
+    if (this.props.containerWidth === null) {
+      return
+    }
+
     const { panes, activePaneId } = this.props.workspace
     const { visibleCount } = this.layout
     const activeIndex = panes.findIndex(pane => pane.id === activePaneId)
@@ -201,11 +207,12 @@ export class PaneArea extends React.Component<IPaneAreaProps, IPaneAreaState> {
     this.props.onDividerContextMenu(index, this.layout.widthsPx)
   }
 
-  private onRef = (element: HTMLDivElement | null) => {
-    this.element = element
-  }
-
   public render() {
+    if (this.props.containerWidth === null) {
+      // Not measured yet: the empty container, for one frame (DESIGN 4.8).
+      return <div className="workspace-pane-area" />
+    }
+
     const { panes, activePaneId } = this.props.workspace
     const { visibleCount, widthsPx } = this.layout
     const offsets = dividerOffsetsPx(widthsPx)
@@ -237,106 +244,6 @@ export class PaneArea extends React.Component<IPaneAreaProps, IPaneAreaState> {
       }
     }
 
-    return (
-      <div className="workspace-pane-area" ref={this.onRef}>
-        {children}
-      </div>
-    )
-  }
-}
-
-type IMeasuredPaneAreaProps = Omit<IPaneAreaProps, 'containerWidth'>
-
-interface IMeasuredPaneAreaState {
-  /** The measured width, `null` until the first measurement. */
-  readonly width: number | null
-}
-
-/**
- * A `PaneArea` that measures its own width with a `ResizeObserver`.
- *
- * Until the first measurement arrives it renders the empty container (no
- * panes) and never calls onActivePaneHidden: a width of 0 would give one
- * visible pane and refocus pane 1, which applyWorkspace would persist over the
- * restored active pane. A width of 0 later on (a container that is hidden for
- * a moment) is ignored for the same reason.
- */
-export class MeasuredPaneArea extends React.Component<
-  IMeasuredPaneAreaProps,
-  IMeasuredPaneAreaState
-> {
-  private observer: ResizeObserver | null = null
-  private observed: Element | null = null
-
-  public constructor(props: IMeasuredPaneAreaProps) {
-    super(props)
-    this.state = { width: null }
-  }
-
-  public componentWillUnmount() {
-    this.observer?.disconnect()
-    this.observer = null
-    this.observed = null
-  }
-
-  private observe(element: Element | null) {
-    if (element === this.observed) {
-      return
-    }
-
-    this.observer?.disconnect()
-    this.observed = element
-
-    if (element === null || typeof ResizeObserver === 'undefined') {
-      return
-    }
-
-    this.observer ??= new ResizeObserver(this.onResized)
-    this.observer.observe(element)
-  }
-
-  private onResized = (entries: ReadonlyArray<ResizeObserverEntry>) => {
-    const entry =
-      entries.find(e => e.target === this.observed) ??
-      entries[entries.length - 1]
-    const width = entry?.contentRect.width
-
-    if (
-      width !== undefined &&
-      Number.isFinite(width) &&
-      width > 0 &&
-      width !== this.state.width
-    ) {
-      this.setState({ width })
-    }
-  }
-
-  private onEmptyContainerRef = (element: HTMLDivElement | null) => {
-    if (element !== null) {
-      this.observe(element)
-    }
-  }
-
-  private onPaneAreaRef = (paneArea: PaneArea | null) => {
-    if (paneArea !== null) {
-      this.observe(paneArea.element)
-    }
-  }
-
-  public render() {
-    const { width } = this.state
-    if (width === null) {
-      return (
-        <div className="workspace-pane-area" ref={this.onEmptyContainerRef} />
-      )
-    }
-
-    return (
-      <PaneArea
-        ref={this.onPaneAreaRef}
-        {...this.props}
-        containerWidth={width}
-      />
-    )
+    return <div className="workspace-pane-area">{children}</div>
   }
 }

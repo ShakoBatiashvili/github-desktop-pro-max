@@ -3814,13 +3814,17 @@ export class AppStore extends TypedBaseStore<IAppState> {
   }
 
   /**
-   * Shows the tab in a new pane right of the active one and selects it.
+   * Shows the tab in a new pane right of the active one (after the last one
+   * with `placement: 'end'`) and selects it.
    *
    * This shouldn't be called directly. See `Dispatcher`.
    */
-  public _splitWorkspaceTab(tabId: TabId): Promise<void> {
+  public _splitWorkspaceTab(
+    tabId: TabId,
+    options?: { readonly placement?: 'active' | 'end' }
+  ): Promise<void> {
     return this.commitWorkspace(
-      splitTab(this.workspace, tabId, this.workspaceIdFactory)
+      splitTab(this.workspace, tabId, this.workspaceIdFactory, options)
     )
   }
 

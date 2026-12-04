@@ -380,6 +380,27 @@ describe('AppStore workspace', () => {
     assertInvariants(s)
   })
 
+  it('splitting with placement end adds the pane after the last one', async t => {
+    // Panes A and C, A active; B has a tab in no pane.
+    const { a, b } = await splitAB(t)
+    const c = await h.addRepository(t, 'C')
+    await appStore._selectRepository(c)
+    await appStore._focusWorkspacePane(paneIdOf(a.id))
+    assert.strictEqual(paneOf(b.id), undefined)
+
+    await appStore._splitWorkspaceTab(tabOf(b.id)!.id, { placement: 'end' })
+
+    // Not right of the active pane A, which would give A, B, C.
+    const s = workspace()
+    assert.deepStrictEqual(
+      s.panes.map(pane => pane.tabId),
+      [tabOf(a.id)!.id, tabOf(c.id)!.id, tabOf(b.id)!.id]
+    )
+    assert.strictEqual(s.activePaneId, paneIdOf(b.id))
+    assert.strictEqual(selectedId(), b.id)
+    assertInvariants(s)
+  })
+
   it('closing a pane keeps its tab and selects the pane focused next', async t => {
     const { a, b } = await splitAB(t)
 

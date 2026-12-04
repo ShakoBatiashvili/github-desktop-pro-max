@@ -132,6 +132,13 @@ export function buildDefaultMenuTemplate({
         click: emit('open-new-window'),
         accelerator: 'CmdOrCtrl+Alt+N',
       },
+      {
+        // With fewer than two tabs it closes the window.
+        label: __DARWIN__ ? 'Close Tab' : 'Close tab',
+        id: 'close-tab',
+        accelerator: 'CmdOrCtrl+W',
+        click: emit('close-tab'),
+      },
       separator,
       {
         label: __DARWIN__ ? 'Add Local Repository…' : 'Add &local repository…',
@@ -351,6 +358,25 @@ export function buildDefaultMenuTemplate({
             focusedWindow.webContents.toggleDevTools()
           }
         },
+      },
+      separator,
+      {
+        label: __DARWIN__ ? 'Split Tab Right' : 'Split tab right',
+        id: 'split-tab-right',
+        accelerator: 'CmdOrCtrl+\\',
+        click: emit('split-tab-right'),
+      },
+      {
+        label: __DARWIN__ ? 'Show Next Tab' : 'Show next tab',
+        id: 'show-next-tab',
+        accelerator: 'CmdOrCtrl+Shift+]',
+        click: emit('show-next-tab'),
+      },
+      {
+        label: __DARWIN__ ? 'Show Previous Tab' : 'Show previous tab',
+        id: 'show-previous-tab',
+        accelerator: 'CmdOrCtrl+Shift+[',
+        click: emit('show-previous-tab'),
       },
     ],
   })
@@ -593,7 +619,9 @@ export function buildDefaultMenuTemplate({
       submenu: [
         { role: 'minimize' },
         { role: 'zoom' },
-        { role: 'close' },
+        // Cmd+W is File > Close Tab, which closes the window only with fewer
+        // than two tabs.
+        { role: 'close', accelerator: 'CmdOrCtrl+Alt+Shift+W' },
         separator,
         { role: 'front' },
       ],

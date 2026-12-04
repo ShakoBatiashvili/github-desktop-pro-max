@@ -1,7 +1,11 @@
 import * as React from 'react'
+import classNames from 'classnames'
 
+import { splitFitsWindow } from '../../lib/workspace/workspace-menu-state'
 import { TabId } from '../../lib/workspace/workspace-state'
 import { Dispatcher } from '../dispatcher'
+import { Octicon } from '../octicons'
+import * as octicons from '../octicons/octicons.generated'
 import { WorkspaceTabStrip } from './workspace-tab-strip'
 import { IWorkspaceTabView } from './workspace-view'
 
@@ -12,18 +16,123 @@ interface IWorkspaceProps {
   /** Whether a tab may open in a new pane (fewer than three panes). */
   readonly canSplit: boolean
 
+  /** How many panes the window has (`panes.length`), for the split rule. */
+  readonly paneCount: number
+
   readonly dispatcher: Dispatcher
 
-  /** The pane area, or the one repository view with a single pane. */
-  readonly children: React.ReactNode
+  /** A tab was right-clicked: App shows its menu (it knows the repository). */
+  readonly onTabContextMenu: (tabId: TabId) => void
+
+  /**
+   * The body: the pane area, or the one repository view with a single pane.
+   * A function receives the measured width of the body, `null` until the
+   * first measurement.
+   */
+  readonly children:
+    | React.ReactNode
+    | ((containerWidth: number | null) => React.ReactNode)
+}
+
+interface IWorkspaceState {
+  /** The body's width in pixels, `null` until the first measurement. */
+  readonly containerWidth: number | null
+
+  /** The tab of this window's strip that is being dragged. */
+  readonly draggedTabId: TabId | null
+
+  /** A drag is over the split zone (and the zone accepts it). */
+  readonly isOverSplitZone: boolean
+}
+
+/** Why the split zone refuses a drop (DESIGN 5.3). */
+type SplitRefusal = 'panes' | 'width'
+
+const splitZoneLabels: Record<SplitRefusal | 'ready', string> = {
+  ready: 'Split',
+  panes: '3 panes max',
+  width: 'Window too narrow',
 }
 
 /**
  * The tab strip above the window's panes. It replaces upstream's
  * `#repository` in the app's column; with one tab App renders upstream's view
  * without it.
+ *
+ * It measures its body, the width the pane area has (the window's), once for
+ * everything that needs it: the pane layout, the split zone and the strip's
+ * Cmd+click split. While a tab that is shown in no pane is dragged, a zone at
+ * the right edge opens it in a new pane at the far right, or shows why it
+ * cannot (DESIGN 5.2, 5.3).
  */
-export class Workspace extends React.Component<IWorkspaceProps> {
+export class Workspace extends React.Component<
+  IWorkspaceProps,
+  IWorkspaceState
+> {
+  private observer: ResizeObserver | null = null
+  private observed: Element | null = null
+
+  /** dragenter minus dragleave on the zone, so its children do not flicker it. */
+  private splitZoneEnterCount = 0
+
+  public constructor(props: IWorkspaceProps) {
+    super(props)
+    this.state = {
+      containerWidth: null,
+      draggedTabId: null,
+      isOverSplitZone: false,
+    }
+  }
+
+  public componentWillUnmount() {
+    this.observer?.disconnect()
+    this.observer = null
+    this.observed = null
+  }
+
+  private onBodyRef = (element: HTMLDivElement | null) => {
+    if (element === this.observed) {
+      return
+    }
+
+    this.observer?.disconnect()
+    this.observed = element
+
+    if (element === null || typeof ResizeObserver === 'undefined') {
+      return
+    }
+
+    this.observer ??= new ResizeObserver(this.onResized)
+    this.observer.observe(element)
+  }
+
+  /**
+   * Only a positive width counts. Until the first one, the pane area renders
+   * no panes: a width of 0 would give one visible pane and refocus pane 1,
+   * which the store would persist over the restored active pane. A width of 0
+   * later on (a body hidden for a moment) is ignored for the same reason.
+   */
+  private onResized = (entries: ReadonlyArray<ResizeObserverEntry>) => {
+    const entry =
+      entries.find(e => e.target === this.observed) ??
+      entries[entries.length - 1]
+    const width = entry?.contentRect.width
+
+    if (
+      width !== undefined &&
+      Number.isFinite(width) &&
+      width > 0 &&
+      width !== this.state.containerWidth
+    ) {
+      this.setState({ containerWidth: width })
+    }
+  }
+
+  /** Whether a split would add a pane that the window can show. */
+  private get splitFits() {
+    return splitFitsWindow(this.props.paneCount, this.state.containerWidth)
+  }
+
   private onActivate = (tabId: TabId) => {
     this.props.dispatcher.activateTab(tabId)
   }
@@ -36,19 +145,136 @@ export class Workspace extends React.Component<IWorkspaceProps> {
     this.props.dispatcher.closeTab(tabId)
   }
 
-  public render() {
+  private onReorder = (tabId: TabId, toIndex: number) => {
+    this.props.dispatcher.reorderTab(tabId, toIndex)
+  }
+
+  private onDragStateChange = (draggedTabId: TabId | null) => {
+    this.splitZoneEnterCount = 0
+    this.setState({ draggedTabId, isOverSplitZone: false })
+  }
+
+  /** The dragged tab when the split zone applies: it is shown in no pane. */
+  private get splitCandidate(): TabId | null {
+    const { draggedTabId } = this.state
+    const dragged = this.props.tabs.find(tab => tab.tabId === draggedTabId)
+    return dragged === undefined || dragged.isVisible ? null : dragged.tabId
+  }
+
+  private get splitRefusal(): SplitRefusal | null {
+    if (!this.props.canSplit) {
+      return 'panes'
+    }
+    return this.splitFits ? null : 'width'
+  }
+
+  private onSplitZoneDragEnter = (event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'move'
+    this.splitZoneEnterCount++
+    if (!this.state.isOverSplitZone) {
+      this.setState({ isOverSplitZone: true })
+    }
+  }
+
+  private onSplitZoneDragOver = (event: React.DragEvent<HTMLDivElement>) => {
+    // Without this, Chromium never fires drop on the zone.
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'move'
+  }
+
+  private onSplitZoneDragLeave = () => {
+    this.splitZoneEnterCount = Math.max(0, this.splitZoneEnterCount - 1)
+    if (this.splitZoneEnterCount === 0 && this.state.isOverSplitZone) {
+      this.setState({ isOverSplitZone: false })
+    }
+  }
+
+  private onSplitZoneDrop = (event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    this.splitZoneEnterCount = 0
+    this.setState({ isOverSplitZone: false })
+
+    const tabId = this.splitCandidate
+    if (tabId !== null && this.splitRefusal === null) {
+      this.props.dispatcher.splitTab(tabId, { placement: 'end' })
+    }
+  }
+
+  private renderSplitZone() {
+    if (this.splitCandidate === null) {
+      return null
+    }
+
+    const refusal = this.splitRefusal
+    const pill = (
+      <div className="workspace__split-zone-pill">
+        <Octicon
+          symbol={refusal === null ? octicons.splitView : octicons.circleSlash}
+        />
+        <span>{splitZoneLabels[refusal ?? 'ready']}</span>
+      </div>
+    )
+
+    // A refused zone does not cancel dragover, so the pointer shows that no
+    // drop is possible there and no drop fires.
+    if (refusal !== null) {
+      return (
+        <div
+          className="workspace__split-zone workspace__split-zone--refused"
+          data-reason={refusal}
+          aria-hidden="true"
+        >
+          {pill}
+        </div>
+      )
+    }
+
     return (
-      <div className="workspace">
+      <div
+        className={classNames('workspace__split-zone', {
+          'workspace__split-zone--over': this.state.isOverSplitZone,
+        })}
+        aria-hidden="true"
+        onDragEnter={this.onSplitZoneDragEnter}
+        onDragOver={this.onSplitZoneDragOver}
+        onDragLeave={this.onSplitZoneDragLeave}
+        onDrop={this.onSplitZoneDrop}
+      >
+        {pill}
+      </div>
+    )
+  }
+
+  public render() {
+    const { children } = this.props
+    const body =
+      typeof children === 'function'
+        ? children(this.state.containerWidth)
+        : children
+
+    return (
+      <div
+        className={classNames('workspace', {
+          'workspace--dragging-tab': this.state.draggedTabId !== null,
+        })}
+      >
         {this.props.showTabStrip ? (
           <WorkspaceTabStrip
             tabs={this.props.tabs}
-            canSplit={this.props.canSplit}
+            canSplit={this.props.canSplit && this.splitFits}
             onActivate={this.onActivate}
             onSplit={this.onSplit}
             onClose={this.onClose}
+            onReorder={this.onReorder}
+            onContextMenu={this.props.onTabContextMenu}
+            onDragStateChange={this.onDragStateChange}
           />
         ) : null}
-        <div className="workspace__body">{this.props.children}</div>
+        <div className="workspace__body" ref={this.onBodyRef}>
+          {body}
+          {this.renderSplitZone()}
+        </div>
       </div>
     )
   }

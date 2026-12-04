@@ -78,6 +78,7 @@ import {
   openRepositoryInNewWindow,
   setWindowTitle,
   setWindowSelectedRepository,
+  closeWindow,
 } from './main-process-proxy'
 import { DiscardChanges } from './discard-changes'
 import { Welcome } from './welcome'
@@ -260,12 +261,32 @@ import {
   IWorkspacePane,
   MaxPanes,
   PaneId,
+  TabId,
 } from '../lib/workspace/workspace-state'
 import { PaneHeaderCompactWidthPx } from '../lib/workspace/pane-layout'
+import {
+  getWorkspaceMenuState,
+  splitFitsWindow,
+} from '../lib/workspace/workspace-menu-state'
+import {
+  activeTabId,
+  cycleTabId,
+  nextHiddenTabId,
+  tabIdForShortcutIndex,
+} from '../lib/workspace/workspace-selectors'
 import { Workspace } from './workspace/workspace'
-import { MeasuredPaneArea } from './workspace/pane-area'
+import { PaneArea } from './workspace/pane-area'
 import { Pane } from './workspace/pane'
 import { PaneHeader } from './workspace/pane-header'
+import { pixelsToFractions } from './workspace/pane-resize'
+import { TabDragMimeType } from './workspace/workspace-tab-strip'
+import { workspaceShortcutFor } from './workspace/workspace-shortcuts'
+import {
+  DividerMenuResize,
+  buildDividerContextMenu,
+  buildTabContextMenu,
+  resizeForDividerMenu,
+} from './workspace/workspace-context-menu'
 import {
   IPaneRepositoryActions,
   bindPaneRepositoryActions,
@@ -409,6 +430,8 @@ export class App extends React.Component<IAppProps, IAppState> {
     if (__DARWIN__) {
       window.removeEventListener('keydown', this.onMacOSWindowKeyDown)
     }
+
+    window.removeEventListener('keydown', this.onWorkspaceKeyDown, true)
   }
 
   private async performDeferredLaunchActions() {
@@ -589,6 +612,14 @@ export class App extends React.Component<IAppProps, IAppState> {
         return this.toggleChangesFilterVisibility()
       case 'toggle-view-mode-switches':
         return this.props.dispatcher.toggleViewModeSwitchesVisibility()
+      case 'close-tab':
+        return this.closeActiveTab()
+      case 'split-tab-right':
+        return this.splitTabRight()
+      case 'show-next-tab':
+        return this.showAdjacentTab(1)
+      case 'show-previous-tab':
+        return this.showAdjacentTab(-1)
       default:
         if (isTestMenuEvent(name)) {
           return showTestUI(
@@ -599,6 +630,78 @@ export class App extends React.Component<IAppProps, IAppState> {
           )
         }
         return assertNever(name, `Unknown menu event name: ${name}`)
+    }
+  }
+
+  /** File > Close Tab (Cmd+W): with fewer than two tabs it closes the window. */
+  private closeActiveTab() {
+    const { workspace } = this.state
+    if (workspace.tabs.length < 2) {
+      closeWindow()
+      return
+    }
+
+    const tabId = activeTabId(workspace)
+    if (tabId !== null) {
+      this.props.dispatcher.closeTab(tabId)
+    }
+  }
+
+  /**
+   * View > Split Tab Right (Cmd+\): the next tab that no pane shows, in a new
+   * pane. The menu item may be stale (the window was resized after the last
+   * menu update), so its rule, `splitFitsWindow` included, is checked again
+   * with the current width; a stale item does nothing.
+   */
+  private splitTabRight() {
+    const { workspace } = this.state
+    if (!getWorkspaceMenuState(workspace, window.innerWidth).splitTabRight) {
+      return
+    }
+
+    const tabId = nextHiddenTabId(workspace)
+    if (tabId !== null) {
+      this.props.dispatcher.splitTab(tabId)
+    }
+  }
+
+  /** View > Show Next Tab / Show Previous Tab, and Ctrl+(Shift+)Tab. */
+  private showAdjacentTab(direction: 1 | -1) {
+    const tabId = cycleTabId(this.state.workspace, direction)
+    if (tabId !== null) {
+      this.props.dispatcher.activateTab(tabId)
+    }
+  }
+
+  /**
+   * The workspace's own shortcuts (Ctrl+Tab and Cmd+Opt+digit). In the capture
+   * phase, so that it runs before RepositoryView's Ctrl+Tab handler, which
+   * returns when the event is default-prevented.
+   */
+  private onWorkspaceKeyDown = (event: KeyboardEvent) => {
+    if (
+      event.defaultPrevented ||
+      this.isShowingModal ||
+      this.state.currentFoldout !== null
+    ) {
+      return
+    }
+
+    const { workspace } = this.state
+    const shortcut = workspaceShortcutFor(event, workspace.tabs.length)
+    if (shortcut === null) {
+      return
+    }
+
+    event.preventDefault()
+
+    if (shortcut.kind === 'cycle') {
+      this.showAdjacentTab(shortcut.direction)
+    } else {
+      const tabId = tabIdForShortcutIndex(workspace, shortcut.digit)
+      if (tabId !== null) {
+        this.props.dispatcher.activateTab(tabId)
+      }
     }
   }
 
@@ -1139,6 +1242,13 @@ export class App extends React.Component<IAppProps, IAppState> {
 
   public componentDidMount() {
     document.ondragover = e => {
+      // A workspace tab drag is the strip's and the split zone's: they accept
+      // it where it can land. Accepting it everywhere here would let it drop
+      // on a refused split zone, and its 'copy' would override their 'move'.
+      if (e.dataTransfer?.types.includes(TabDragMimeType)) {
+        return
+      }
+
       if (e.dataTransfer != null) {
         if (this.isShowingModal) {
           e.dataTransfer.dropEffect = 'none'
@@ -1173,6 +1283,8 @@ export class App extends React.Component<IAppProps, IAppState> {
     if (__DARWIN__) {
       window.addEventListener('keydown', this.onMacOSWindowKeyDown)
     }
+
+    window.addEventListener('keydown', this.onWorkspaceKeyDown, true)
 
     document.addEventListener('focus', this.onDocumentFocus, {
       capture: true,
@@ -3753,6 +3865,7 @@ export class App extends React.Component<IAppProps, IAppState> {
         onFilterTextChanged={this.onRepositoryFilterTextChanged}
         selectedRepository={selectedRepository}
         onSelectionChanged={this.onSelectionChanged}
+        onOpenInSplit={this.canOpenInSplit ? this.onOpenInSplit : undefined}
         repositories={repositories}
         recentRepositories={this.state.recentRepositories}
         snoozedRepositories={this.state.snoozedRepositories}
@@ -4510,9 +4623,31 @@ export class App extends React.Component<IAppProps, IAppState> {
     }
 
     const { workspace } = this.state
-    const body = isMultiPane(workspace) ? (
-      <MeasuredPaneArea
-        workspace={workspace}
+
+    // Two panes imply two tabs, so the pane area is always inside Workspace,
+    // which measures the width it lays the panes out in.
+    return shouldShowTabStrip(workspace) || isMultiPane(workspace) ? (
+      <Workspace
+        tabs={this.getWorkspaceTabViews()}
+        showTabStrip={shouldShowTabStrip(workspace)}
+        canSplit={workspace.panes.length < MaxPanes}
+        paneCount={workspace.panes.length}
+        dispatcher={this.props.dispatcher}
+        onTabContextMenu={this.onTabContextMenu}
+      >
+        {this.renderWorkspaceBody}
+      </Workspace>
+    ) : (
+      this.renderSelection(this.state.selectedState, true, null)
+    )
+  }
+
+  /** The panes at the width Workspace measured, or the one repository view. */
+  private renderWorkspaceBody = (containerWidth: number | null) =>
+    isMultiPane(this.state.workspace) ? (
+      <PaneArea
+        workspace={this.state.workspace}
+        containerWidth={containerWidth}
         renderPane={this.renderPane}
         onResize={this.onResizePanes}
         onActivePaneHidden={this.onActivePaneHidden}
@@ -4521,20 +4656,6 @@ export class App extends React.Component<IAppProps, IAppState> {
     ) : (
       this.renderSelection(this.state.selectedState, true, null)
     )
-
-    return shouldShowTabStrip(workspace) ? (
-      <Workspace
-        tabs={this.getWorkspaceTabViews()}
-        showTabStrip={true}
-        canSplit={workspace.panes.length < MaxPanes}
-        dispatcher={this.props.dispatcher}
-      >
-        {body}
-      </Workspace>
-    ) : (
-      body
-    )
-  }
 
   private getWorkspaceTabViews() {
     const state = this.state
@@ -4619,11 +4740,57 @@ export class App extends React.Component<IAppProps, IAppState> {
     this.props.dispatcher.focusPane(rightmostVisiblePaneId)
   }
 
+  /** The divider's menu (DESIGN 4.6, 10.4 item 13). */
   private onDividerContextMenu = (
     index: number,
     widthsPx: ReadonlyArray<number>
   ) => {
-    // Task 16b shows the divider's menu here (DESIGN 4.6, 10.4 item 13).
+    // Each item writes the store once, as a keyboard step does: new pixel
+    // widths for the visible panes, then fractions for every pane.
+    const resize = (kind: DividerMenuResize) => () => {
+      const { paneWidths } = this.state.workspace
+      this.props.dispatcher.resizePanes(
+        pixelsToFractions(
+          resizeForDividerMenu(widthsPx, index, kind),
+          paneWidths
+        )
+      )
+    }
+
+    showContextualMenu(
+      buildDividerContextMenu(widthsPx, index, {
+        makeEqual: resize('equal'),
+        leftTwoThirds: resize('left-two-thirds'),
+        rightTwoThirds: resize('right-two-thirds'),
+        widenLeft: resize('widen-left'),
+        widenRight: resize('widen-right'),
+      })
+    )
+  }
+
+  /** A tab's menu (DESIGN 9.5): open in a new window, move, close. */
+  private onTabContextMenu = (tabId: TabId) => {
+    const { workspace, repositories } = this.state
+    const view = this.getWorkspaceTabViews().find(v => v.tabId === tabId)
+    // Positions in the store's strip, which reorderTab works in.
+    const index = workspace.tabs.findIndex(tab => tab.id === tabId)
+    if (view === undefined || index === -1) {
+      return
+    }
+
+    const { dispatcher } = this.props
+    const repository = repositories.find(r => r.id === view.repositoryId)
+
+    showContextualMenu(
+      buildTabContextMenu(view, index, workspace.tabs.length, {
+        openInNewWindow: () =>
+          this.openRepositoryInNewWindow(repository ?? null),
+        moveLeft: () => dispatcher.reorderTab(tabId, index - 1),
+        moveRight: () => dispatcher.reorderTab(tabId, index + 1),
+        // The store never closes the only tab.
+        close: () => dispatcher.closeTab(tabId),
+      })
+    )
   }
 
   /** The callbacks of a pane's view, bound to the pane's own repository. */
@@ -4839,6 +5006,22 @@ export class App extends React.Component<IAppProps, IAppState> {
   private onSelectionChanged = (repository: Repository | CloningRepository) => {
     this.props.dispatcher.selectRepository(repository, true)
     this.props.dispatcher.closeFoldout(FoldoutType.Repository)
+  }
+
+  /** Cmd+click on a repository-list row. */
+  private onOpenInSplit = (repository: Repository | CloningRepository) => {
+    this.props.dispatcher.openRepositoryInSplit(repository)
+    this.props.dispatcher.closeFoldout(FoldoutType.Repository)
+  }
+
+  /**
+   * Whether a split may open now: under three panes, and room in the window
+   * for the new pane (the split rule, DESIGN 4.7). The window's width stands in
+   * for the pane area's, which spans it.
+   */
+  private get canOpenInSplit() {
+    const paneCount = this.state.workspace.panes.length
+    return paneCount < MaxPanes && splitFitsWindow(paneCount, window.innerWidth)
   }
 
   private onBranchDeleted = (repository: Repository) => {

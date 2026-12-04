@@ -487,9 +487,15 @@ export class Dispatcher {
     return this.appStore._reorderWorkspaceTab(tabId, toIndex)
   }
 
-  /** Show the workspace tab in a new pane right of the active one. */
-  public splitTab(tabId: TabId): Promise<void> {
-    return this.appStore._splitWorkspaceTab(tabId)
+  /**
+   * Show the workspace tab in a new pane right of the active one, or after the
+   * last pane with `placement: 'end'`.
+   */
+  public splitTab(
+    tabId: TabId,
+    options?: { readonly placement?: 'active' | 'end' }
+  ): Promise<void> {
+    return this.appStore._splitWorkspaceTab(tabId, options)
   }
 
   /** Focus the pane (and select its repository). */

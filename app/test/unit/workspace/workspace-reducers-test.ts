@@ -389,6 +389,46 @@ describe('splitTab', () => {
     const next = ok(splitTab(s, 'C', idFactory('n')))
     assertClose(next.paneWidths, [0.1, 1 / 3, 0.85 * (2 / 3)])
   })
+
+  it('split with placement end inserts the pane after the last one and activates it', () => {
+    const s = ws(
+      ['A', 'B', 'C'],
+      [
+        ['p1', 'A'],
+        ['p2', 'B'],
+      ],
+      { active: 'p1' }
+    )
+
+    const atEnd = ok(splitTab(s, 'C', idFactory('n'), { placement: 'end' }))
+    assert.deepStrictEqual(paneTabIdsOf(atEnd), ['A', 'B', 'C'])
+    assert.deepStrictEqual(paneIdsOf(atEnd), ['p1', 'p2', 'n1'])
+    assert.strictEqual(atEnd.activePaneId, 'n1')
+    assertClose(atEnd.paneWidths, [1 / 3, 1 / 3, 1 / 3])
+
+    // The default (and 'active') still inserts right of the active pane.
+    for (const next of [
+      ok(splitTab(s, 'C', idFactory('n'))),
+      ok(splitTab(s, 'C', idFactory('n'), { placement: 'active' })),
+    ]) {
+      assert.deepStrictEqual(paneTabIdsOf(next), ['A', 'C', 'B'])
+      assert.strictEqual(next.activePaneId, 'n1')
+      assertClose(next.paneWidths, [1 / 3, 1 / 3, 1 / 3])
+    }
+
+    // Unequal widths: the existing panes keep their proportions either way.
+    const unequal = ws(
+      ['A', 'B', 'C'],
+      [
+        ['p1', 'A'],
+        ['p2', 'B'],
+      ],
+      { active: 'p1', widths: [0.6, 0.4] }
+    )
+    const end = ok(splitTab(unequal, 'C', idFactory('n'), { placement: 'end' }))
+    assertClose(end.paneWidths, [0.6 * (2 / 3), 0.4 * (2 / 3), 1 / 3])
+    assert.ok(Math.abs(end.paneWidths.reduce((a, b) => a + b, 0) - 1) <= 1e-9)
+  })
 })
 
 describe('closeTab', () => {

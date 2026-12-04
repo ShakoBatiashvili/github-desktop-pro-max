@@ -61,6 +61,8 @@ import { generateRepositoryListContextMenu } from '../repositories-list/reposito
 import { generateWorktreeListItemContextMenu } from '../repositories-list/repository-list-item-context-menu'
 import { openRepositoryInNewWindow } from '../main-process-proxy'
 import { SectionFilterList } from '../lib/section-filter-list'
+import { ClickSource } from '../lib/list/section-list'
+import { openModeFromClick } from '../workspace/open-mode'
 import { assertNever } from '../../lib/fatal-error'
 import { IAheadBehind } from '../../models/branch'
 import { ShowBranchNameInRepoListSetting } from '../../models/show-branch-name-in-repo-list'
@@ -87,6 +89,13 @@ interface IRepositoriesListProps {
 
   /** Called when a repository has been selected. */
   readonly onSelectionChanged: (repository: Repositoryish) => void
+
+  /**
+   * Called instead of `onSelectionChanged` for Cmd+click (or Cmd+Enter) on a
+   * row, to open the repository in a new pane. Left out while a split is not
+   * allowed: then Cmd+click is a plain click.
+   */
+  readonly onOpenInSplit?: (repository: Repositoryish) => void
 
   /** Whether the user has enabled the setting to confirm removing a repository from the app */
   readonly askForConfirmationOnRemoveRepository: boolean
@@ -1198,7 +1207,7 @@ export class RepositoriesList extends React.Component<
     this.props.dispatcher.changeRepositoryGroupName(repository, groupName)
   }
 
-  private onItemClick = (item: IRepositoryListItem) => {
+  private onItemClick = (item: IRepositoryListItem, source: ClickSource) => {
     const hasIndicator =
       item.changedFilesCount > 0 ||
       (item.aheadBehind !== null
@@ -1216,6 +1225,16 @@ export class RepositoriesList extends React.Component<
     ) {
       this.props.dispatcher.closeFoldout(FoldoutType.Repository)
       this.props.dispatcher.switchWorktree(item.repository, item.worktree)
+      return
+    }
+
+    // Whether a split is allowed is App's to say, through onOpenInSplit.
+    const { onOpenInSplit } = this.props
+    if (
+      onOpenInSplit !== undefined &&
+      openModeFromClick(source.event, true) === 'split'
+    ) {
+      onOpenInSplit(item.repository)
       return
     }
 
