@@ -624,7 +624,9 @@ const LastSelectedRepositoryIDKey = 'last-selected-repository-id'
  * How long the live refresher waits for a refresh or a badge read of the
  * store before it gives up on it (see `settleWithin`): the refresher never
  * starts a second one for a repository while one runs, so one that never
- * settles would stop the live refresh of that repository for good.
+ * settles would stop the live refresh of that repository for good. A refresh
+ * that really takes longer is cut off too: the refresher may then start the
+ * next one while it still runs.
  */
 const LiveRefreshSettleTimeoutMs = 2 * 60 * 1000
 
@@ -996,10 +998,14 @@ export class AppStore extends TypedBaseStore<IAppState> {
   >()
 
   /**
-   * Whether a background fetcher was ever started: the first one starts
-   * without the initial skew, every later one with it.
+   * Whether the launch pass of `loadInitialState` is over (set right after it
+   * selected the restored workspace's repository, whether or not any fetcher
+   * started). Every fetcher started before (all the restored panes, and one
+   * started by a repositories update that came before the restore) waits the
+   * initial skew, so that the app does not fetch them all at once at launch;
+   * every later one fetches at once (upstream: `!previouslySelectedRepository`).
    */
-  private hasStartedBackgroundFetching = false
+  private backgroundFetchLaunchDone = false
 
   /**
    * Watches the visible repositories and polls the badges of the hidden tabs
@@ -4042,10 +4048,9 @@ export class AppStore extends TypedBaseStore<IAppState> {
     for (const repository of wanted.values()) {
       if (!this.backgroundFetchers.has(repository.id)) {
         const fetcher = this.createBackgroundFetcher(repository)
-        // The very first fetcher fetches at once; the ones after it wait a
-        // random skew, so that panes shown together do not all fetch at once.
-        fetcher.start(this.hasStartedBackgroundFetching)
-        this.hasStartedBackgroundFetching = true
+        // Skewed during the launch pass, at once after it (see
+        // `backgroundFetchLaunchDone`).
+        fetcher.start(!this.backgroundFetchLaunchDone)
         this.backgroundFetchers.set(repository.id, {
           hash: repository.hash,
           fetcher,
@@ -4375,6 +4380,9 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
     this.restoreWorkspace(repositories)
     this.updateRepositorySelectionAfterRepositoriesChanged()
+    // The synchronous part of the selection above has started the fetchers
+    // of every restored pane (skewed); from here on they fetch at once.
+    this.backgroundFetchLaunchDone = true
 
     this.sidebarWidth = constrain(
       getNumber(sidebarWidthConfigKey, defaultSidebarWidth)

@@ -1762,6 +1762,11 @@ describe('RepositoryLiveRefresher', () => {
       assert.deepStrictEqual(h.modes, [{ id: 1, mode: 'live' }])
 
       h.watcher.latest(A.path).onError(new Error('the watcher broke'))
+      // A watcher that breaks later is reported at once, not at the next call.
+      assert.deepStrictEqual(h.modes, [
+        { id: 1, mode: 'live' },
+        { id: 1, mode: 'polling' },
+      ])
       h.refresher.setVisible([A]) // still polling, nothing restarted
       h.refresher.setBackground([A]) // visible wins: no change
       h.refresher.setVisible([]) // now only in the background list

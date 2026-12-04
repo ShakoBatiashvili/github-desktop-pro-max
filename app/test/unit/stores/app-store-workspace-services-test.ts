@@ -35,6 +35,7 @@ import {
   emptyWorkspace,
   PaneId,
 } from '../../../src/lib/workspace/workspace-state'
+import { workspaceStorageKey } from '../../../src/lib/workspace/window-slot'
 
 // Everything that reaches `models/repository` or `lib/app-state` is imported
 // after the harness has mocked `main-process-proxy`.
@@ -192,6 +193,15 @@ describe('AppStore services for every visible repository', () => {
     stubStoreMethod(t, 'refreshMentionables', () => {})
     stubStoreMethod(t, 'addUpstreamRemoteIfNeeded', async () => {})
     stubStoreMethod(t, 'startBackgroundPruner', () => {})
+    // The select loads the stored pull requests without awaiting them and then
+    // runs `git remote`: settle the load at once, inside the test, and skip
+    // the rest (it could otherwise outlive the test and its folders).
+    t.mock.method(
+      appStore['pullRequestCoordinator'],
+      'getAllPullRequests',
+      async () => []
+    )
+    stubStoreMethod(t, 'onPullRequestChanged', async () => {})
     return refreshed
   }
 
@@ -341,24 +351,265 @@ describe('AppStore services for every visible repository', () => {
     appStore['selectedRepository'] = c
   })
 
-  it('the first fetcher starts without skew and later ones with skew', async t => {
+  /**
+   * Replaces the store of this test with one at startup: its workspace is not
+   * restored yet, as `loadInitialState` finds it.
+   */
+  async function restartAtStartup() {
+    await h.settle()
+    h.dispose()
+    h = await createWorkspaceAppStore({ restored: false })
+    appStore = h.appStore
+    let n = 0
+    appStore['workspaceIdFactory'] = () => `id${++n}`
+  }
+
+  /**
+   * Runs `loadInitialState` with `repositories` in the repositories store,
+   * alice signed in and `saved` as the saved workspace, up to the end of its
+   * workspace part: it is stopped right after (the rest loads settings and
+   * editors and starts the live refresher).
+   */
+  async function launch(
+    t: TestContext,
+    repositories: ReadonlyArray<Repository>,
+    saved: string | null
+  ) {
+    if (saved !== null) {
+      localStorage.setItem(workspaceStorageKey(0), saved)
+    }
+    t.mock.method(h.repositoriesStore, 'getAll', async () => repositories)
+    t.mock.method(
+      h.repositoriesStore,
+      'migrateForkAccountAssignments',
+      async () => {}
+    )
+    t.mock.method(
+      h.repositoriesStore,
+      'migrateAccountAssignments',
+      async () => {}
+    )
+    t.mock.method(appStore['accountsStore'], 'getAll', async () => [
+      account('alice'),
+    ])
+    const stop = new Error('stop after the workspace part')
+    stubStoreMethod(t, 'updateResizableConstraints', () => {
+      throw stop
+    })
+    await assert.rejects(appStore.loadInitialState(), e => e === stop)
+  }
+
+  it('the fetchers of the launch pass start skewed and later ones fetch at once', async t => {
+    await restartAtStartup()
     const {
-      repositories: [a, b, c],
-    } = await setUp(t, 'A', 'B', 'C')
+      repositories: [a, b, c, d],
+    } = await setUp(t, 'A', 'B', 'C', 'D')
+    const { fetchers, running } = recordFetchers()
+
+    // A repositories update selects D while the app loads, before the restore.
+    await appStore._selectRepository(d)
+    // The saved workspace is A | B | C, with C's pane focused.
+    const saved = JSON.stringify({
+      version: 1,
+      tabs: [a, b, c].map(r => ({ id: `t${r.id}`, repositoryId: r.id })),
+      panes: [a, b, c].map(r => ({ id: `p${r.id}`, tabId: `t${r.id}` })),
+      activePaneId: `p${c.id}`,
+      paneWidths: [0.3, 0.3, 0.4],
+    })
+    await launch(t, [a, b, c, d], saved)
+
+    assert.deepStrictEqual(running(), [a.id, b.id, c.id])
+    assert.strictEqual(selectedId(), c.id)
+    // Every fetcher started before the launch pass ended waits the skew.
+    assert.deepStrictEqual(
+      fetchers.map(f => [f.repositoryId, f.starts, f.stops]),
+      [
+        [d.id, [true], 1],
+        [a.id, [true], 0],
+        [b.id, [true], 0],
+        [c.id, [true], 0],
+      ]
+    )
+
+    // After it, a repository shown in a pane fetches at once (at three panes
+    // D replaces C in the focused pane).
+    await appStore._openRepositoryInSplit(d)
+    assert.deepStrictEqual(running(), [a.id, b.id, d.id])
+    assert.deepStrictEqual(fetchers[fetchers.length - 1], {
+      repositoryId: d.id,
+      starts: [false],
+      stops: 0,
+    })
+  })
+
+  it('a launch that shows no GitHub repository still ends the launch pass', async t => {
+    await restartAtStartup()
+    t.mock.method(window, 'requestAnimationFrame', () => 0)
+    stubNetwork(t)
     const { fetchers } = recordFetchers()
 
-    await appStore._selectRepository(a)
-    await appStore._openRepositoryInSplit(b)
-    await appStore._openRepositoryInSplit(c)
+    await launch(t, [], null)
+    assert.strictEqual(fetchers.length, 0)
+
+    const e = publishedCopy(
+      new m.Repository('/repositories/e', 4242, null, false, 'E'),
+      'alice'
+    )
+    appStore['repositories'] = [e]
+    await appStore._selectRepository(e)
 
     assert.deepStrictEqual(
       fetchers.map(f => [f.repositoryId, f.starts]),
-      [
-        [a.id, [false]],
-        [b.id, [true]],
-        [c.id, [true]],
-      ]
+      [[e.id, [false]]]
     )
+  })
+
+  it('closing a pane and then its hidden tab moves its services along', async t => {
+    const {
+      repositories: [a, b],
+    } = await setUp(t, 'A', 'B')
+    const fake = recordRefresher()
+    const { running: fetching } = recordFetchers()
+    const { running: updating } = recordUpdaters()
+    await appStore._selectRepository(a)
+    await appStore._openRepositoryInSplit(b)
+    await appStore._focusWorkspacePane(paneIdOf(a.id))
+    assert.deepStrictEqual(fetching(), [a.id, b.id])
+    assert.deepStrictEqual(updating(), [a.id, b.id])
+
+    // B's pane closes while A keeps the focus: no selection happens.
+    await appStore._closeWorkspacePane(paneIdOf(b.id))
+    assert.strictEqual(selectedId(), a.id)
+    assert.deepStrictEqual(fetching(), [a.id])
+    assert.deepStrictEqual(updating(), [a.id])
+    assert.deepStrictEqual(fake.last(), [
+      { kind: 'visible', ids: [a.id] },
+      { kind: 'background', ids: [b.id] },
+    ])
+
+    const tabOfB = workspace().tabs.find(tab => tab.repositoryId === b.id)
+    assert.ok(tabOfB !== undefined)
+    await appStore._closeWorkspaceTab(tabOfB.id)
+    assert.deepStrictEqual(fake.last(), [
+      { kind: 'visible', ids: [a.id] },
+      { kind: 'background', ids: [] },
+    ])
+  })
+
+  it('a visible repository that turns missing in place loses its services', async t => {
+    const {
+      repositories: [a, b],
+    } = await setUp(t, 'A', 'B')
+    const fake = recordRefresher()
+    const { running: fetching } = recordFetchers()
+    const { running: updating } = recordUpdaters()
+    await appStore._selectRepository(a)
+    await appStore._openRepositoryInSplit(b)
+    await appStore._focusWorkspacePane(paneIdOf(a.id))
+    assert.deepStrictEqual(fetching(), [a.id, b.id])
+
+    // A repositories update in which B (not focused) is missing: neither the
+    // workspace nor the selection changes.
+    appStore['repositories'] = [a, publishedCopy(b, 'alice', true)]
+    appStore['updateRepositorySelectionAfterRepositoriesChanged']()
+
+    assert.strictEqual(selectedId(), a.id)
+    assert.deepStrictEqual(fetching(), [a.id])
+    assert.deepStrictEqual(updating(), [a.id])
+    assert.deepStrictEqual(fake.last(), [
+      { kind: 'visible', ids: [a.id] },
+      { kind: 'background', ids: [] },
+    ])
+
+    appStore['repositories'] = [a, b]
+    appStore['updateRepositorySelectionAfterRepositoriesChanged']()
+    assert.deepStrictEqual(fetching(), [a.id, b.id])
+  })
+
+  it('a refresh that never settles is given up after the settle timeout', async t => {
+    const {
+      repositories: [a],
+    } = await setUp(t, 'A')
+    await appStore._selectRepository(a)
+    const fake = fakeRefresher()
+    let deps: ILiveRefresherDeps | undefined
+    appStore['liveRefresherFactory'] = (d: ILiveRefresherDeps) => {
+      deps = d
+      return fake.refresher
+    }
+    appStore['startLiveRefresher']()
+    assert.ok(deps !== undefined)
+
+    stubStoreMethod(t, '_refreshRepository', () => new Promise<void>(() => {}))
+    const timers = new Array<{ callback: () => void; ms: number }>()
+    t.mock.method(window, 'setTimeout', (callback: () => void, ms: number) => {
+      timers.push({ callback, ms })
+      return 4242
+    })
+    const cleared = t.mock.method(window, 'clearTimeout', () => {})
+
+    let outcome: unknown = 'pending'
+    const settled = () => outcome
+    deps.refreshFull(a.id).then(
+      () => (outcome = 'resolved'),
+      e => (outcome = e)
+    )
+    await flush()
+
+    const timeout = timers.find(x => x.ms >= 60_000)
+    assert.ok(timeout !== undefined, 'a settle timeout was armed')
+    assert.strictEqual(settled(), 'pending')
+    timeout.callback()
+    await flush()
+    assert.ok(settled() instanceof Error, 'rejected after the timeout')
+    assert.match(String(settled()), /did not settle/)
+    assert.strictEqual(cleared.mock.callCount(), 0)
+
+    // A refresh that settles clears its timeout.
+    stubStoreMethod(t, '_refreshRepository', async () => {})
+    await deps.refreshFull(a.id)
+    assert.strictEqual(cleared.mock.callCount(), 1)
+  })
+
+  it('commit identity settings refresh the author of every visible repository', async t => {
+    const {
+      repositories: [a, b],
+    } = await setUp(t, 'A', 'B')
+    await appStore._selectRepository(a)
+    await appStore._openRepositoryInSplit(b)
+    const authors = new Array<number>()
+    stubStoreMethod(t, '_refreshAuthor', async (r: Repository) => {
+      authors.push(r.id)
+    })
+    t.mock.method(
+      appStore['accountsStore'],
+      'updateCommitIdentitySettings',
+      () => {}
+    )
+
+    await appStore._updateCommitIdentitySettings('desktop', [])
+
+    assert.deepStrictEqual(
+      authors.sort((x, y) => x - y),
+      [a.id, b.id]
+    )
+  })
+
+  it('an account change of a visible repository in another pane refreshes its author', async t => {
+    const x = await h.addRepository(t, 'X')
+    const y = await h.addRepository(t, 'Y')
+    await appStore._selectRepository(x)
+    await appStore._openRepositoryInSplit(y)
+    await appStore._focusWorkspacePane(paneIdOf(x.id))
+    await h.settle()
+    const authors = new Array<number>()
+    stubStoreMethod(t, '_refreshAuthor', async (r: Repository) => {
+      authors.push(r.id)
+    })
+
+    await appStore._updateRepositoryAccount(y, null)
+
+    assert.deepStrictEqual(authors, [y.id])
   })
 
   it('starts pull request updaters only for visible repositories while the app is focused', async t => {
