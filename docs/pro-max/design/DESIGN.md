@@ -751,7 +751,7 @@ The table follows from n x 480 <= W. The fractions do not change the count: `com
 | 1440px and wider | split (ghost) | split (ghost) | refused: `3 panes max` |
 | 960 to 1439px | split (ghost) | refused: `Window too narrow` | refused: `3 panes max` |
 
-Without this rule, a drop with two panes in a 1280px window would create pane 3, make it active (`splitTab` activates the new pane), and the layout would hide it at once. `onActivePaneHidden` would then focus pane 2, and the user would see only a `+1` chip. The keyboard and Cmd+click splits (Cmd+\, Cmd+Enter on a tab, Cmd+click) still create such a hidden pane. That is 16b's path; it is recorded in the notes as a gap for the controller and not changed here.
+Without this rule, a drop with two panes in a 1280px window would create pane 3, make it active (`splitTab` activates the new pane), and the layout would hide it at once. `onActivePaneHidden` would then focus pane 2, and the user would see only a `+1` chip. The keyboard and Cmd+click splits (Cmd+\, Cmd+Enter on a tab, Cmd+click) obey the same rule (controller ruling, 4 December: Task 16b's `splitFitsWindow`): the menu item is disabled and Cmd+click and Cmd+Enter fall back to a plain activate, as at three panes.
 
 **App zoom.** Every width here is in CSS pixels, and app zoom scales CSS pixels. At 110%, a window 1440 points wide is = 1440 / 1.1 = 1309 CSS px, so only two panes fit, and three need a window of = 3 x 480 x 1.1 = 1584 points. The 704px compact threshold and the tab container queries move the same way.
 
