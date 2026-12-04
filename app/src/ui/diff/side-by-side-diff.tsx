@@ -75,6 +75,7 @@ import ReactDOM from 'react-dom'
 import { AriaLiveContainer } from '../accessibility/aria-live-container'
 import { DiffMinimap } from './diff-minimap'
 import { getNumber, setNumber } from '../../lib/local-storage'
+import { isInsideInactivePane } from '../workspace/pane-activity'
 
 const DefaultRowHeight = 20
 
@@ -2049,7 +2050,12 @@ export class SideBySideDiff extends React.Component<
   }
 
   private onWindowKeyDown = (event: KeyboardEvent) => {
-    if (event.defaultPrevented) {
+    // With split panes only the active pane's diff searches. Return before
+    // preventDefault so that the active pane's diff still sees the event.
+    if (
+      event.defaultPrevented ||
+      isInsideInactivePane(this.containerRef.current)
+    ) {
       return
     }
 
@@ -2064,6 +2070,11 @@ export class SideBySideDiff extends React.Component<
   }
 
   private showSearch = () => {
+    // `find-text` reaches every mounted diff: only the active pane's searches.
+    if (isInsideInactivePane(this.containerRef.current)) {
+      return
+    }
+
     if (!this.state.isSearching) {
       this.resetSearch(true)
     }

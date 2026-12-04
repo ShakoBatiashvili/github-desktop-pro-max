@@ -1,0 +1,317 @@
+// The workspace: the repository tab strip, the pane area, the pane headers
+// and the dividers between panes.
+//
+// This is the structure of Task 16a: layout, the class names of the DOM
+// contract and the tokens they read. The visual design is
+// docs/pro-max/design/DESIGN.md; Task 21 implements it through these names,
+// re-values the provisional geometry below (DESIGN Appendix B) and adds the
+// dark-theme overrides (DESIGN 2.10).
+//
+// Do not give the panes, the pane headers or any of their ancestors a
+// transform, filter, contain or container-type: the header's dropdowns
+// render their foldouts with position: fixed (DESIGN 2.8).
+
+// Geometry: values that do not change with the theme.
+:root {
+  --workspace-tab-height: var(--tab-bar-height);
+  --workspace-tab-radius: var(--border-radius);
+  --workspace-tab-gap: var(--spacing-half);
+  --workspace-tab-min-width: 120px;
+  --workspace-tab-max-width: 220px;
+  --workspace-divider-hit-width: 6px;
+}
+
+// Colours: on body, not :root. A var() resolves where it is declared, and
+// body.theme-dark redefines the palette variables on body, so tokens declared
+// on :root would stay light in the dark theme (DESIGN 2).
+body {
+  // The strip, and a pane behind its inactive header.
+  --workspace-chrome-background: var(--box-alt-background-color);
+  // The strip's and the headers' bottom lines, and the divider line.
+  --workspace-border-color: var(--box-border-color);
+  --workspace-hover-overlay: #{rgba($black, 0.06)};
+  // The active pane's top bar.
+  --workspace-accent: var(--focus-color);
+  --workspace-badge-background: var(--tab-bar-count-background-color);
+  --workspace-badge-color: var(--tab-bar-count-color);
+  --workspace-live-color: var(--color-new);
+  --workspace-polling-color: var(--text-secondary-color);
+}
+
+// Containers (DESIGN 4.1). .workspace takes the place of upstream's
+// #repository in #desktop-app-contents, a flex column.
+.workspace {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.workspace__body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+// The strip's bottom line (one pane) or the pane header's (two or more)
+// already draws the hairline above the repository view.
+.workspace #repository {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+  border-top: none;
+}
+
+// Tab strip
+.workspace-tab-strip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  background-color: var(--workspace-chrome-background);
+  box-shadow: inset 0 -1px 0 var(--workspace-border-color);
+}
+
+.workspace-tab-strip__tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  gap: var(--workspace-tab-gap);
+  padding: var(--spacing-half) var(--spacing);
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.workspace-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-half);
+  flex: 0 1 var(--workspace-tab-max-width);
+  min-width: var(--workspace-tab-min-width);
+  height: var(--workspace-tab-height);
+  padding: 0 var(--spacing-half);
+  border-radius: var(--workspace-tab-radius);
+  color: var(--text-secondary-color);
+  cursor: default;
+
+  &:hover:not(.workspace-tab--active) {
+    background-color: var(--workspace-hover-overlay);
+  }
+
+  &--visible {
+    color: var(--text-color);
+    box-shadow: inset 0 0 0 1px var(--workspace-border-color);
+  }
+
+  &--active {
+    color: var(--text-color);
+    background-color: var(--background-color);
+    box-shadow: 0 0 0 1px var(--workspace-border-color);
+  }
+}
+
+.workspace-tab__close {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: var(--workspace-tab-radius);
+  background: transparent;
+  color: inherit;
+  visibility: hidden;
+
+  .workspace-tab:hover > & {
+    visibility: visible;
+  }
+
+  &:hover {
+    background-color: var(--workspace-hover-overlay);
+  }
+}
+
+.workspace-tab__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.workspace-tab__ahead-behind {
+  flex: none;
+  display: inline-flex;
+  gap: var(--spacing-half);
+  font-size: var(--font-size-sm);
+}
+
+.workspace-tab__badge,
+.workspace-pane-header__badge {
+  flex: none;
+  padding: 0 var(--spacing-half);
+  border-radius: var(--workspace-tab-radius);
+  background-color: var(--workspace-badge-background);
+  color: var(--workspace-badge-color);
+  font-size: var(--font-size-sm);
+}
+
+// Panes
+.workspace-pane-area {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.workspace-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  // The width is inline, from computePaneLayout: flexbox must not share it
+  // out again.
+  flex: none;
+  min-height: 0;
+  overflow: hidden;
+  background-color: var(--workspace-chrome-background);
+}
+
+.workspace-pane__body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  background-color: var(--background-color);
+}
+
+// Upstream gives these a fixed 600px width, wider than a 480px pane.
+.workspace-pane #missing-repository-view,
+.workspace-pane #cloning-repository-view {
+  width: auto;
+  max-width: 600px;
+}
+
+// Pane headers
+.workspace-pane-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-half);
+  min-width: 0;
+  padding: 0 var(--spacing-half) 0 var(--spacing);
+  box-shadow: inset 0 -1px 0 var(--workspace-border-color);
+
+  &--active {
+    background-color: var(--background-color);
+    box-shadow: inset 0 2px 0 var(--workspace-accent), inset 0 -1px 0 var(--workspace-border-color);
+  }
+
+  &--inactive:hover {
+    background-color: var(--workspace-hover-overlay);
+  }
+}
+
+.workspace-pane-header__live {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+
+  &[data-mode='live'] {
+    background-color: var(--workspace-live-color);
+  }
+
+  &[data-mode='polling'] {
+    box-shadow: inset 0 0 0 2px var(--workspace-polling-color);
+  }
+}
+
+// Empty until Task 21 gives it the repository's icon (DESIGN 10.3).
+.workspace-pane-header__glyph {
+  flex: none;
+}
+
+.workspace-pane-header__title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+
+  .workspace-pane-header--active > & {
+    font-weight: var(--font-weight-semibold);
+  }
+}
+
+.workspace-pane-header__controls {
+  display: flex;
+  align-items: stretch;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.workspace-pane-header__summary {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-half);
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--text-secondary-color);
+  font-size: var(--font-size-sm);
+}
+
+.workspace-pane-header__close {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 0 0 auto;
+  padding: 0;
+  border: none;
+  border-radius: var(--workspace-tab-radius);
+  background: transparent;
+  color: var(--text-secondary-color);
+
+  &:hover {
+    background-color: var(--workspace-hover-overlay);
+    color: var(--text-color);
+  }
+}
+
+// Dividers: positioned at the pane edges (dividerOffsetsPx), over both panes.
+.workspace-pane-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: var(--workspace-divider-hit-width);
+  transform: translateX(-50%);
+  // Above the sticky list headers inside the panes (DESIGN 2.8).
+  z-index: calc(var(--list-sticky-header-top-level-z-index) + 1);
+  cursor: col-resize;
+
+  // The visible 1px line.
+  &::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: calc(var(--workspace-divider-hit-width) / 2);
+    width: 1px;
+    background-color: var(--workspace-border-color);
+  }
+
+  &:focus-visible {
+    outline: none;
+
+    &::before {
+      background-color: var(--workspace-accent);
+    }
+  }
+}

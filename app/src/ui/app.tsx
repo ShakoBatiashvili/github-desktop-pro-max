@@ -9,6 +9,7 @@ import {
   SelectionType,
   HistoryTabMode,
   CommitOptions,
+  PossibleSelections,
 } from '../lib/app-state'
 import { Dispatcher } from './dispatcher'
 import { AppStore, GitHubUserStore, IssuesStore } from '../lib/stores'
@@ -204,7 +205,6 @@ import { UnreachableCommitsDialog } from './history/unreachable-commits-dialog'
 import { OpenPullRequestDialog } from './open-pull-request/open-pull-request-dialog'
 import { sendNonFatalException } from '../lib/helpers/non-fatal-exception'
 import { ICustomIntegration } from '../lib/custom-integration'
-import { createCommitURL } from '../lib/commit-url'
 import { DialogStackContext } from './dialog'
 import { TestNotifications } from './test-notifications/test-notifications'
 import { NotificationsDebugStore } from '../lib/stores/notifications-debug-store'
@@ -256,6 +256,24 @@ import { IDeleteWorktreeOptions, WorktreeEntry } from '../models/worktree'
 import { shouldShowWorktreeDropdown } from '../lib/worktree-dropdown'
 import { isAssistedCommitRepositoryLocked } from '../models/assisted-commit-run'
 import { isRepositoryAffectedByAssistedCommit } from '../lib/git/repository-operation'
+import {
+  IWorkspacePane,
+  MaxPanes,
+  PaneId,
+} from '../lib/workspace/workspace-state'
+import { PaneHeaderCompactWidthPx } from '../lib/workspace/pane-layout'
+import { Workspace } from './workspace/workspace'
+import { MeasuredPaneArea } from './workspace/pane-area'
+import { Pane } from './workspace/pane'
+import { PaneHeader } from './workspace/pane-header'
+import {
+  IPaneRepositoryActions,
+  bindPaneRepositoryActions,
+  buildTabViews,
+  isMultiPane,
+  paneRepositoryViewProps,
+  shouldShowTabStrip,
+} from './workspace/workspace-view'
 
 const MinuteInMilliseconds = 1000 * 60
 const HourInMilliseconds = MinuteInMilliseconds * 60
@@ -302,6 +320,12 @@ export class App extends React.Component<IAppProps, IAppState> {
   private updateIntervalHandle?: number
 
   private repositoryViewRef = React.createRef<RepositoryView>()
+
+  /** The callbacks of each pane's view, bound to its repository (stable per repository). */
+  private readonly paneRepositoryActions = new WeakMap<
+    Repository,
+    IPaneRepositoryActions
+  >()
 
   /**
    * Gets a value indicating whether or not we're currently showing a
@@ -4442,6 +4466,18 @@ export class App extends React.Component<IAppProps, IAppState> {
 
     const width = clamp(this.state.sidebarWidth)
 
+    // With two or more panes the worktree, branch and push/pull buttons live
+    // in the active pane's header (Decision 5: one instance only).
+    if (isMultiPane(this.state.workspace)) {
+      return (
+        <Toolbar id="desktop-app-toolbar">
+          <div className="sidebar-section" style={{ width }}>
+            {this.renderRepositoryToolbarButton()}
+          </div>
+        </Toolbar>
+      )
+    }
+
     return (
       <Toolbar id="desktop-app-toolbar">
         <div className="sidebar-section" style={{ width }}>
@@ -4473,18 +4509,170 @@ export class App extends React.Component<IAppProps, IAppState> {
       )
     }
 
+    const { workspace } = this.state
+    const body = isMultiPane(workspace) ? (
+      <MeasuredPaneArea
+        workspace={workspace}
+        renderPane={this.renderPane}
+        onResize={this.onResizePanes}
+        onActivePaneHidden={this.onActivePaneHidden}
+        onDividerContextMenu={this.onDividerContextMenu}
+      />
+    ) : (
+      this.renderSelection(this.state.selectedState, true, null)
+    )
+
+    return shouldShowTabStrip(workspace) ? (
+      <Workspace
+        tabs={this.getWorkspaceTabViews()}
+        showTabStrip={true}
+        canSplit={workspace.panes.length < MaxPanes}
+        dispatcher={this.props.dispatcher}
+      >
+        {body}
+      </Workspace>
+    ) : (
+      body
+    )
+  }
+
+  private getWorkspaceTabViews() {
+    const state = this.state
+    return buildTabViews(
+      state.workspace,
+      state.repositories,
+      state.localRepositoryStateLookup,
+      state.workspaceLiveModes
+    )
+  }
+
+  private renderPane = (
+    pane: IWorkspacePane,
+    widthPx: number,
+    isActive: boolean
+  ) => {
+    const { workspace, localRepositoryStateLookup } = this.state
+    const view = this.getWorkspaceTabViews().find(v => v.tabId === pane.tabId)
+    const selection = this.state.workspacePaneSelections.get(pane.id) ?? null
+    const title = view?.title ?? selection?.repository.name ?? ''
+    const local =
+      view === undefined
+        ? undefined
+        : localRepositoryStateLookup.get(view.repositoryId)
+
+    const controls = isActive ? (
+      <>
+        {this.renderWorktreeToolbarButton()}
+        {this.renderBranchToolbarButton()}
+        {this.renderPushPullToolbarButton()}
+      </>
+    ) : null
+
+    return (
+      <Pane
+        key={pane.id}
+        paneId={pane.id}
+        repositoryName={title}
+        isActive={isActive}
+        widthPx={widthPx}
+        onFocus={this.onPaneFocus}
+        header={
+          <PaneHeader
+            paneId={pane.id}
+            title={title}
+            branchName={local?.branchName ?? null}
+            ahead={view?.ahead ?? 0}
+            behind={view?.behind ?? 0}
+            liveMode={view?.liveMode ?? null}
+            isActive={isActive}
+            canClose={workspace.panes.length > 1}
+            controls={controls}
+            onFocus={this.onPaneFocus}
+            onClose={this.onPaneClose}
+            changedFiles={view?.changedFiles ?? 0}
+            isMissing={view?.isMissing ?? false}
+            isCloning={view?.isCloning ?? false}
+            isCompact={widthPx < PaneHeaderCompactWidthPx}
+          />
+        }
+      >
+        {this.renderSelection(selection, isActive, widthPx)}
+      </Pane>
+    )
+  }
+
+  private onPaneFocus = (paneId: PaneId) => {
+    if (this.state.workspace.activePaneId !== paneId) {
+      this.props.dispatcher.focusPane(paneId)
+    }
+  }
+
+  private onPaneClose = (paneId: PaneId) => {
+    this.props.dispatcher.closePane(paneId)
+  }
+
+  private onResizePanes = (fractions: ReadonlyArray<number>) => {
+    this.props.dispatcher.resizePanes(fractions)
+  }
+
+  private onActivePaneHidden = (rightmostVisiblePaneId: PaneId) => {
+    this.props.dispatcher.focusPane(rightmostVisiblePaneId)
+  }
+
+  private onDividerContextMenu = (
+    index: number,
+    widthsPx: ReadonlyArray<number>
+  ) => {
+    // Task 16b shows the divider's menu here (DESIGN 4.6, 10.4 item 13).
+  }
+
+  /** The callbacks of a pane's view, bound to the pane's own repository. */
+  private getPaneRepositoryActions(repository: Repository) {
+    let actions = this.paneRepositoryActions.get(repository)
+    if (actions === undefined) {
+      actions = bindPaneRepositoryActions(repository, this.props.dispatcher)
+      this.paneRepositoryActions.set(repository, actions)
+    }
+    return actions
+  }
+
+  /**
+   * What a pane shows: the repository view, or the cloning or missing view.
+   * `isActivePane` scopes the window-wide props to the focused pane;
+   * `paneWidthPx` is `null` with one pane (no pane area), which renders
+   * exactly as upstream.
+   */
+  private renderSelection(
+    selectedState: PossibleSelections | null,
+    isActivePane: boolean,
+    paneWidthPx: number | null
+  ) {
     const state = this.state
 
-    const selectedState = state.selectedState
     if (!selectedState) {
-      return <NoRepositorySelected />
+      // A pane whose selection is not loaded yet shows its empty body.
+      return paneWidthPx === null ? <NoRepositorySelected /> : null
     }
 
     if (selectedState.type === SelectionType.Repository) {
+      const paneProps = paneRepositoryViewProps(
+        selectedState.repository,
+        isActivePane,
+        paneWidthPx,
+        {
+          focusCommitMessage: state.focusCommitMessage,
+          currentTutorialStep: state.currentOnboardingTutorialStep,
+          sidebarWidth: state.sidebarWidth,
+        }
+      )
+      const paneActions = this.getPaneRepositoryActions(
+        selectedState.repository
+      )
+
       return (
         <RepositoryView
           commitIdentityMode={this.state.commitIdentitySettings.mode}
-          ref={this.repositoryViewRef}
+          ref={isActivePane ? this.repositoryViewRef : undefined}
           // When switching repositories we want to remount the RepositoryView
           // component to reset the scroll positions.
           key={selectedState.repository.hash}
@@ -4492,14 +4680,14 @@ export class App extends React.Component<IAppProps, IAppState> {
           state={selectedState.state}
           dispatcher={this.props.dispatcher}
           emoji={state.emoji}
-          sidebarWidth={state.sidebarWidth}
+          sidebarWidth={paneProps.sidebarWidth}
           commitSummaryWidth={state.commitSummaryWidth}
           commitGraphBranchListWidth={state.commitGraphBranchListWidth}
           stashedFilesWidth={state.stashedFilesWidth}
           issuesStore={this.props.issuesStore}
           gitHubUserStore={this.props.gitHubUserStore}
           branchSortOrder={state.branchSortOrder}
-          onViewCommitOnGitHub={this.onViewCommitOnGitHub}
+          onViewCommitOnGitHub={paneActions.onViewCommitOnGitHub}
           imageDiffType={state.imageDiffType}
           hideWhitespaceInChangesDiff={state.hideWhitespaceInChangesDiff}
           hideWhitespaceInHistoryDiff={state.hideWhitespaceInHistoryDiff}
@@ -4512,7 +4700,7 @@ export class App extends React.Component<IAppProps, IAppState> {
           fileTreeView={state.fileTreeView}
           historyFileTreeView={state.historyFileTreeView}
           showViewModeSwitches={state.showViewModeSwitches}
-          focusCommitMessage={state.focusCommitMessage}
+          focusCommitMessage={paneProps.focusCommitMessage}
           askForConfirmationOnDiscardChanges={
             state.askForConfirmationOnDiscardChanges
           }
@@ -4535,9 +4723,9 @@ export class App extends React.Component<IAppProps, IAppState> {
             selectedState.repository
           )}
           resolvedExternalEditor={state.resolvedExternalEditor}
-          onOpenInExternalEditor={this.onOpenInExternalEditor}
+          onOpenInExternalEditor={paneActions.onOpenInExternalEditor}
           appMenu={state.appMenuState[0]}
-          currentTutorialStep={state.currentOnboardingTutorialStep}
+          currentTutorialStep={paneProps.currentTutorialStep}
           onExitTutorial={this.onExitTutorial}
           isShowingModal={this.isShowingModal}
           isShowingFoldout={this.state.currentFoldout !== null}
@@ -4651,30 +4839,6 @@ export class App extends React.Component<IAppProps, IAppState> {
   private onSelectionChanged = (repository: Repository | CloningRepository) => {
     this.props.dispatcher.selectRepository(repository, true)
     this.props.dispatcher.closeFoldout(FoldoutType.Repository)
-  }
-
-  private onViewCommitOnGitHub = async (SHA: string, filePath?: string) => {
-    const repository = this.getRepository()
-
-    if (
-      !repository ||
-      repository instanceof CloningRepository ||
-      !repository.gitHubRepository
-    ) {
-      return
-    }
-
-    const commitURL = createCommitURL(
-      repository.gitHubRepository,
-      SHA,
-      filePath
-    )
-
-    if (commitURL === null) {
-      return
-    }
-
-    this.props.dispatcher.openInBrowser(commitURL)
   }
 
   private onBranchDeleted = (repository: Repository) => {

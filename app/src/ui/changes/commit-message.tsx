@@ -97,6 +97,7 @@ import { CSSTransition } from 'react-transition-group'
 import { CopilotCommitPanel } from './copilot-commit-panel'
 import { CommitIdentityMode } from '../../lib/managed-commit-identity'
 import { getRepositoryAccountIdentity } from '../../models/repository'
+import { isInsideInactivePane } from '../workspace/pane-activity'
 
 /** Duration (in milliseconds) of the transition between commit modes */
 const CommitModeTransitionDuration = 300
@@ -1168,6 +1169,13 @@ export class CommitMessage extends React.Component<
     // the squash dialog we still want the CmdOrCtrl+Enter shortcut to work
     // so we'll allow the shortcut even if a dialog is open as long as it's
     // coming from within the component itself.
+    //
+    // With split panes every pane has its own CommitMessage listening on the
+    // window: only the active pane's may commit.
+    if (isInsideInactivePane(this.wrapperRef.current)) {
+      return false
+    }
+
     return (
       (event.target instanceof Node &&
         this.wrapperRef.current?.contains(event.target)) ||

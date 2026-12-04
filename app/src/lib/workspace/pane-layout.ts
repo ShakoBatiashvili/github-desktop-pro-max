@@ -1,6 +1,13 @@
 /** The narrowest a visible pane may be, in pixels. */
 export const MinPaneWidth = 480
 
+/**
+ * A pane narrower than this (in pixels) gets a compact header: the worktree and
+ * push/pull buttons show only their icons. Not 600: with per-control flex and
+ * the glyph, 600px leaves the branch button 4px of text (DESIGN 4.2).
+ */
+export const PaneHeaderCompactWidthPx = 704
+
 // Pane widths are fractions in the workspace state (see workspace-state.ts).
 // This file turns them into the pixels that are drawn. It is pure, takes the
 // window's width as a plain number and imports nothing, so the UI can call it
