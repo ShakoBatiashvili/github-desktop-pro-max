@@ -11,6 +11,16 @@ import { RepositoriesStore } from './repositories-store'
 import { GitHubRepository } from '../../models/github-repository'
 import { Disposable, Emitter } from 'event-kit'
 
+/** A repository whose pull requests are kept fresh, and the account to use. */
+export interface IPullRequestUpdaterTarget {
+  readonly repository: RepositoryWithGitHubRepository
+  readonly account: Account
+}
+
+/** What an updater was started with: a change of either restarts it. */
+const updaterAccountKey = (account: Account) =>
+  `${account.endpoint}\n${account.login}`
+
 /**
  * Provides a single point of access for getting pull requests
  * associated with a local repository (assuming its connected
@@ -21,10 +31,19 @@ import { Disposable, Emitter } from 'event-kit'
  */
 export class PullRequestCoordinator {
   /**
-   * Currently running PullRequestUpdater (should be for
-   * the "selected" repository in `AppStore`)
+   * The running PullRequestUpdaters, one per repository id (the repositories
+   * shown in the panes of the `AppStore`'s window, see
+   * `syncPullRequestUpdaters`).
    */
-  private currentPullRequestUpdater: PullRequestUpdater | null = null
+  private readonly updaters = new Map<
+    number,
+    {
+      readonly hash: string
+      readonly accountKey: string
+      readonly updater: Pick<PullRequestUpdater, 'start' | 'stop'>
+    }
+  >()
+
   /**
    * All `Repository`s in RepositoryStore associated with `GitHubRepository`
    * This is updated whenever `RepositoryStore` emits an update
@@ -67,6 +86,13 @@ export class PullRequestCoordinator {
         return []
       })
   }
+
+  /** Makes the updaters. Tests replace it. */
+  private createUpdater: (
+    repository: RepositoryWithGitHubRepository,
+    account: Account
+  ) => Pick<PullRequestUpdater, 'start' | 'stop'> = (repository, account) =>
+    new PullRequestUpdater(repository, account, this)
 
   /**
    * Register a function to be called when the PullRequestStore updates.
@@ -194,29 +220,61 @@ export class PullRequestCoordinator {
     return this.getPullRequestsFor(getNonForkGitHubRepository(repository))
   }
 
-  /** Start background pull request fetching machinery for this Repository */
+  /**
+   * Keeps exactly one started updater per target repository id (the first
+   * target of an id wins). Restarts one whose `repository.hash` or account
+   * (endpoint and login) changed, and stops those not in `targets`; an
+   * unchanged one keeps running. Stops come before starts.
+   */
+  public syncPullRequestUpdaters(
+    targets: ReadonlyArray<IPullRequestUpdaterTarget>
+  ): void {
+    const wanted = new Map<number, IPullRequestUpdaterTarget>()
+    for (const target of targets) {
+      if (!wanted.has(target.repository.id)) {
+        wanted.set(target.repository.id, target)
+      }
+    }
+
+    for (const [id, running] of [...this.updaters]) {
+      const target = wanted.get(id)
+      if (
+        target === undefined ||
+        target.repository.hash !== running.hash ||
+        updaterAccountKey(target.account) !== running.accountKey
+      ) {
+        this.updaters.delete(id)
+        running.updater.stop()
+      }
+    }
+
+    for (const [id, { repository, account }] of wanted) {
+      if (!this.updaters.has(id)) {
+        const updater = this.createUpdater(repository, account)
+        this.updaters.set(id, {
+          hash: repository.hash,
+          accountKey: updaterAccountKey(account),
+          updater,
+        })
+        updater.start()
+      }
+    }
+  }
+
+  /**
+   * Start background pull request fetching machinery for this Repository
+   * only (every other updater stops).
+   */
   public startPullRequestUpdater(
     repository: RepositoryWithGitHubRepository,
     account: Account
   ) {
-    if (this.currentPullRequestUpdater !== null) {
-      this.stopPullRequestUpdater()
-    }
-
-    this.currentPullRequestUpdater = new PullRequestUpdater(
-      repository,
-      account,
-      this
-    )
-    this.currentPullRequestUpdater.start()
+    this.syncPullRequestUpdaters([{ repository, account }])
   }
 
-  /** Stop background pull request fetching machinery for this Repository */
+  /** Stop every background pull request updater. */
   public stopPullRequestUpdater() {
-    if (this.currentPullRequestUpdater !== null) {
-      this.currentPullRequestUpdater.stop()
-      this.currentPullRequestUpdater = null
-    }
+    this.syncPullRequestUpdaters([])
   }
 
   /** Emits a "pull requests are loading" event */

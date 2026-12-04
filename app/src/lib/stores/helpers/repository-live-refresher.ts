@@ -25,10 +25,20 @@ import * as Path from 'path'
 //   hangs forever disables live refresh for that repository id for the whole
 //   life of the refresher, and a hung `readBadge` stops that badge polling.
 // - A dependency must not call back into `setVisible` or `setBackground`
-//   synchronously from inside one of its own calls (for example `watch` or
-//   `refreshFull` calling `setVisible` before it returns): a call reconciles
-//   the whole state and is not re-entrant. Calling later, from a callback or a
-//   promise, is fine.
+//   synchronously from inside one of its own calls (for example `watch`,
+//   `refreshFull` or `onModeChange` calling `setVisible` before it returns): a
+//   call reconciles the whole state and is not re-entrant. Calling later, from
+//   a callback or a promise, is fine.
+
+/**
+ * How a tracked repository is kept fresh (see `getMode`):
+ *
+ * - `live`: visible, and its watcher runs;
+ * - `polling`: visible, but its watcher could not start or broke, so it is
+ *   refreshed every VisibleFallbackPollMs instead;
+ * - `background`: a tab that is not shown, whose badge is polled.
+ */
+export type LiveRefreshMode = 'live' | 'polling' | 'background'
 
 /** How long events must be quiet before a visible repository is refreshed. */
 export const WatchDebounceMs = 600
@@ -141,6 +151,16 @@ export interface ILiveRefresherDeps {
   refreshFull(repositoryId: number): Promise<void>
   readBadge(repositoryId: number): Promise<IRepositoryBadge>
   onBadge(repositoryId: number, badge: IRepositoryBadge): void
+
+  /**
+   * Called once each time the mode of a repository changes (see `getMode`),
+   * with `null` when it is no longer tracked. Never for a call that changes
+   * nothing, and not by `dispose`. A change is reported when `setVisible` or
+   * `setBackground` has finished reconciling (in the order of the visible
+   * list, then the background list; repositories that are gone first), or
+   * when a watcher breaks later.
+   */
+  onModeChange?(repositoryId: number, mode: LiveRefreshMode | null): void
 
   // Injectable timers. The handles are opaque and only given back to the
   // matching clear function.
@@ -263,6 +283,10 @@ export class RepositoryLiveRefresher {
   private visible: ReadonlyArray<ILiveRefresherRepository> = []
   private background: ReadonlyArray<ILiveRefresherRepository> = []
   private disposed = false
+  /** The last mode given to `onModeChange`, per repository. */
+  private readonly reportedModes = new Map<number, LiveRefreshMode>()
+  /** True while `reconcile` runs: it reports the changes when it is done. */
+  private reconciling = false
 
   // The timer functions are called bare (never as `this.deps.setTimeout`): a
   // browser's `window.setTimeout` throws "Illegal invocation" when it is
@@ -310,7 +334,26 @@ export class RepositoryLiveRefresher {
     this.reconcile()
   }
 
-  /** Closes every watcher and clears every timer. Safe to call twice. */
+  /**
+   * How the repository is kept fresh right now: `live` (visible and watched),
+   * `polling` (visible, but its watcher failed), `background` (badge polled),
+   * or null when it is in neither list (and after `dispose`).
+   */
+  public getMode(repositoryId: number): LiveRefreshMode | null {
+    const entry = this.tracked.get(repositoryId)
+    if (entry === undefined) {
+      return null
+    }
+    if (entry.mode === 'background') {
+      return 'background'
+    }
+    return entry.watchFailed ? 'polling' : 'live'
+  }
+
+  /**
+   * Closes every watcher and clears every timer. Safe to call twice. Reports
+   * no mode change.
+   */
   public dispose() {
     if (this.disposed) {
       return
@@ -321,9 +364,55 @@ export class RepositoryLiveRefresher {
     for (const entry of [...this.tracked.values()]) {
       this.teardown(entry)
     }
+    this.reportedModes.clear()
   }
 
   private reconcile() {
+    this.reconciling = true
+    try {
+      this.reconcileEntries()
+    } finally {
+      this.reconciling = false
+    }
+    this.reportModes()
+  }
+
+  /**
+   * Gives `onModeChange` every repository whose mode differs from the one it
+   * was last given: first those that are no longer tracked (null), then the
+   * visible list and the background list in their order.
+   */
+  private reportModes() {
+    const onModeChange = this.deps.onModeChange
+    if (onModeChange === undefined || this.disposed) {
+      return
+    }
+
+    const changes = new Array<{ id: number; mode: LiveRefreshMode | null }>()
+    for (const id of [...this.reportedModes.keys()]) {
+      if (!this.tracked.has(id)) {
+        this.reportedModes.delete(id)
+        changes.push({ id, mode: null })
+      }
+    }
+    for (const { id } of [...this.visible, ...this.background]) {
+      const mode = this.getMode(id)
+      if (mode !== null && this.reportedModes.get(id) !== mode) {
+        this.reportedModes.set(id, mode)
+        changes.push({ id, mode })
+      }
+    }
+
+    for (const { id, mode } of changes) {
+      try {
+        onModeChange(id, mode)
+      } catch (e) {
+        this.logError(`Reporting the mode of repository ${id} failed`, e)
+      }
+    }
+  }
+
+  private reconcileEntries() {
     const wanted = new Map<
       number,
       { repository: ILiveRefresherRepository; mode: 'visible' | 'background' }
@@ -486,6 +575,12 @@ export class RepositoryLiveRefresher {
         this.refresh(entry)
       }
     }, VisibleFallbackPollMs)
+
+    // A watcher that fails while `reconcile` starts it is reported by
+    // `reconcile` itself, once it has finished.
+    if (!this.reconciling) {
+      this.reportModes()
+    }
   }
 
   private onChange(entry: ITracked, changedPath: string | null) {

@@ -12,6 +12,7 @@ import {
   ILiveRefresherDeps,
   IRepositoryBadge,
   IWatchHandle,
+  LiveRefreshMode,
   MaxDebounceWaitMs,
   RepositoryLiveRefresher,
   SelfEventSuppressionMs,
@@ -168,9 +169,13 @@ class Harness {
   public readonly readCalls: number[] = []
   public readonly badges: Array<{ id: number; badge: IRepositoryBadge }> = []
   public readonly logs: Array<{ message: string; error?: unknown }> = []
+  /** Every `onModeChange` call, in order. */
+  public readonly modes: Array<{ id: number; mode: LiveRefreshMode | null }> =
+    []
   public refreshBehavior: RefreshBehavior = 'auto'
   public badgeBehavior: BadgeBehavior = 'auto'
   public onBadgeThrows = false
+  public onModeChangeThrows = false
   public readonly refresher: RepositoryLiveRefresher
 
   private readonly pendingRefreshes: Array<IPending<void>> = []
@@ -189,6 +194,12 @@ class Harness {
           throw new Error('onBadge exploded')
         }
         this.badges.push({ id, badge: value })
+      },
+      onModeChange: (id, mode) => {
+        this.modes.push({ id, mode })
+        if (this.onModeChangeThrows) {
+          throw new Error('onModeChange exploded')
+        }
       },
       setTimeout: this.clock.setTimeout,
       clearTimeout: this.clock.clearTimeout,
@@ -1686,6 +1697,156 @@ describe('RepositoryLiveRefresher', () => {
         await flush()
         assert.deepStrictEqual(h.badges, [{ id: 1, badge }])
       })
+    })
+  })
+
+  // -------------------------------------------------------------------------
+  // Modes
+  // -------------------------------------------------------------------------
+
+  describe('getMode and onModeChange', () => {
+    it('getMode is live for a watched visible repository', () => {
+      const h = new Harness()
+      assert.strictEqual(h.refresher.getMode(A.id), null)
+
+      h.refresher.setVisible([A])
+      assert.strictEqual(h.refresher.getMode(A.id), 'live')
+      assert.strictEqual(h.refresher.getMode(B.id), null)
+
+      // Visible wins over the background list.
+      h.refresher.setBackground([A])
+      assert.strictEqual(h.refresher.getMode(A.id), 'live')
+    })
+
+    it('getMode is polling after the watch fails', () => {
+      const h = new Harness()
+      h.watcher.failWith = new Error('EMFILE')
+      h.refresher.setVisible([A])
+      assert.strictEqual(h.refresher.getMode(A.id), 'polling')
+
+      h.watcher.failWith = null
+      h.refresher.setVisible([A, B])
+      assert.strictEqual(h.refresher.getMode(B.id), 'live')
+      h.watcher.latest(B.path).onError(new Error('the watcher broke'))
+      assert.strictEqual(h.refresher.getMode(B.id), 'polling')
+      assert.strictEqual(h.refresher.getMode(A.id), 'polling')
+    })
+
+    it('getMode is background for a background repository', () => {
+      const h = new Harness()
+      h.refresher.setBackground([A, B])
+      assert.strictEqual(h.refresher.getMode(A.id), 'background')
+      // Also while its first poll still waits for its turn.
+      assert.strictEqual(h.refresher.getMode(B.id), 'background')
+    })
+
+    it('getMode is null after the repository leaves both lists', () => {
+      const h = new Harness()
+      h.refresher.setVisible([A])
+      h.refresher.setBackground([B])
+      h.refresher.setVisible([])
+      h.refresher.setBackground([])
+      assert.strictEqual(h.refresher.getMode(A.id), null)
+      assert.strictEqual(h.refresher.getMode(B.id), null)
+
+      h.refresher.setVisible([A])
+      h.refresher.dispose()
+      assert.strictEqual(h.refresher.getMode(A.id), null)
+    })
+
+    it('onModeChange fires once per change', () => {
+      const h = new Harness()
+      h.refresher.setVisible([A])
+      h.refresher.setVisible([A])
+      h.refresher.setVisible([{ ...A }])
+      assert.deepStrictEqual(h.modes, [{ id: 1, mode: 'live' }])
+
+      h.watcher.latest(A.path).onError(new Error('the watcher broke'))
+      h.refresher.setVisible([A]) // still polling, nothing restarted
+      h.refresher.setBackground([A]) // visible wins: no change
+      h.refresher.setVisible([]) // now only in the background list
+      h.refresher.setBackground([A])
+      h.refresher.setBackground([])
+      h.refresher.setBackground([])
+
+      assert.deepStrictEqual(h.modes, [
+        { id: 1, mode: 'live' },
+        { id: 1, mode: 'polling' },
+        { id: 1, mode: 'background' },
+        { id: 1, mode: null },
+      ])
+      assert.strictEqual(h.refresher.getMode(A.id), null)
+    })
+
+    it('onModeChange reports each repository of a call, in the order given', () => {
+      const h = new Harness()
+      h.refresher.setVisible([B, A])
+      h.refresher.setBackground([C, A])
+      assert.deepStrictEqual(h.modes, [
+        { id: 2, mode: 'live' },
+        { id: 1, mode: 'live' },
+        { id: 3, mode: 'background' },
+      ])
+
+      // A path change restarts the repository but its mode stays the same.
+      h.modes.length = 0
+      h.refresher.setVisible([B, { id: A.id, path: '/work/moved' }])
+      assert.deepStrictEqual(h.modes, [])
+    })
+
+    it('a watch that fails on start is reported as polling only', () => {
+      const h = new Harness()
+      h.watcher.failWith = new Error('EMFILE')
+      h.refresher.setVisible([A])
+      assert.deepStrictEqual(h.modes, [{ id: 1, mode: 'polling' }])
+
+      let closeCount = 0
+      const modes = new Array<LiveRefreshMode | null>()
+      const refresher = new RepositoryLiveRefresher({
+        watch: (_path, _onChange, onError): IWatchHandle => {
+          onError(new Error('failed while starting'))
+          return { close: () => closeCount++ }
+        },
+        refreshFull: async () => {},
+        readBadge: async () => badge,
+        onBadge: () => {},
+        onModeChange: (_id, mode) => modes.push(mode),
+        setTimeout: h.clock.setTimeout,
+        clearTimeout: h.clock.clearTimeout,
+        setInterval: h.clock.setInterval,
+        clearInterval: h.clock.clearInterval,
+      })
+      refresher.setVisible([A])
+      assert.deepStrictEqual(modes, ['polling'])
+      assert.strictEqual(refresher.getMode(A.id), 'polling')
+      refresher.dispose()
+      assert.strictEqual(closeCount, 1)
+    })
+
+    it('an onModeChange that throws is logged and the refresher keeps working', async () => {
+      const h = new Harness()
+      h.onModeChangeThrows = true
+      h.refresher.setVisible([A, B])
+      assert.strictEqual(h.modes.length, 2, 'B is reported despite A')
+      assert.strictEqual(h.logs.length, 2)
+      assert.match(String(h.logs[0].error), /onModeChange exploded/)
+
+      h.emit(A, 'src/a.ts')
+      h.clock.advance(WatchDebounceMs)
+      await flush()
+      assert.deepStrictEqual(h.refreshCalls, [1])
+    })
+
+    it('dispose reports nothing', () => {
+      const h = new Harness()
+      h.refresher.setVisible([A])
+      h.refresher.setBackground([B])
+      h.modes.length = 0
+
+      h.refresher.dispose()
+      assert.deepStrictEqual(h.modes, [])
+      assert.strictEqual(h.refresher.getMode(A.id), null)
+      assert.strictEqual(h.refresher.getMode(B.id), null)
     })
   })
 
