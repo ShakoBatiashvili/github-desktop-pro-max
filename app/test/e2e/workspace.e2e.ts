@@ -113,6 +113,13 @@ function paneNames(): Promise<ReadonlyArray<string | null>> {
     )
 }
 
+/** The drawn widths of the panes, left to right, in CSS px. */
+function renderedPaneWidths(): Promise<ReadonlyArray<number>> {
+  return page
+    .locator('.workspace-pane')
+    .evaluateAll(panes => panes.map(pane => pane.getBoundingClientRect().width))
+}
+
 /** The commit summary of the pane (scope from app-launch.e2e.ts). */
 function summaryInput(name: string): Locator {
   return paneFor(page, name).locator(
@@ -224,12 +231,15 @@ test.describe.serial('Workspace: tabs and split panes', () => {
   })
 
   test.afterAll(async () => {
-    if (app !== undefined) {
-      await closeApp(app)
+    try {
+      if (app !== undefined) {
+        await closeApp(app)
+      }
+    } finally {
       app = undefined
-    }
-    if (root !== undefined) {
-      fs.rmSync(root, { recursive: true, force: true })
+      if (root !== undefined) {
+        fs.rmSync(root, { recursive: true, force: true })
+      }
     }
   })
 
@@ -301,6 +311,18 @@ test.describe.serial('Workspace: tabs and split panes', () => {
 
       for (const other of names.filter(n => n !== name)) {
         await expect(paneFor(page, other).getByText(file)).toHaveCount(0)
+      }
+    }
+
+    // Once all three are written, each file is still shown only in its pane.
+    for (const name of names) {
+      await expect(
+        paneFor(page, name).getByText(`edit-${name}.txt`).first()
+      ).toBeVisible()
+      for (const other of names.filter(n => n !== name)) {
+        await expect(
+          paneFor(page, other).getByText(`edit-${name}.txt`)
+        ).toHaveCount(0)
       }
     }
   })
@@ -416,10 +438,9 @@ test.describe.serial('Workspace: tabs and split panes', () => {
     )
 
     const badge = tabFor(page, 'repo-a').locator('.workspace-tab__badge')
-    // repo-a still has its uncommitted edit from scenario 2.
-    await badge.waitFor({ state: 'visible', timeout: 10000 }).catch(() => {})
-    const n =
-      (await badge.count()) === 0 ? 0 : Number(await badge.textContent())
+    // repo-a holds one uncommitted edit, from scenario 2.
+    await expect(badge).toHaveText('1', { timeout: 10000 })
+    const n = Number(await badge.textContent())
     log(`repo-a background badge before the second edit: ${n}`)
 
     const started = Date.now()
@@ -433,11 +454,11 @@ test.describe.serial('Workspace: tabs and split panes', () => {
 
   test('relaunch restores tabs, panes and widths', async () => {
     await expect(page.locator('.workspace-pane')).toHaveCount(3)
-    // The active pane is not the first one (repo-d replaced repo-a in pane
-    // 2), so a restore that fell back to the first pane would show.
+    // The active pane is the middle one (repo-d replaced repo-a in pane 2),
+    // so a restore that fell back to the first or the last pane would show.
     const active = page.locator('.workspace-pane--active')
     await expect(active).toHaveAttribute('data-repository-name', 'repo-d')
-    expect((await paneNames()).indexOf('repo-d')).toBeGreaterThan(0)
+    expect((await paneNames()).indexOf('repo-d')).toBe(1)
 
     const initial = (await savedWorkspace(page)) as {
       readonly paneWidths: ReadonlyArray<number>
@@ -464,6 +485,18 @@ test.describe.serial('Workspace: tabs and split panes', () => {
     const namesBefore = await paneNames()
     log(`saved before relaunch: ${JSON.stringify(before)}`)
     expect(new Set(before.paneWidths).size).toBeGreaterThan(1)
+    // The widths on screen, once they follow the saved fractions.
+    await expect
+      .poll(async () => {
+        const widths = await renderedPaneWidths()
+        const total = widths.reduce((sum, width) => sum + width, 0)
+        return widths.every(
+          (width, i) => Math.abs(width - before.paneWidths[i] * total) <= 1
+        )
+      })
+      .toBe(true)
+    const widthsBefore = await renderedPaneWidths()
+    log(`rendered pane widths before relaunch: ${JSON.stringify(widthsBefore)}`)
 
     await relaunch()
 
@@ -487,6 +520,13 @@ test.describe.serial('Workspace: tabs and split panes', () => {
       'data-repository-name',
       'repo-d'
     )
+
+    const widthsAfter = await renderedPaneWidths()
+    log(`rendered pane widths after relaunch: ${JSON.stringify(widthsAfter)}`)
+    expect(widthsAfter).toHaveLength(widthsBefore.length)
+    widthsAfter.forEach((width, i) => {
+      expect(Math.abs(width - widthsBefore[i])).toBeLessThanOrEqual(1)
+    })
   })
 
   test('a deleted repository folder shows the missing-repository view', async () => {
@@ -567,8 +607,8 @@ test.describe.serial('Workspace: tabs and split panes', () => {
     const fullWidth = await page.evaluate(() => window.innerWidth)
     const wide = await headerButtonNames(toolbar)
     log(`toolbar names at ${fullWidth} CSS px: ${JSON.stringify(wide)}`)
-    expect(wide.worktree).not.toBeNull()
-    expect(wide.branch).not.toBeNull()
+    expect(wide.worktree).toContain('repo-e')
+    expect(wide.branch).toContain('main')
     expect(wide.pushPull).toContain('Last fetched')
 
     // repo-a in a split, then a window of about 1000 CSS px: two compact panes.
@@ -616,12 +656,18 @@ test.describe.serial('Workspace: tabs and split panes', () => {
     })
     log(`header buttons on screen: ${JSON.stringify(onScreen)}`)
 
-    const displayNone = await header.evaluate(element =>
-      Array.from(element.querySelectorAll('.text, .description'))
-        .filter(e => getComputedStyle(e).display === 'none')
-        .map(e => e.outerHTML.slice(0, 120))
-    )
-    expect(displayNone).toEqual([])
+    const labels = await header.evaluate(element => {
+      const all = Array.from(element.querySelectorAll('.text, .description'))
+      return {
+        count: all.length,
+        displayNone: all
+          .filter(e => getComputedStyle(e).display === 'none')
+          .map(e => e.outerHTML.slice(0, 120)),
+      }
+    })
+    // The three buttons' labels are there to check.
+    expect(labels.count).toBeGreaterThan(0)
+    expect(labels.displayNone).toEqual([])
 
     expect(withoutRelativeTime(narrow.worktree)).toBe(
       withoutRelativeTime(wide.worktree)
@@ -714,5 +760,123 @@ test.describe.serial('Workspace: tabs and split panes', () => {
       last
     )
     expect(await savedWorkspace(page)).toEqual(saved)
+  })
+
+  test('Cmd+Enter on a focused tab commits nothing', async () => {
+    // DESIGN checklist 59. In the strip, Cmd+Enter opens the focused tab in a
+    // split or activates it (16b); only the safety property is checked here.
+    await expect(page.locator('.workspace-pane')).toHaveCount(3)
+    const existing = ['repo-a', 'repo-b', 'repo-d', 'repo-e']
+    const before = new Map(
+      existing.map(name => [name, commitCount(repositoryPath(name))])
+    )
+
+    // A draft in the active pane (repo-a has uncommitted edits), so that a
+    // Cmd+Enter reaching its commit message WOULD commit.
+    await summaryInput('repo-a').click()
+    await summaryInput('repo-a').fill('not-from-a-tab')
+    await expect(paneFor(page, 'repo-a')).toHaveClass(ActivePane)
+    await expect(
+      paneFor(page, 'repo-a').locator(
+        '[aria-label="Create commit"] .commit-button'
+      )
+    ).toBeEnabled()
+
+    const pageErrors = new Array<string>()
+    const onPageError = (error: Error) => pageErrors.push(error.message)
+    page.on('pageerror', onPageError)
+    try {
+      const tab = tabFor(page, 'repo-a')
+      await tab.focus()
+      await expect(tab).toBeFocused()
+      await page.keyboard.press('Meta+Enter')
+      // Give a stray commit time to land.
+      await page.waitForTimeout(2000)
+    } finally {
+      page.off('pageerror', onPageError)
+    }
+
+    for (const [name, count] of before) {
+      expect(commitCount(repositoryPath(name))).toBe(count)
+    }
+    expect(pageErrors).toEqual([])
+    await expect(page.locator('dialog#app-error')).toHaveCount(0)
+    await expect(tabFor(page, 'repo-a')).toHaveCount(1)
+    await expect(summaryInput('repo-a')).toHaveValue('not-from-a-tab')
+  })
+
+  test('measures the frame time of a divider drag', async () => {
+    // DESIGN 4.6: above 16 ms per frame during a live drag, the fallback is a
+    // ghost line. Recorded, not asserted.
+    await expect(page.locator('.workspace-pane')).toHaveCount(3)
+
+    const sampleFrames = async (action: () => Promise<void>) => {
+      await page.evaluate(() => {
+        const sampler = { deltas: new Array<number>(), running: true }
+        Object.assign(window, { promaxFrameSampler: sampler })
+        let last: number | null = null
+        const tick = (now: number) => {
+          if (last !== null) {
+            sampler.deltas.push(now - last)
+          }
+          last = now
+          if (sampler.running) {
+            requestAnimationFrame(tick)
+          }
+        }
+        requestAnimationFrame(tick)
+      })
+      await action()
+      return page.evaluate(() => {
+        const { promaxFrameSampler: sampler } = window as unknown as {
+          promaxFrameSampler: { deltas: Array<number>; running: boolean }
+        }
+        sampler.running = false
+        return sampler.deltas
+      })
+    }
+    const summarize = (deltas: ReadonlyArray<number>) => {
+      const sorted = [...deltas].sort((a, b) => a - b)
+      return {
+        frames: sorted.length,
+        medianMs: Number(
+          (sorted[Math.floor(sorted.length / 2)] ?? 0).toFixed(1)
+        ),
+        worstMs: Number((sorted[sorted.length - 1] ?? 0).toFixed(1)),
+        over16Ms: sorted.filter(delta => delta > 16.7).length,
+      }
+    }
+
+    const idle = summarize(await sampleFrames(() => page.waitForTimeout(1000)))
+    log(`idle frames: ${JSON.stringify(idle)}`)
+
+    const divider = page.locator('.workspace-pane-divider').first()
+    const box = await divider.boundingBox()
+    if (box === null) {
+      throw new Error('The divider has no box')
+    }
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
+    const widthsBefore = await renderedPaneWidths()
+
+    const drag = summarize(
+      await sampleFrames(async () => {
+        await page.mouse.move(x, y)
+        await page.mouse.down()
+        await page.mouse.move(x + 45, y, { steps: 30 })
+        await page.mouse.up()
+        await page.waitForTimeout(100)
+      })
+    )
+    log(`divider drag frames (30 steps, 45 px): ${JSON.stringify(drag)}`)
+
+    // The drag took effect: the left pane grew.
+    const widthsAfter = await renderedPaneWidths()
+    log(
+      `pane widths before ${JSON.stringify(
+        widthsBefore
+      )}, after ${JSON.stringify(widthsAfter)}`
+    )
+    expect(widthsAfter[0]).toBeGreaterThan(widthsBefore[0])
   })
 })

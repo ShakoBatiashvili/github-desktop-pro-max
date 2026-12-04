@@ -37,9 +37,30 @@ const gitIdentity = [
   'commit.gpgsign=false',
 ]
 
-/** Git without the user's global and system configuration. */
+/**
+ * Inherited variables that would point Git at another repository, index or
+ * work tree, or give the helpers' commits another identity.
+ */
+function isRepositoryOrIdentityVariable(name: string) {
+  return (
+    name === 'GIT_DIR' ||
+    name === 'GIT_WORK_TREE' ||
+    name === 'GIT_INDEX_FILE' ||
+    name.startsWith('GIT_AUTHOR_') ||
+    name.startsWith('GIT_COMMITTER_')
+  )
+}
+
+/**
+ * Git without the user's global and system configuration, and without the
+ * inherited variables above.
+ */
 const gitEnv: NodeJS.ProcessEnv = {
-  ...process.env,
+  ...Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([name]) => !isRepositoryOrIdentityVariable(name)
+    )
+  ),
   GIT_CONFIG_GLOBAL: '/dev/null',
   GIT_CONFIG_NOSYSTEM: '1',
 }
@@ -111,7 +132,8 @@ export function commitCount(repositoryPath: string): number {
 
 /**
  * Waits for the app to mount, then goes through the welcome flow without
- * signing in (selectors from app-launch.e2e.ts).
+ * signing in (selectors from app-launch.e2e.ts). Always enters the fake
+ * identity, even over a value the form was pre-filled with.
  */
 export async function completeWelcomeFlow(page: Page): Promise<void> {
   await page.waitForFunction(
@@ -128,14 +150,12 @@ export async function completeWelcomeFlow(page: Page): Promise<void> {
 
   const nameInput = page.locator('input[placeholder="Your Name"]')
   await nameInput.waitFor({ state: 'visible', timeout: 15000 })
-  if ((await nameInput.inputValue()) === '') {
-    await nameInput.fill('Pro Max E2E')
-  }
+  await nameInput.fill('Pro Max E2E')
 
   const emailInput = page.locator('input[placeholder="your-email@example.com"]')
-  if ((await emailInput.inputValue()) === '') {
-    await emailInput.fill('e2e@example.invalid')
-  }
+  await emailInput.fill('e2e@example.invalid')
+  await expect(nameInput).toHaveValue('Pro Max E2E')
+  await expect(emailInput).toHaveValue('e2e@example.invalid')
 
   await page.locator('button:has-text("Finish")').click()
   await page.waitForSelector('#welcome', { state: 'hidden', timeout: 15000 })
@@ -311,20 +331,31 @@ export async function savedWorkspace(page: Page): Promise<unknown> {
 
 /**
  * Quits the app and waits for its main process to exit, so that a relaunch on
- * the same profile does not meet the previous instance's lock.
+ * the same profile does not meet the previous instance's lock. A process that
+ * has not exited after 15 s is killed, and the call then throws.
  */
 export async function closeApp(app: ElectronApplication): Promise<void> {
   const child = app.process()
-  const exited =
-    child.exitCode !== null || child.signalCode !== null
-      ? Promise.resolve()
-      : new Promise<void>(resolve => child.once('exit', () => resolve()))
+  const hasExited = () => child.exitCode !== null || child.signalCode !== null
+  const exited = hasExited()
+    ? Promise.resolve()
+    : new Promise<void>(resolve => child.once('exit', () => resolve()))
 
-  await app.close().catch(() => {})
-  await Promise.race([
-    exited,
-    new Promise(resolve => setTimeout(resolve, 15000)),
-  ])
-  expect(child.exitCode !== null || child.signalCode !== null).toBe(true)
-  await new Promise(resolve => setTimeout(resolve, 1000))
+  let killed = false
+  try {
+    await app.close().catch(() => {})
+    await Promise.race([
+      exited,
+      new Promise(resolve => setTimeout(resolve, 15000)),
+    ])
+  } finally {
+    if (!hasExited()) {
+      killed = child.kill('SIGKILL')
+    }
+    await new Promise(resolve => setTimeout(resolve, 1000))
+  }
+
+  if (killed) {
+    throw new Error('The app did not quit within 15 s and was killed')
+  }
 }

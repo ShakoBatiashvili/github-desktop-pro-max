@@ -164,29 +164,40 @@ upstream's, from `@github/copilot-sdk` and `koffi`). Rebuilt once after the fix 
 
 **Runs.** Every launch went through `script/pro-max/run-isolated.sh` and the e2e launcher, with a
 temporary `--user-data-dir` (`$TMPDIR/github-desktop-pw-e2e-workspace` for the workspace spec), an
-empty import source and a fake Git home. No sign-in, no network: the repositories were temporary
-local ones with a fake identity, and repo-e's remote a bare repository next to it. Workspace spec
-(`app/test/e2e/workspace.e2e.ts`): five runs. Runs 1-3 each stopped at a failure (two test bugs and
-one app defect, below); after the fix, **runs 4 and 5 passed 9 of 9**. Stock spec
-(`app-launch.e2e.ts`, through the refactored fixture): **3 of 3**.
+empty import source and a fake Git home. The tests sign in nowhere, and their own Git traffic is
+local: the repositories were temporary local ones with a fake identity, and repo-e's remote a bare
+repository next to them. The app's own background traffic was not measured in these runs (no
+net-log was taken). Workspace spec (`app/test/e2e/workspace.e2e.ts`): seven runs. Runs 1-3 each
+stopped at a failure (two test bugs and one app defect, below); after the fix, **runs 4 and 5
+passed 9 of 9**; after the review's follow-up (stricter checks, scenarios 10 and 11), **runs 6 and
+7 passed 11 of 11**. Stock spec (`app-launch.e2e.ts`, through the refactored fixture): **3 of 3**,
+twice.
 
-| # | Scenario | Result (runs 4, 5) | Measured |
+| # | Scenario | Result (runs 4-7) | Measured |
 | --- | --- | --- | --- |
-| 1 | three repositories in three panes | pass, pass | pane focus (R3): 2.6-13.2 ms, 6 samples |
-| 2 | terminal edits in the right pane within 1.5 s | pass, pass | 655, 677, 687 ms; 677, 669, 668 ms |
-| 3 | a commit in pane B leaves A and C untouched (R1) | pass, pass | A and C held `not-a` / `not-c` with enabled commit buttons; only B committed |
-| 4 | opening an open repository focuses it (Enter, Cmd+click) | pass, pass | one tab each time, the pane is focused |
-| 5 | a background tab badge updates within 70 s | pass, pass | 60 068 ms, 60 053 ms (the 60 s poll) |
-| 6 | relaunch restores tabs, panes and widths | pass, pass | saved workspace deep-equal after relaunch, active pane 2 of 3, widths [0.366875, 0.3, 0.333125] |
-| 7 | a deleted folder shows the missing-repository view | pass, pass | 1555 ms, 1552 ms; view top below the header |
-| 8 | header buttons keep their accessible names in a narrow pane | pass, pass | same three names at 1600 and 1000 CSS px (500px compact panes) |
-| 9 | activating an inactive pane does not move its body | pass, pass | body top 171 and header 50px before and while held; a relaunch with pane 3 of 3 active kept it |
+| 1 | three repositories in three panes | pass x4 | pane focus (R3): 2.0-13.2 ms, 12 samples |
+| 2 | terminal edits in the right pane within 1.5 s | pass x4 | 652-687 ms (12 samples); each file only in its own pane, also at the end |
+| 3 | a commit in pane B leaves A and C untouched (R1) | pass x4 | A and C held `not-a` / `not-c` with enabled commit buttons; only B committed |
+| 4 | opening an open repository focuses it (Enter, Cmd+click) | pass x4 | one tab each time, the pane is focused |
+| 5 | a background tab badge updates within 70 s | pass x4 | badge 1 -> 2 after 60 068, 60 053, 60 087, 60 131 ms (the 60 s poll) |
+| 6 | relaunch restores tabs, panes and widths | pass x4 | saved workspace deep-equal, active pane 2 of 3, widths [0.366875, 0.3, 0.333125]; drawn [587, 480, 533] px before and after (runs 6, 7) |
+| 7 | a deleted folder shows the missing-repository view | pass x4 | 1552-1560 ms; view top below the header |
+| 8 | header buttons keep their accessible names in a narrow pane | pass x4 | same three names at 1600 and 1000 CSS px (500px compact panes) |
+| 9 | activating an inactive pane does not move its body | pass x4 | body top 171 and header 50px before and while held; a relaunch with pane 3 of 3 active kept it |
+| 10 | Cmd+Enter on a focused tab commits nothing (checklist 59) | pass x2 (6, 7) | a draft in the active pane, focus on its tab: no commit in any of 4 repositories, no page error |
+| 11 | divider drag frame time (DESIGN 4.6), recorded | pass x2 (6, 7) | median 8.3 ms, worst 10.3 / 10.1 ms, 0 frames over 16.7 ms |
 
 - **R3 / ruling (8):** the time is measured in the renderer, from the mousedown on an inactive
   pane's header to the pane carrying `.workspace-pane--active` (a MutationObserver). The class moves
   only when the store emits after `_selectRepository` starts, so this is the delay a user sees; it
-  does not include the refresh work that `_selectRepository` goes on to do. 2.6-13.2 ms in both
+  does not include the refresh work that `_selectRepository` goes on to do. 2.0-13.2 ms over four
   runs, far under the 200 ms threshold.
+- **Divider drag (DESIGN 4.6, 16 ms per frame):** a Playwright mouse drag of the first divider by
+  45 px in 30 steps (each step re-lays out the three panes; widths [534, 533, 533] -> [579, 488,
+  533]), sampled with `requestAnimationFrame` in the page. Drag: 64 and 61 frames, median 8.3 ms,
+  worst 10.3 and 10.1 ms, none over 16.7 ms. Idle before it: median 8.3 ms (the display's 120 Hz
+  refresh), worst 10.0 and 17.1 ms. No frame was dropped during the drag, so the ghost-line
+  fallback is not called for on this machine.
 - **Scenario 8 names:** worktree `Current Worktree repo-e`, branch `Current Branch main`, push/pull
   `Push origin Last fetched just now 1`. Repo-e got a linked worktree, because the worktree button
   only shows with more than one worktree. The current stylesheet hides no label yet (that is Task
@@ -210,3 +221,22 @@ showed 230 of 230 px, the branch 213 of 230 and **push/pull 0 of 197 px** (clipp
 `overflow: hidden`; Push stays reachable from the menu and Cmd+P). In the screenshots the title of
 an active header is cut to a few letters, and upstream's "No local changes" blank slate wraps into a
 narrow column in a 500px pane. All are DESIGN 4.2 / 4.8 work that Task 21 implements.
+
+**Not done / for the owner:**
+
+- (a) Scenario 8 checks names, not visibility: its `toBeVisible()` on the header's push/pull button
+  passes with 0 px of it on screen (Playwright ignores clipping by an ancestor's overflow). In a
+  two-pane window under about 1408 CSS px (compact headers) push/pull is clipped to 0 of 197 px and
+  the branch button to 213 of 230 (measured at 500px with all three buttons; a 533px pane without a
+  worktree showed a partly visible "Publish repository" under the pane's Close button, screenshot
+  only). Push stays reachable from the menu and Cmd+P. Task 21 must fix the header layout, and its
+  e2e must assert a nonzero visible width (for example `toBeInViewport({ ratio })`, which accounts
+  for clipping).
+- (b) The app's own network traffic during these runs was not measured (no net-log); only the
+  tests' own Git traffic is known to be local.
+- (c) The zoom fallback of `ensureContainerWidth` (a screen under 1500 CSS px) was never exercised:
+  the display took 1600x1000 and the zoom stayed 1.
+- (d) R3 times only the move of the active-pane class, not the whole `_selectRepository` path.
+- (e) The drag measurement shows dropped frames, not the work done per frame: one machine (Apple
+  Silicon, 120 Hz), small repositories, synthetic Playwright moves about 13 ms apart. A real drag on
+  a large diff, or on a 60 Hz display, was not measured.

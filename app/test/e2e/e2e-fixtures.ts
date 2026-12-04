@@ -163,8 +163,18 @@ const recordVideoOptions = recordVideo
     }
   : {}
 
-/** Throws unless the directory is inside the system's temporary directory. */
+/**
+ * Throws unless the directory is inside the system's temporary directory and
+ * is not itself a symbolic link (which could lead the profile anywhere).
+ */
 function assertInsideTempDir(directory: string) {
+  const leaf = fs.lstatSync(directory, { throwIfNoEntry: false })
+  if (leaf?.isSymbolicLink() === true) {
+    throw new Error(
+      `The e2e user data directory (${directory}) must not be a symbolic link.`
+    )
+  }
+
   const relative = path.relative(
     fs.realpathSync(os.tmpdir()),
     path.resolve(
@@ -252,11 +262,17 @@ export async function launchIsolatedApp(options: {
     timeout: 30000,
   })
 
-  const window = await app.firstWindow()
-  logPageErrors(window)
-  await dismissMoveToApplicationsDialog(window)
+  try {
+    const window = await app.firstWindow()
+    logPageErrors(window)
+    await dismissMoveToApplicationsDialog(window)
 
-  return { app, window }
+    return { app, window }
+  } catch (e) {
+    // The caller never gets the app to close: do not leave it running.
+    await app.close().catch(() => {})
+    throw e
+  }
 }
 
 /** Throws if one of the two directories is the other or inside it. */
