@@ -42,3 +42,109 @@ export function lowestFreeSlot(used: Iterable<number>): number {
   }
   return slot
 }
+
+/** The largest slot: `ws=` reads one or two digits. */
+export const MaxWorkspaceSlot = 99
+
+/**
+ * How a window starts its workspace.
+ *
+ * - `launch`: the first window of a launch. Restores its slot; when that is
+ *   empty, falls back like upstream (last selected, first, first unsnoozed).
+ * - `restore`: another window of the last session. Restores its slot; never
+ *   falls back.
+ * - `empty`: a window opened for a repository. Removes its slot's saved
+ *   workspace and starts empty; never falls back.
+ */
+export type WorkspaceRestoreMode = 'launch' | 'restore' | 'empty'
+
+export interface IWindowLaunchOptions {
+  readonly slot: number
+  readonly mode: WorkspaceRestoreMode
+
+  /**
+   * Only for the launch window: the slots whose saved workspaces survive; every
+   * other `promax.workspace.<0..99>` is removed. Null otherwise.
+   */
+  readonly keepSlots: ReadonlyArray<number> | null
+}
+
+const RestoreModes: ReadonlyArray<WorkspaceRestoreMode> = [
+  'launch',
+  'restore',
+  'empty',
+]
+
+/** `wsmode=<text>` as a whole parameter of the hash. */
+const ModeParameter = /(?:^#|&)wsmode=([^&]*)(?:&|$)/
+
+/** `keep=<a>.<b>...` as a whole parameter of the hash: one or two digits each. */
+const KeepParameter = /(?:^#|&)keep=(\d{1,2}(?:\.\d{1,2})*)(?:&|$)/
+
+/** What follows the key prefix in the key of a slot's workspace. */
+const SlotDigits = /^\d{1,2}$/
+
+function ascendingUnique(slots: ReadonlyArray<number>): number[] {
+  return [...new Set(slots)].sort((a, b) => a - b)
+}
+
+/**
+ * The hash parameters that tell a window how to start: `ws=<slot>&wsmode=<mode>`,
+ * then `&keep=<a>.<b>...` (ascending, unique) when `keepSlots` is not null. No
+ * leading `#` or `&`, so the caller joins it to the other parameters. An empty
+ * `keepSlots` writes `keep=`, which reads back as no list (nothing is removed).
+ */
+export function windowLaunchHashParameters(
+  options: IWindowLaunchOptions
+): string {
+  const parameters = `ws=${options.slot}&wsmode=${options.mode}`
+  if (options.keepSlots === null) {
+    return parameters
+  }
+  return `${parameters}&keep=${ascendingUnique(options.keepSlots).join('.')}`
+}
+
+/**
+ * Reads a whole hash such as `#lc=US&ws=1&wsmode=restore`. The slot is read as
+ * by parseWorkspaceSlot. A `wsmode` that is absent or not one of the three
+ * modes gives 'launch' for slot 0 and 'empty' for any other slot (what a window
+ * did before modes existed). `keep` is read only when the mode is 'launch';
+ * absent or invalid, it is null.
+ */
+export function parseWindowLaunchOptions(hash: string): IWindowLaunchOptions {
+  const slot = parseWorkspaceSlot(hash)
+
+  const written = ModeParameter.exec(hash)?.[1]
+  const mode =
+    RestoreModes.find(m => m === written) ?? (slot === 0 ? 'launch' : 'empty')
+
+  const keep = mode === 'launch' ? KeepParameter.exec(hash) : null
+  const keepSlots =
+    keep === null ? null : ascendingUnique(keep[1].split('.').map(Number))
+
+  return { slot, mode, keepSlots }
+}
+
+/**
+ * The keys among `keys` of the form `promax.workspace.<one or two digits>`
+ * whose slot is not in `keepSlots`, in the order given. Other keys are never
+ * returned, so that nothing but a saved workspace is removed.
+ */
+export function staleWorkspaceKeys(
+  keys: Iterable<string>,
+  keepSlots: ReadonlyArray<number>
+): ReadonlyArray<string> {
+  const kept = new Set(keepSlots)
+
+  const stale = new Array<string>()
+  for (const key of keys) {
+    if (!key.startsWith(WorkspaceStorageKeyPrefix)) {
+      continue
+    }
+    const digits = key.slice(WorkspaceStorageKeyPrefix.length)
+    if (SlotDigits.test(digits) && !kept.has(Number(digits))) {
+      stale.push(key)
+    }
+  }
+  return stale
+}
