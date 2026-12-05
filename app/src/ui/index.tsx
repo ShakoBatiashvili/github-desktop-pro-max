@@ -90,7 +90,10 @@ import { trampolineServer } from '../lib/trampoline/trampoline-server'
 import { TrampolineCommandIdentifier } from '../lib/trampoline/trampoline-command'
 import { createAskpassTrampolineHandler } from '../lib/trampoline/trampoline-askpass-handler'
 import { createCredentialHelperTrampolineHandler } from '../lib/trampoline/trampoline-credential-helper'
-import { parseWorkspaceSlot } from '../lib/workspace/window-slot'
+import {
+  parseWindowLaunchOptions,
+  staleWorkspaceKeys,
+} from '../lib/workspace/window-slot'
 
 if (__DEV__) {
   installDevGlobals()
@@ -263,6 +266,27 @@ try {
   log.error('Could not reset repository-keyed state after an import', e)
 }
 
+// The main process tells the window how to start in the hash: its workspace
+// slot (`ws=`), its launch mode (`wsmode=`) and, for the launch window only,
+// the slots whose saved workspaces survive (`keep=`).
+const windowLaunch = parseWindowLaunchOptions(location.hash)
+
+// The launch window removes the saved workspaces of the windows that do not
+// come back, before the store below reads its own.
+if (windowLaunch.keepSlots !== null) {
+  try {
+    const keys = staleWorkspaceKeys(
+      Object.keys(localStorage),
+      windowLaunch.keepSlots
+    )
+    for (const key of keys) {
+      localStorage.removeItem(key)
+    }
+  } catch (e) {
+    log.error('Could not remove stale workspace keys', e)
+  }
+}
+
 const gitHubUserStore = new GitHubUserStore(
   new GitHubUserDatabase('GitHubUserDatabase')
 )
@@ -346,8 +370,8 @@ const appStore = new AppStore(
   apiRepositoriesStore,
   notificationsStore,
   copilotStore,
-  // The main process passes the window's workspace slot in the hash (`ws=`).
-  parseWorkspaceSlot(location.hash)
+  windowLaunch.slot,
+  windowLaunch.mode
 )
 
 setCommitIdentityProvider(path =>

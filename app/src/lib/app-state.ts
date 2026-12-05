@@ -146,6 +146,9 @@ export interface IAppState {
    */
   readonly workspaceLiveModes: ReadonlyMap<number, LiveRefreshMode>
 
+  /** Whether this window is the first window of the launch (restoreMode 'launch'). */
+  readonly isLaunchWindow: boolean
+
   /**
    * The state of the ongoing (if any) sign in process. See SignInState
    * and SignInStore for more details. Null if no current sign in flow

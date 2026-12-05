@@ -623,7 +623,10 @@ import {
   PaneClassName,
   getElementByIdInPane,
 } from '../../ui/workspace/pane-activity'
-import { workspaceStorageKey } from '../workspace/window-slot'
+import {
+  workspaceStorageKey,
+  WorkspaceRestoreMode,
+} from '../workspace/window-slot'
 
 const LastSelectedRepositoryIDKey = 'last-selected-repository-id'
 
@@ -948,6 +951,16 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
   /** The window slot whose saved workspace this store reads and writes. */
   private readonly workspaceSlot: number
+
+  /**
+   * How this window starts its workspace (see `restoreWorkspace`): the first
+   * window of a launch, another window of the last session, or a window opened
+   * for a repository.
+   */
+  private readonly restoreMode: WorkspaceRestoreMode
+
+  /** True in a 'restore' or 'empty' window until a repository is first selected there: no automatic selection meanwhile. */
+  private suppressFallbackSelection: boolean
 
   /**
    * Whether `restoreWorkspace` has run. Until then nothing is saved: the key
@@ -1289,10 +1302,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
     private readonly apiRepositoriesStore: ApiRepositoriesStore,
     private readonly notificationsStore: NotificationsStore,
     private readonly copilotStore: CopilotStore,
-    workspaceSlot: number = 0
+    workspaceSlot: number = 0,
+    restoreMode: WorkspaceRestoreMode = workspaceSlot === 0 ? 'launch' : 'empty'
   ) {
     super()
     this.workspaceSlot = workspaceSlot
+    this.restoreMode = restoreMode
+    this.suppressFallbackSelection = restoreMode !== 'launch'
     this.assistedCommits = new AssistedCommitCoordinator(
       this.repositoryStateCache,
       this.accountsStore,
@@ -2021,26 +2037,27 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
   /**
    * Reads the saved workspace of this window's slot at startup, then saves
-   * what the window shows (nothing is saved before this runs). Only slot 0
-   * restores (Phase 2): tabs of repositories that are unknown or snoozed are
-   * dropped, the pane widths are brought to at least `MinPaneFraction`, and a
-   * saved workspace with tabs replaces whatever a selection opened while the
-   * app was loading. Any other slot starts without a saved workspace (it
-   * drops what an earlier window left under its key).
+   * what the window shows (nothing is saved before this runs). A 'launch' or
+   * 'restore' window restores its slot: tabs of repositories that are unknown
+   * or snoozed are dropped, the pane widths are brought to at least
+   * `MinPaneFraction`, and a saved workspace with tabs replaces whatever a
+   * selection opened while the app was loading. An 'empty' window (opened for
+   * a repository) restores nothing: it removes what an earlier window left
+   * under its key.
    */
   private restoreWorkspace(repositories: ReadonlyArray<Repository>): void {
     this.workspaceRestored = true
+    const key = workspaceStorageKey(this.workspaceSlot)
 
-    if (this.workspaceSlot === 0) {
+    if (this.restoreMode === 'empty') {
+      localStorage.removeItem(key)
+    } else {
       const valid = new Set(
         repositories
           .filter(r => !this.snoozedRepositories.has(r.id))
           .map(r => r.id)
       )
-      const restored = deserializeWorkspace(
-        localStorage.getItem(workspaceStorageKey(this.workspaceSlot)),
-        valid
-      )
+      const restored = deserializeWorkspace(localStorage.getItem(key), valid)
       if (restored.tabs.length > 0) {
         this.workspace =
           restored.panes.length > 0
@@ -2282,6 +2299,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       workspace: this.workspace,
       workspacePaneSelections: this.getWorkspacePaneSelections(),
       workspaceLiveModes: this.getWorkspaceLiveModes(),
+      isLaunchWindow: this.restoreMode === 'launch',
       signInState: this.signInStore.getState(),
       currentPopup: this.popupManager.currentPopup,
       allPopups: this.popupManager.allPopups,
@@ -3670,6 +3688,9 @@ export class AppStore extends TypedBaseStore<IAppState> {
     // The selected repository is the one the active pane shows. Selecting
     // nothing leaves the workspace alone.
     if (repository !== null) {
+      // From the first repository selected in it, a window falls back like
+      // upstream (see `updateRepositorySelectionAfterRepositoriesChanged`).
+      this.suppressFallbackSelection = false
       this.openSelectedRepositoryInWorkspace(repository)
 
       // The workspace declined it (a stale instance of a repository that is
@@ -4985,7 +5006,14 @@ export class AppStore extends TypedBaseStore<IAppState> {
         null
     }
 
-    if (newSelectedRepository === null && this.repositories.length > 0) {
+    // Upstream's fallback (the last selected, the first, the first unsnoozed
+    // repository). A window that is not the launch window selects nothing by
+    // itself until a repository is first selected there.
+    if (
+      newSelectedRepository === null &&
+      this.repositories.length > 0 &&
+      !this.suppressFallbackSelection
+    ) {
       const lastSelectedID = getNumber(LastSelectedRepositoryIDKey, 0)
       if (lastSelectedID > 0) {
         newSelectedRepository =

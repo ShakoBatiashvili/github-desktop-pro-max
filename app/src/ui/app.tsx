@@ -448,6 +448,12 @@ export class App extends React.Component<IAppProps, IAppState> {
     log.info(`launching: ${getVersion()} (${getOS()})`)
     log.info(`execPath: '${process.execPath}'`)
 
+    // The launch prompts below are for the first window of a launch only:
+    // every other window would show them again.
+    if (!this.state.isLaunchWindow) {
+      return
+    }
+
     // Only show the popup in beta/production releases and mac machines
     if (
       __DEV__ === false &&

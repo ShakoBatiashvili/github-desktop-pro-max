@@ -6,7 +6,10 @@ import type { CloningRepositoriesStore } from '../../src/lib/stores/cloning-repo
 import type { Repository } from '../../src/models/repository'
 import { activeRepositoryId } from '../../src/lib/workspace/workspace-reducers'
 import { serializeWorkspace } from '../../src/lib/workspace/workspace-persistence'
-import { workspaceStorageKey } from '../../src/lib/workspace/window-slot'
+import {
+  workspaceStorageKey,
+  WorkspaceRestoreMode,
+} from '../../src/lib/workspace/window-slot'
 
 /**
  * A real AppStore for the workspace tests, built like the one in
@@ -174,6 +177,11 @@ export function assertStoreInvariants(appStore: AppStore) {
 
 export async function createWorkspaceAppStore(options?: {
   readonly workspaceSlot?: number
+  /**
+   * How the window starts its workspace. When absent the AppStore's default
+   * applies: 'launch' for slot 0, 'empty' for any other slot.
+   */
+  readonly restoreMode?: WorkspaceRestoreMode
   /** Whether the store has restored its workspace (default true). */
   readonly restored?: boolean
 }): Promise<IWorkspaceHarness> {
@@ -219,7 +227,9 @@ export async function createWorkspaceAppStore(options?: {
     m.harness.createTestApiRepositoriesStore(accountsStore),
     notificationsStore,
     new m.CopilotStore(accountsStore),
-    options?.workspaceSlot ?? 0
+    options?.workspaceSlot ?? 0,
+    // Undefined (not given) leaves the AppStore's default for the slot.
+    options?.restoreMode
   )
   if (options?.restored ?? true) {
     appStore['restoreWorkspace'](appStore['repositories'])
