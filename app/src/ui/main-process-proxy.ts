@@ -419,6 +419,15 @@ export function sendErrorReport(
 
 export const updateAccounts = sendProxy('update-accounts', 1)
 
+/**
+ * Tell the main process that this window changed shared state, for it to tell
+ * the other windows. Sends the kind only, never data.
+ */
+export const notifySharedStateChanged = sendProxy(
+  'notify-shared-state-changed',
+  1
+)
+
 /** Tells the main process to resolve the proxy for a given url */
 export const resolveProxy = invokeProxy('resolve-proxy', 1)
 

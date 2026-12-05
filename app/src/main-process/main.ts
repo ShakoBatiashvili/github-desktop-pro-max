@@ -41,6 +41,7 @@ import { createAuthenticatedImageTokenResolver } from './authenticated-image-tok
 import { installAliveOriginFilter } from './alive-origin-filter'
 import { installSameOriginFilter } from './same-origin-filter'
 import * as ipcMain from './ipc-main'
+import * as ipcWebContents from './ipc-webcontents'
 import { getArchitecture } from '../lib/get-architecture'
 import { buildSpellCheckMenu } from './menu/build-spell-check-menu'
 import { getMainGUID, saveGUIDFile } from '../lib/get-main-guid'
@@ -61,6 +62,7 @@ import {
 import parseCommandLineArgs from 'minimist'
 import { CLIAction } from '../lib/cli-action'
 import { MaxWorkspaceSlot } from '../lib/workspace/window-slot'
+import { isSharedStateKind } from '../lib/workspace/shared-state-sync'
 import {
   emptyWindowSession,
   IWindowSession,
@@ -607,6 +609,22 @@ app.on('ready', () => {
   })
   ipcMain.on('resolved-image-token', (event, requestId, token) => {
     imageTokenResolver.acceptResponse(event.sender, requestId, token)
+  })
+
+  // A window changed shared state: tell every other window which kind it was
+  // (never the data), so that it reads the database again.
+  ipcMain.on('notify-shared-state-changed', (event, kind) => {
+    const sender = getAppWindowFromWebContents(event.sender)
+    // The kind comes from a renderer: pass on nothing but a known one.
+    if (sender === null || !isSharedStateKind(kind)) {
+      return
+    }
+
+    for (const window of getAppWindows()) {
+      if (window.id !== sender.id && !window.webContents.isDestroyed()) {
+        ipcWebContents.send(window.webContents, 'shared-state-changed', kind)
+      }
+    }
   })
 
   ipcMain.on('update-preferred-app-menu-item-labels', (event, labels) => {

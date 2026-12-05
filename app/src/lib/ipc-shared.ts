@@ -18,6 +18,7 @@ import { NotificationCallback } from 'desktop-notifications'
 import { DesktopAliveEvent } from './stores/alive-store'
 import { CLIAction } from './cli-action'
 import { MainProcessConfig } from './main-process-config'
+import { SharedStateKind } from './workspace/shared-state-sync'
 
 /**
  * Defines the simplex IPC channel names we use from the renderer
@@ -99,6 +100,14 @@ export type RequestChannels = {
   'focus-window': () => void
   'notification-event': NotificationCallback<DesktopAliveEvent>
   'set-window-zoom-factor': (zoomFactor: number) => void
+  /**
+   * This window changed shared state (see SharedStateKind). It carries the
+   * kind only, never data. The main process answers with `shared-state-changed`
+   * to every other window.
+   */
+  'notify-shared-state-changed': (kind: SharedStateKind) => void
+  /** Another window changed shared state: read it again. */
+  'shared-state-changed': (kind: SharedStateKind) => void
 }
 
 /**

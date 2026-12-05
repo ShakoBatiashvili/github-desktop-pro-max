@@ -52,9 +52,14 @@ import { installDevGlobals } from './install-globals'
 import {
   acknowledgeImportStateReset,
   isImportStateResetPendingSync,
+  notifySharedStateChanged,
   reportUncaughtException,
   sendErrorReport,
 } from './main-process-proxy'
+import {
+  SharedStateNotifyDelayMs,
+  createCoalescedNotifier,
+} from '../lib/workspace/shared-state-sync'
 import { resetRepositoryKeyedStateAfterImport } from '../lib/pro-max/repository-keyed-state'
 import { getOS } from '../lib/get-os'
 import {
@@ -445,6 +450,28 @@ ipcRenderer.on('cli-action', (_, action) =>
     .dispatchCLIAction(action)
     .catch(e => log.error(`CLI action ${action.kind} failed`, e))
 )
+
+// The windows share the repositories database. Tell the others when this window
+// changed it (not when it only learned of a change from another one, see
+// `reload`), and read it again when another window did.
+const sharedStateNotifier = createCoalescedNotifier(
+  notifySharedStateChanged,
+  SharedStateNotifyDelayMs,
+  {
+    setTimeout: (fn, ms) => window.setTimeout(fn, ms),
+    clearTimeout: handle => window.clearTimeout(handle),
+  }
+)
+
+repositoriesStore.onDidChangeLocally(() =>
+  sharedStateNotifier.notify('repositories')
+)
+
+ipcRenderer.on('shared-state-changed', (_, kind) => {
+  if (kind === 'repositories') {
+    repositoriesStore.reload()
+  }
+})
 
 // react-virtualized will use the literal string "grid" as the 'aria-label'
 // attribute unless we override it. This is a problem because aria-label should

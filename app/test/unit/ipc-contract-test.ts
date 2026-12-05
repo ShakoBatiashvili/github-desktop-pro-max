@@ -69,6 +69,8 @@ describe('IPC channel contract', () => {
     'set-window-selected-repository',
     'restart-app',
     'set-title-bar-overlay-height',
+    'notify-shared-state-changed',
+    'shared-state-changed',
   ] as const
 
   const expectedResponseChannels = [
