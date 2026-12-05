@@ -37,7 +37,10 @@ import {
   RevocableToken,
 } from '../third-party-oauth-token'
 import { IOAuthToken } from '../oauth-token'
-import { deserializeAccountCredential } from '../account-credential'
+import {
+  AccountCredential,
+  deserializeAccountCredential,
+} from '../account-credential'
 import {
   CommitIdentityMode,
   ICommitIdentityEdit,
@@ -129,6 +132,85 @@ interface IAccount extends ILegacyCredentialFields {
   readonly apiType?: AccountAPIType
 }
 
+/** The account of a persisted `users` entry, without its token. */
+const getPersistedAccount = (user: IAccount) =>
+  new Account(
+    user.login,
+    user.endpoint,
+    user.apiType ?? deriveApiType(user.endpoint),
+    '',
+    user.emails,
+    user.avatarURL,
+    user.id,
+    user.name,
+    user.plan
+  )
+
+/**
+ * Whether loading moves the endpoint to the `api.` subdomain: a `.ghe.com`
+ * endpoint still using `/api/v3`. Throws if the endpoint is not a URL.
+ */
+function usesOldGHEEndpoint(endpoint: string): boolean {
+  const endpointURL = new URL(endpoint)
+  return isGHE(endpoint) && !endpointURL.hostname.startsWith('api.')
+}
+
+const isAccountAPIType = (value: unknown): value is AccountAPIType =>
+  value === 'dotcom' ||
+  value === 'enterprise' ||
+  (typeof value === 'string' && isRegisteredApiType(value))
+
+/**
+ * The account, without its token, of a persisted `users` entry that reloading
+ * may adopt, or null. Entries that loading would migrate (legacy credential
+ * fields, no apiType, an old GHE endpoint) wait for the next launch, and
+ * entries that are not well formed are skipped.
+ */
+function getAdoptableAccount(entry: Record<string, unknown>): Account | null {
+  const { login, endpoint, apiType, emails, avatarURL, id, name, plan } = entry
+  if (
+    typeof login !== 'string' ||
+    typeof endpoint !== 'string' ||
+    !isAccountAPIType(apiType) ||
+    !Array.isArray(emails) ||
+    typeof avatarURL !== 'string' ||
+    typeof id !== 'number' ||
+    typeof name !== 'string' ||
+    (plan !== undefined && typeof plan !== 'string') ||
+    hasLegacyCredentialFields(entry)
+  ) {
+    return null
+  }
+  try {
+    if (usesOldGHEEndpoint(endpoint)) {
+      return null
+    }
+  } catch {
+    return null
+  }
+  return getPersistedAccount({
+    login,
+    endpoint,
+    apiType,
+    token: '',
+    emails,
+    avatarURL,
+    id,
+    name,
+    plan,
+  })
+}
+
+/** Whether both lists hold the same accounts, in order, with the same tokens. */
+const haveSameKeysAndTokens = (
+  x: ReadonlyArray<Account>,
+  y: ReadonlyArray<Account>
+) =>
+  x.length === y.length &&
+  x.every(
+    (a, i) => getAccountKey(a) === getAccountKey(y[i]) && a.token === y[i].token
+  )
+
 const getCloudEndpointForApiType = (type: RegisteredApiType) => {
   switch (type) {
     case 'bitbucket':
@@ -211,6 +293,9 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
 
   /** A promise that will resolve when the accounts have been loaded. */
   private loadingPromise: Promise<void>
+
+  /** Settles when the last `reloadFromStorage` call has finished. */
+  private reloading: Promise<void> = Promise.resolve()
 
   /**
    * The endpoint and login of every account persisted when the store loaded,
@@ -317,6 +402,26 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
     }
     this.commitIdentitySettings = { mode, identities }
     this.saveCommitIdentitySettings()
+  }
+
+  /**
+   * Brings this window's accounts in line with what other windows persisted. Adopts `users` entries whose key this window
+   * has not loaded: it reads their credential as loadFromStore does, then `credentials.restore`, and adds the key to `ownUserKeys`.
+   * Forgets accounts this window knows that are gone from `users` (forgetAccountsRemovedElsewhere).
+   * Never writes `users`, secure storage or `commit-identity-settings`; never calls `credentials.restore` for a key that is loaded;
+   * never deletes an unreadable or unusable credential (that window owns it).
+   * Skips entries that loadFromStore would migrate (legacy credential fields, no apiType, an old GHE endpoint) until the next launch.
+   * Calls run one after another. Emits onDidUpdate only when the list of account keys or tokens changed.
+   */
+  public reloadFromStorage(): Promise<void> {
+    const reload = this.reloading.then(() => this.adoptPersistedAccounts())
+    this.reloading = reload.catch(() => {})
+    return reload
+  }
+
+  /** Called after this window wrote `users` (end of save()). Not called by reloadFromStorage. */
+  public onDidPersist(fn: () => void): Disposable {
+    return this.emitter.on('did-persist', fn)
   }
 
   /** Notify once per account when invalid credentials sign it out. */
@@ -697,10 +802,9 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
     let migrated = false
     const migratedAccounts = accounts.map(account => {
       let endpoint = account.endpoint
-      const endpointURL = new URL(endpoint)
       // Migrate endpoints of subdomains of `.ghe.com` that use the `/api/v3`
       // path to the correct URL using the `api.` subdomain.
-      if (isGHE(endpoint) && !endpointURL.hostname.startsWith('api.')) {
+      if (usesOldGHEEndpoint(endpoint)) {
         endpoint = getEnterpriseAPIURL(endpoint)
         migrated = true
       }
@@ -739,17 +843,7 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
     const accountsByKey = new Map<string, Account>()
     let removedInvalidAccounts = false
     for (const [index, account] of rawAccounts.entries()) {
-      const accountWithoutToken = new Account(
-        account.login,
-        account.endpoint,
-        account.apiType ?? deriveApiType(account.endpoint),
-        '',
-        account.emails,
-        account.avatarURL,
-        account.id,
-        account.name,
-        account.plan
-      )
+      const accountWithoutToken = getPersistedAccount(account)
       this.commitIdentitySettings = {
         ...this.commitIdentitySettings,
         identities: refreshManagedCommitIdentities(
@@ -762,20 +856,20 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
 
       const key = getKeyForAccount(accountWithoutToken)
       try {
-        const stored = await this.secureStore.getItem(key, account.login)
+        const stored = await this.readPersistedCredential(accountWithoutToken)
         const { credential, pending } = await migrateLegacyCredential(
           this.secureStore,
           key,
           accountWithoutToken,
           account,
-          deserializeAccountCredential(stored)
+          stored.credential
         )
         if (pending) {
           this.pendingLegacyCredentials.add(
             getPersistedUserKey(accountWithoutToken)
           )
         }
-        if (credential === null && stored !== null) {
+        if (credential === null && stored.hasStoredValue) {
           removedInvalidAccounts = true
           try {
             await this.secureStore.deleteItem(key, account.login)
@@ -813,19 +907,129 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
     }
   }
 
+  /**
+   * Read the stored credential of a persisted account. Throws if secure
+   * storage fails or holds a value that cannot be read; the error never
+   * includes the stored value.
+   */
+  private async readPersistedCredential(account: Account): Promise<{
+    /** Whether secure storage held a value for the account. */
+    readonly hasStoredValue: boolean
+    readonly credential: AccountCredential
+  }> {
+    const stored = await this.secureStore.getItem(
+      getKeyForAccount(account),
+      account.login
+    )
+    return {
+      hasStoredValue: stored !== null,
+      credential: deserializeAccountCredential(stored),
+    }
+  }
+
+  /** See `reloadFromStorage`. Never writes, and never calls `save()`. */
+  private async adoptPersistedAccounts(): Promise<void> {
+    try {
+      await this.loadingPromise
+    } catch {
+      // Whoever waits for loading reports why it failed.
+      return
+    }
+
+    const persisted = parsePersistedUsers(this.dataStore.getItem('users'))
+    if (persisted === undefined) {
+      return
+    }
+
+    // The accounts this window keeps once those removed elsewhere are forgotten.
+    const kept = new Set(
+      this.accounts
+        .filter(a => !this.isRemovedElsewhere(a, persisted))
+        .map(getAccountKey)
+    )
+    // Duplicate entries keep the last one, like loadFromStore.
+    const candidates = new Map<string, Account>()
+    for (const entry of persisted.values()) {
+      const account = getAdoptableAccount(entry)
+      if (account !== null && !kept.has(getAccountKey(account))) {
+        candidates.set(getAccountKey(account), account)
+      }
+    }
+
+    const readable = new Array<{ account: Account; credential: IOAuthToken }>()
+    for (const account of candidates.values()) {
+      try {
+        const { credential } = await this.readPersistedCredential(account)
+        // Missing (secure storage may be locked) or signed out: the window that
+        // signed it in owns the credential, so leave it, and try again later.
+        if (credential !== null) {
+          readable.push({ account, credential })
+        }
+      } catch {
+        log.warn(
+          `Unable to read the credentials of '${account.login}', which another window signed in. Skipping.`
+        )
+      }
+    }
+
+    // From here on nothing yields, so this window's own sign-ins and sign-outs
+    // cannot interleave. Check again what changed while the credentials were read.
+    const current = parsePersistedUsers(this.dataStore.getItem('users'))
+    const before = this.accounts
+    this.forgetAccountsRemovedElsewhere(current)
+    const adopted = new Array<Account>()
+    for (const { account, credential } of readable) {
+      const key = getAccountKey(account)
+      if (
+        current?.has(getPersistedUserKey(account)) !== true ||
+        this.accounts.some(a => getAccountKey(a) === key)
+      ) {
+        continue
+      }
+      adopted.push(
+        this.credentials.restore(
+          account.withToken(credential.accessToken),
+          credential
+        )
+      )
+      this.ownUserKeys.add(getPersistedUserKey(account))
+    }
+    if (adopted.length > 0) {
+      this.accounts = sortAccounts([...this.accounts, ...adopted])
+    }
+
+    if (!haveSameKeysAndTokens(before, this.accounts)) {
+      this.emitUpdate(this.accounts)
+    }
+  }
+
+  /** Whether another window removed this window's account from `persisted`. */
+  private isRemovedElsewhere(
+    account: Account,
+    persisted: PersistedUsers | undefined
+  ) {
+    return (
+      persisted !== undefined &&
+      this.ownUserKeys.has(getPersistedUserKey(account)) &&
+      !persisted.has(getPersistedUserKey(account))
+    )
+  }
+
   /** This window's accounts that are gone from `persisted` were removed elsewhere. */
   private forgetAccountsRemovedElsewhere(
     persisted: PersistedUsers | undefined
   ) {
-    const isRemoved = (a: Account) =>
-      persisted !== undefined &&
-      this.ownUserKeys.has(getPersistedUserKey(a)) &&
-      !persisted.has(getPersistedUserKey(a))
-    for (const account of this.accounts.filter(isRemoved)) {
+    const removed = this.accounts.filter(a =>
+      this.isRemovedElsewhere(a, persisted)
+    )
+    for (const account of removed) {
       log.info(`Account '${account.login}' was removed in another window.`)
       this.credentials.retire(account)
+      // Not this window's entry any more: if another window signs the account
+      // in again before this window adopts it, save() keeps that entry.
+      this.ownUserKeys.delete(getPersistedUserKey(account))
     }
-    this.accounts = this.accounts.filter(a => !isRemoved(a))
+    this.accounts = this.accounts.filter(a => !removed.includes(a))
   }
 
   private save() {
@@ -857,6 +1061,7 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
     this.ownUserKeys = new Set(usersWithoutTokens.map(getPersistedUserKey))
 
     this.emitUpdate(this.accounts)
+    this.emitter.emit('did-persist')
   }
 
   private saveCommitIdentitySettings() {

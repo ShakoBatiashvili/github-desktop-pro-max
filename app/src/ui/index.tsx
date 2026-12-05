@@ -451,9 +451,10 @@ ipcRenderer.on('cli-action', (_, action) =>
     .catch(e => log.error(`CLI action ${action.kind} failed`, e))
 )
 
-// The windows share the repositories database. Tell the others when this window
-// changed it (not when it only learned of a change from another one, see
-// `reload`), and read it again when another window did.
+// The windows share the repositories database and the accounts (the `users`
+// entry and secure storage). Tell the others when this window changed them (not
+// when it only learned of a change from another one, see `reload` and
+// `reloadFromStorage`), and read them again when another window did.
 const sharedStateNotifier = createCoalescedNotifier(
   notifySharedStateChanged,
   SharedStateNotifyDelayMs,
@@ -466,10 +467,17 @@ const sharedStateNotifier = createCoalescedNotifier(
 repositoriesStore.onDidChangeLocally(() =>
   sharedStateNotifier.notify('repositories')
 )
+accountsStore.onDidPersist(() => sharedStateNotifier.notify('accounts'))
 
 ipcRenderer.on('shared-state-changed', (_, kind) => {
   if (kind === 'repositories') {
     repositoriesStore.reload()
+  } else if (kind === 'accounts') {
+    accountsStore
+      .reloadFromStorage()
+      .catch(e =>
+        log.error('Could not reload the accounts changed in another window', e)
+      )
   }
 })
 
