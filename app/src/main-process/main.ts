@@ -77,6 +77,7 @@ import {
   withWindowOpened,
 } from '../lib/workspace/window-session'
 import { IRect, placeNewWindow } from '../lib/workspace/window-placement'
+import { TabDropTarget, tabDropTarget } from '../lib/workspace/tab-move'
 import {
   ICreateWindowOptions,
   nextWindowSlot,
@@ -908,6 +909,32 @@ app.on('ready', () => {
         tabCount: w.workspaceSummary.tabRepositoryPaths.length,
       }))
       .sort((a, b) => a.slot - b.slot)
+  })
+
+  // Where the drag of a tab that has just ended was released, from the cursor:
+  // a dragend carries no usable position once the drag leaves the window. The
+  // window may have closed while the drag ended, and nothing here may reject
+  // into the renderer: 'source' asks for no move.
+  ipcMain.handle('resolve-tab-drop', async (event): Promise<TabDropTarget> => {
+    try {
+      const source = getAppWindowFromWebContents(event.sender)
+      if (source === null || source.isDestroyed()) {
+        return { kind: 'source' }
+      }
+
+      return tabDropTarget(
+        screen.getCursorScreenPoint(),
+        source.id,
+        windowsByFocus().map(w => ({
+          windowId: w.id,
+          bounds: w.getBounds(),
+          isVisible: w.isVisible() && !w.isMinimized(),
+        }))
+      )
+    } catch (e) {
+      log.error('Could not find where a tab was dropped', e)
+      return { kind: 'source' }
+    }
   })
 
   // Moving a tab to another window (see tab-move-coordinator.ts): the target

@@ -25,6 +25,7 @@ import {
   IMoveTabRequest,
   IMoveTabTargetWindow,
   MoveTabResult,
+  TabDropTarget,
 } from './workspace/tab-move'
 
 /**
@@ -196,4 +197,10 @@ export type RequestResponseChannels = {
    * takes it first; this window closes its tab only on 'opened' or 'focused'.
    */
   'move-tab-to-window': (request: IMoveTabRequest) => Promise<MoveTabResult>
+  /**
+   * Where the drag of a tab that has just ended was released, from the cursor
+   * position: inside this window, over another window, or outside every window.
+   * 'source' also stands for a window that is gone.
+   */
+  'resolve-tab-drop': () => Promise<TabDropTarget>
 }

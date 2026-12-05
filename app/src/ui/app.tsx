@@ -81,6 +81,7 @@ import {
   setWindowWorkspaceSummary,
   closeWindow,
   getMoveTabTargets,
+  resolveTabDrop,
 } from './main-process-proxy'
 import { DiscardChanges } from './discard-changes'
 import { Welcome } from './welcome'
@@ -279,6 +280,7 @@ import {
   MoveTabResult,
   MoveTabTarget,
   moveTabFailureMessage,
+  moveTargetForDrop,
   moveTargetLabels,
 } from '../lib/workspace/tab-move'
 import {
@@ -4713,6 +4715,7 @@ export class App extends React.Component<IAppProps, IAppState> {
         dispatcher={this.props.dispatcher}
         onTabContextMenu={this.onTabContextMenu}
         onCloseTab={this.onCloseTab}
+        onTabDraggedOut={this.onTabDraggedOut}
       >
         {this.renderWorkspaceBody}
       </Workspace>
@@ -4957,6 +4960,35 @@ export class App extends React.Component<IAppProps, IAppState> {
       await this.props.dispatcher.postError(new Error(message))
     } catch (e) {
       log.error('Could not show why a tab did not move', e)
+    }
+  }
+
+  /**
+   * A tab of this window's strip was released with no drop on the strip or the
+   * split zone: the main process says where, from the cursor. Over another
+   * window it moves there; over empty space it moves to a new window at that
+   * point, unless it is this window's only tab; inside this window nothing
+   * happens (a drop that did not reorder or split, or a cancelled drag).
+   *
+   * The strip's callback does not wait for the promise nor handle its
+   * rejection, so nothing throws out of here. A drop that cannot be resolved is
+   * logged: the user did not ask for a dialog, and the tab stays. The tabs are
+   * read after the wait: one may have closed meanwhile.
+   */
+  private onTabDraggedOut = async (tabId: TabId) => {
+    try {
+      const drop = await resolveTabDrop()
+      const { tabs } = this.state.workspace
+      if (!tabs.some(tab => tab.id === tabId)) {
+        return
+      }
+
+      const target = moveTargetForDrop(drop, tabs.length)
+      if (target !== null) {
+        await this.moveTab(tabId, target)
+      }
+    } catch (e) {
+      log.error('Could not move a tab dragged out of the strip', e)
     }
   }
 

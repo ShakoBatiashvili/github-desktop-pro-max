@@ -277,6 +277,12 @@ export const getMoveTabTargets = invokeProxy('get-move-tab-targets', 0)
  */
 export const moveTabToWindow = invokeProxy('move-tab-to-window', 1)
 
+/**
+ * Ask the main process where the drag of a tab that has just ended was released
+ * (inside this window, over another one, or over empty space).
+ */
+export const resolveTabDrop = invokeProxy('resolve-tab-drop', 0)
+
 /** Answer the main process's `adopt-tab` request with the same request id. */
 export const sendAdoptedTab = sendProxy('adopted-tab', 2)
 

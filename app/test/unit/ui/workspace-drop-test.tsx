@@ -9,6 +9,7 @@ import { Dispatcher } from '../../../src/ui/dispatcher'
 import { IWorkspaceTabView } from '../../../src/ui/workspace/workspace-view'
 import { TabId } from '../../../src/lib/workspace/workspace-state'
 import { fireEvent, render, screen } from '../../helpers/ui/render'
+import { enableTestTimers, resetTestTimers } from '../../helpers/ui/timers'
 
 function tabView(
   tabId: string,
@@ -111,7 +112,13 @@ function renderWorkspace(
     ) => {}
   )
   const activateTab = mock.fn(async (tabId: TabId) => {})
-  const dispatcher = { splitTab, activateTab } as unknown as Dispatcher
+  const reorderTab = mock.fn(async (tabId: TabId, toIndex: number) => {})
+  const onTabDraggedOut = mock.fn((tabId: TabId) => {})
+  const dispatcher = {
+    splitTab,
+    activateTab,
+    reorderTab,
+  } as unknown as Dispatcher
   const view = render(
     <Workspace
       tabs={views}
@@ -121,6 +128,7 @@ function renderWorkspace(
       dispatcher={dispatcher}
       onTabContextMenu={() => {}}
       onCloseTab={() => {}}
+      onTabDraggedOut={onTabDraggedOut}
       {...props}
     >
       <div className="test-child" />
@@ -136,7 +144,15 @@ function renderWorkspace(
   const workspace = () =>
     view.container.querySelector('.workspace') as HTMLElement
 
-  return { view, splitTab, activateTab, zones, workspace }
+  return {
+    view,
+    splitTab,
+    activateTab,
+    reorderTab,
+    onTabDraggedOut,
+    zones,
+    workspace,
+  }
 }
 
 /** Starts dragging the tab titled `title`. */
@@ -340,6 +356,145 @@ describe('Workspace split zone', () => {
   })
 })
 
+describe('Workspace tab drag out', () => {
+  beforeEach(() => enableTestTimers(['setTimeout']))
+  afterEach(() => resetTestTimers())
+
+  const idsOf = (fn: { mock: { calls: ReadonlyArray<{ arguments: any }> } }) =>
+    fn.mock.calls.map(call => call.arguments[0])
+
+  /** The dataTransfer of a tab of another window: no local dragstart ran. */
+  function foreignTabDrag() {
+    const dataTransfer = dataTransferStub()
+    dataTransfer.setData(TabDragMimeType, 'tab-of-another-window')
+    return dataTransfer
+  }
+
+  /** A drag that starts and ends without any drop, to see it dragged out. */
+  function dragAndRelease(title: string) {
+    const { tab, dataTransfer } = dragTab(title)
+    dispatchDrag('dragend', tab, dataTransfer)
+  }
+
+  it('a drag that ends without a drop here is dragged out', () => {
+    const { onTabDraggedOut } = renderWorkspace()
+    const { tab, dataTransfer } = dragTab('docs')
+    assert.strictEqual(onTabDraggedOut.mock.callCount(), 0)
+
+    dispatchDrag('dragend', tab, dataTransfer)
+
+    assert.deepStrictEqual(idsOf(onTabDraggedOut), ['t3'])
+  })
+
+  it('a drag that ends after a reorder drop is not dragged out', () => {
+    const { onTabDraggedOut, reorderTab } = renderWorkspace()
+    const { tab, dataTransfer } = dragTab('docs')
+    const [first] = screen.getAllByRole('tab')
+
+    dispatchDrag('dragover', first, dataTransfer)
+    dispatchDrag('drop', first, dataTransfer)
+    assert.deepStrictEqual(
+      reorderTab.mock.calls.map(call => call.arguments),
+      [['t3', 0]]
+    )
+    dispatchDrag('dragend', tab, dataTransfer)
+    assert.strictEqual(onTabDraggedOut.mock.callCount(), 0)
+
+    // The next drag starts afresh: released without a drop, it is dragged out.
+    dragAndRelease('docs')
+    assert.deepStrictEqual(idsOf(onTabDraggedOut), ['t3'])
+  })
+
+  it('a drag that ends after a split-zone drop is not dragged out', () => {
+    const { zones, splitTab, onTabDraggedOut } = renderWorkspace()
+    const { tab, dataTransfer } = dragTab('docs')
+    const [zone] = zones()
+
+    dispatchDrag('dragenter', zone, dataTransfer)
+    dispatchDrag('dragover', zone, dataTransfer)
+    dispatchDrag('drop', zone, dataTransfer)
+    assert.strictEqual(splitTab.mock.callCount(), 1)
+    dispatchDrag('dragend', tab, dataTransfer)
+    assert.strictEqual(onTabDraggedOut.mock.callCount(), 0)
+
+    dragAndRelease('docs')
+    assert.deepStrictEqual(idsOf(onTabDraggedOut), ['t3'])
+  })
+
+  it('a drag released over a refused split zone is dragged out', () => {
+    // The refused zone takes no drop: the drag ends elsewhere, and the main
+    // process finds that the cursor is still in this window.
+    const { zones, splitTab, onTabDraggedOut } = renderWorkspace({
+      canSplit: false,
+      paneCount: 3,
+    })
+    const { tab, dataTransfer } = dragTab('docs')
+
+    const over = dispatchDrag('dragover', zones()[0], dataTransfer)
+    dispatchDrag('dragend', tab, dataTransfer)
+
+    assert.strictEqual(over.defaultPrevented, false)
+    assert.strictEqual(splitTab.mock.callCount(), 0)
+    assert.deepStrictEqual(idsOf(onTabDraggedOut), ['t3'])
+  })
+
+  it('a tab dragged in from another window is accepted on dragover', () => {
+    const { workspace } = renderWorkspace()
+    const dataTransfer = foreignTabDrag()
+    const tab = screen.getAllByRole('tab')[0]
+    const body = workspace().querySelector('.test-child') as Element
+
+    for (const target of [workspace(), body, tab]) {
+      dataTransfer.dropEffect = 'none'
+      const over = dispatchDrag('dragover', target, dataTransfer)
+
+      assert.strictEqual(over.defaultPrevented, true)
+      assert.strictEqual(dataTransfer.dropEffect, 'move')
+    }
+  })
+
+  it('a drop from another window neither reorders nor splits', () => {
+    const { workspace, reorderTab, splitTab, onTabDraggedOut } =
+      renderWorkspace()
+    const dataTransfer = foreignTabDrag()
+    const tab = screen.getAllByRole('tab')[0]
+    const body = workspace().querySelector('.test-child') as Element
+
+    for (const target of [tab, body]) {
+      dispatchDrag('dragover', target, dataTransfer)
+      const drop = dispatchDrag('drop', target, dataTransfer)
+
+      // Accepted, so that the drag ends as a drop; the source window moves it.
+      assert.strictEqual(drop.defaultPrevented, true)
+    }
+
+    assert.strictEqual(reorderTab.mock.callCount(), 0)
+    assert.strictEqual(splitTab.mock.callCount(), 0)
+    assert.strictEqual(onTabDraggedOut.mock.callCount(), 0)
+  })
+
+  it('other drags are not accepted by the workspace', () => {
+    const { workspace } = renderWorkspace()
+    const body = workspace().querySelector('.test-child') as Element
+
+    // Files and text are App's: the workspace neither takes nor refuses them.
+    const text = dataTransferStub()
+    text.setData('text/plain', 'x')
+    for (const type of ['dragover', 'drop'] as const) {
+      assert.strictEqual(dispatchDrag(type, body, text).defaultPrevented, false)
+    }
+
+    // A drag of this window's own tab is the strip's and the split zone's.
+    const { dataTransfer } = dragTab('docs')
+    for (const type of ['dragover', 'drop'] as const) {
+      assert.strictEqual(
+        dispatchDrag(type, body, dataTransfer).defaultPrevented,
+        false
+      )
+    }
+  })
+})
+
 describe('Workspace body width', () => {
   let originalGlobal: typeof ResizeObserver
   let originalWindow: typeof ResizeObserver
@@ -370,6 +525,7 @@ describe('Workspace body width', () => {
         dispatcher={{} as Dispatcher}
         onTabContextMenu={() => {}}
         onCloseTab={() => {}}
+        onTabDraggedOut={() => {}}
       >
         {body}
       </Workspace>

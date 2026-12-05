@@ -53,6 +53,7 @@ function stripCallbacks() {
     onReorder: mock.fn((tabId: TabId, toIndex: number) => {}),
     onContextMenu: mock.fn((tabId: TabId) => {}),
     onDragStateChange: mock.fn((draggedTabId: TabId | null) => {}),
+    onTabDragEnd: mock.fn((tabId: TabId) => {}),
   }
 }
 
@@ -359,6 +360,49 @@ describe('WorkspaceTabStrip', () => {
     dispatchDrag('dragend', tabs[0], { dataTransfer })
     assert.deepStrictEqual(callArgs(onDragStateChange), ['t1', null])
     assert.strictEqual(onReorder.mock.callCount(), 1)
+  })
+
+  it('dragstart sets only the tab type', () => {
+    renderStrip()
+    const tabs = screen.getAllByRole('tab')
+    const dataTransfer = dataTransferStub()
+    const setData = mock.method(dataTransfer, 'setData')
+
+    dispatchDrag('dragstart', tabs[1], { dataTransfer })
+
+    // No text/plain or text/uri-list: Finder, Terminal and editors refuse the
+    // drop, so the gesture stays a tab move.
+    assert.deepStrictEqual(
+      setData.mock.calls.map(call => call.arguments),
+      [[TabDragMimeType, 't2']]
+    )
+    assert.strictEqual(dataTransfer.effectAllowed, 'move')
+  })
+
+  it('dragend reports the tab', () => {
+    const { onTabDragEnd } = renderStrip()
+    const tabs = screen.getAllByRole('tab')
+    const dataTransfer = dataTransferStub()
+
+    dispatchDrag('dragstart', tabs[1], { dataTransfer })
+    assert.strictEqual(onTabDragEnd.mock.callCount(), 0)
+
+    dispatchDrag('dragend', tabs[1], { dataTransfer })
+    assert.deepStrictEqual(callArgs(onTabDragEnd), ['t2'])
+  })
+
+  it('dragend reports the tab after a drop at its own slot cleared the drag', () => {
+    const { onTabDragEnd, onReorder } = renderStrip()
+    const tabs = screen.getAllByRole('tab')
+    const dataTransfer = dataTransferStub()
+
+    dispatchDrag('dragstart', tabs[1], { dataTransfer })
+    dispatchDrag('dragover', tabs[1], { dataTransfer })
+    dispatchDrag('drop', tabs[1], { dataTransfer })
+    assert.strictEqual(onReorder.mock.callCount(), 0)
+
+    dispatchDrag('dragend', tabs[1], { dataTransfer })
+    assert.deepStrictEqual(callArgs(onTabDragEnd), ['t2'])
   })
 
   it('right-click opens the context menu for that tab', () => {
@@ -849,6 +893,7 @@ describe('Workspace', () => {
         dispatcher={dispatcher}
         onTabContextMenu={() => {}}
         onCloseTab={onCloseTab}
+        onTabDraggedOut={() => {}}
       >
         <div className="test-child" />
       </Workspace>
@@ -879,6 +924,7 @@ describe('Workspace', () => {
         dispatcher={dispatcher}
         onTabContextMenu={() => {}}
         onCloseTab={onCloseTab}
+        onTabDraggedOut={() => {}}
       >
         <div className="test-child" />
       </Workspace>
@@ -905,6 +951,7 @@ describe('Workspace', () => {
         dispatcher={dispatcher}
         onTabContextMenu={onTabContextMenu}
         onCloseTab={() => {}}
+        onTabDraggedOut={() => {}}
       >
         <div />
       </Workspace>
@@ -935,6 +982,7 @@ describe('Workspace', () => {
         dispatcher={dispatcher}
         onTabContextMenu={() => {}}
         onCloseTab={onCloseTab}
+        onTabDraggedOut={() => {}}
       >
         <div className="test-child" />
       </Workspace>

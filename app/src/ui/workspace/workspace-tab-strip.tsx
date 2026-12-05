@@ -121,7 +121,7 @@ interface IWorkspaceTabProps {
   readonly onContextMenu: (tabId: TabId, event: React.MouseEvent) => void
   readonly onPointerDown: (tabId: TabId, element: HTMLDivElement) => void
   readonly onDragStart: (tabId: TabId, event: React.DragEvent) => void
-  readonly onDragEnd: () => void
+  readonly onDragEnd: (tabId: TabId) => void
   readonly onRef: (tabId: TabId, element: HTMLDivElement | null) => void
 }
 
@@ -155,6 +155,10 @@ class WorkspaceTab extends React.Component<IWorkspaceTabProps> {
 
   private onDragStart = (event: React.DragEvent<HTMLDivElement>) => {
     this.props.onDragStart(this.props.view.tabId, event)
+  }
+
+  private onDragEnd = () => {
+    this.props.onDragEnd(this.props.view.tabId)
   }
 
   private onRef = (element: HTMLDivElement | null) => {
@@ -223,7 +227,7 @@ class WorkspaceTab extends React.Component<IWorkspaceTabProps> {
         onContextMenu={this.onContextMenu}
         onPointerDown={this.onPointerDown}
         onDragStart={this.onDragStart}
-        onDragEnd={this.props.onDragEnd}
+        onDragEnd={this.onDragEnd}
       >
         <button
           className="workspace-tab__close"
@@ -265,6 +269,9 @@ interface IWorkspaceTabStripProps {
 
   /** A tab of this strip is dragged (its id), or the drag ended (`null`). */
   readonly onDragStateChange: (draggedTabId: TabId | null) => void
+
+  /** The drag of that tab of this strip ended, wherever it was released. */
+  readonly onTabDragEnd: (tabId: TabId) => void
 }
 
 interface IWorkspaceTabStripState {
@@ -666,7 +673,7 @@ export class WorkspaceTabStrip extends React.Component<
   }
 
   private onTablistDragOver = (event: React.DragEvent<HTMLDivElement>) => {
-    // Drags from elsewhere (another window, Task 19j) get no preview.
+    // A drag from another window gets no preview here; Workspace accepts it.
     const drag = this.liveDrag
     if (drag === null) {
       return
@@ -728,8 +735,11 @@ export class WorkspaceTabStrip extends React.Component<
     )
   }
 
-  private onTabDragEnd = () => {
+  private onTabDragEnd = (tabId: TabId) => {
     this.props.onDragStateChange(null)
+    // Always reported: a drop at the tab's own slot clears the strip's drag
+    // state before dragend.
+    this.props.onTabDragEnd(tabId)
 
     const { drag } = this.state
     const dropHandled = this.dropHandled

@@ -7,7 +7,7 @@ import { TabId } from '../../lib/workspace/workspace-state'
 import { Dispatcher } from '../dispatcher'
 import { Octicon } from '../octicons'
 import * as octicons from '../octicons/octicons.generated'
-import { WorkspaceTabStrip } from './workspace-tab-strip'
+import { TabDragMimeType, WorkspaceTabStrip } from './workspace-tab-strip'
 import { IWorkspaceTabView } from './workspace-view'
 
 interface IWorkspaceProps {
@@ -31,6 +31,13 @@ interface IWorkspaceProps {
    * windows are open, Decision 6).
    */
   readonly onCloseTab: (tabId: TabId) => void
+
+  /**
+   * A tab of this window's strip was dragged and released with no drop on the
+   * strip or the split zone: it may have been released over another window or
+   * over empty space. App asks the main process where, and moves the tab.
+   */
+  readonly onTabDraggedOut: (tabId: TabId) => void
 
   /**
    * The body: the pane area, or the one repository view with a single pane.
@@ -90,6 +97,13 @@ export class Workspace extends React.Component<
 
   /** dragenter minus dragleave on the zone, so its children do not flicker it. */
   private splitZoneEnterCount = 0
+
+  /**
+   * The drag of this window's tab ended in a drop here (a reorder or the split
+   * zone): it is not dragged out. Set at the drop, which comes before dragend,
+   * and reset when the next drag starts.
+   */
+  private dropHandledHere = false
 
   public constructor(props: IWorkspaceProps) {
     super(props)
@@ -191,12 +205,52 @@ export class Workspace extends React.Component<
   }
 
   private onReorder = (tabId: TabId, toIndex: number) => {
+    this.dropHandledHere = true
     this.props.dispatcher.reorderTab(tabId, toIndex)
   }
 
   private onDragStateChange = (draggedTabId: TabId | null) => {
+    if (draggedTabId !== null) {
+      // Not on null: that is the dragend, which checks the flag next.
+      this.dropHandledHere = false
+    }
     this.splitZoneEnterCount = 0
     this.setState({ draggedTabId, isOverSplitZone: false })
+  }
+
+  private onTabDragEnd = (tabId: TabId) => {
+    const handled = this.dropHandledHere
+    this.dropHandledHere = false
+    if (!handled) {
+      this.props.onTabDraggedOut(tabId)
+    }
+  }
+
+  /** A tab of another window is dragged here (no drag of this window runs). */
+  private isTabDragFromElsewhere(event: React.DragEvent) {
+    return (
+      this.state.draggedTabId === null &&
+      event.dataTransfer.types.includes(TabDragMimeType)
+    )
+  }
+
+  /**
+   * Accepts a tab dragged in from another window, so that its release over
+   * this window is a drop and not a refused one. The window it came from moves
+   * the tab (see onTabDraggedOut): this window takes the drop and does nothing.
+   * Other drags (files, text) are App's.
+   */
+  private onDragOver = (event: React.DragEvent<HTMLDivElement>) => {
+    if (this.isTabDragFromElsewhere(event)) {
+      event.preventDefault()
+      event.dataTransfer.dropEffect = 'move'
+    }
+  }
+
+  private onDrop = (event: React.DragEvent<HTMLDivElement>) => {
+    if (this.isTabDragFromElsewhere(event)) {
+      event.preventDefault()
+    }
   }
 
   /** The dragged tab when the split zone applies: it is shown in no pane. */
@@ -237,6 +291,7 @@ export class Workspace extends React.Component<
 
   private onSplitZoneDrop = (event: React.DragEvent<HTMLDivElement>) => {
     event.preventDefault()
+    this.dropHandledHere = true
     this.splitZoneEnterCount = 0
     this.setState({ isOverSplitZone: false })
 
@@ -303,6 +358,8 @@ export class Workspace extends React.Component<
         className={classNames('workspace', {
           'workspace--dragging-tab': this.state.draggedTabId !== null,
         })}
+        onDragOver={this.onDragOver}
+        onDrop={this.onDrop}
       >
         {this.props.showTabStrip ? (
           <WorkspaceTabStrip
@@ -314,6 +371,7 @@ export class Workspace extends React.Component<
             onReorder={this.onReorder}
             onContextMenu={this.props.onTabContextMenu}
             onDragStateChange={this.onDragStateChange}
+            onTabDragEnd={this.onTabDragEnd}
           />
         ) : null}
         <div className="workspace__body" ref={this.onBodyRef}>

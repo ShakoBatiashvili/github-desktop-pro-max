@@ -108,6 +108,7 @@ describe('IPC channel contract', () => {
     'get-main-process-config',
     'get-move-tab-targets',
     'move-tab-to-window',
+    'resolve-tab-drop',
   ] as const
 
   describe('RequestChannels', () => {

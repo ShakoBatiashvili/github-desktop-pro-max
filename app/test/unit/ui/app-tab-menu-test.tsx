@@ -9,6 +9,7 @@ import {
   IMoveTabTargetWindow,
   MoveTabResult,
   MoveTabTarget,
+  TabDropTarget,
   moveTabFailureMessage,
 } from '../../../src/lib/workspace/tab-move'
 import { TabId } from '../../../src/lib/workspace/workspace-state'
@@ -433,6 +434,131 @@ describe('App tab menu and close button', () => {
     })
   })
 
+  describe('a tab dragged out of the strip', () => {
+    const dragOut = (app: AppComponent, tabId: TabId): Promise<void> =>
+      app['onTabDraggedOut'](tabId)
+
+    /** The main process finds that the drag ended at `drop`. */
+    function endsAt(drop: TabDropTarget) {
+      const asked = mock.fn(async () => drop)
+      handlers.set('resolve-tab-drop', asked)
+      return asked
+    }
+
+    const moves = (dispatcher: ReturnType<typeof createApp>['dispatcher']) =>
+      dispatcher.moveTabToWindow.mock.calls.map(call => call.arguments)
+
+    it('moves to a new window at the drop point when released over empty space', async () => {
+      const asked = endsAt({ kind: 'outside', x: 640.5, y: 480 })
+      const { app, dispatcher } = createApp(windowState(2, 2))
+
+      await dragOut(app, 't2')
+
+      assert.strictEqual(asked.mock.callCount(), 1)
+      assert.deepStrictEqual(moves(dispatcher), [
+        ['t2', { kind: 'new-window', at: { x: 640.5, y: 480 } }],
+      ])
+      assert.strictEqual(dispatcher.postError.mock.callCount(), 0)
+    })
+
+    it('does not move the only tab when released over empty space', async () => {
+      const asked = endsAt({ kind: 'outside', x: 640, y: 480 })
+      const { app, dispatcher } = createApp(windowState(1, 2))
+
+      await dragOut(app, 't1')
+
+      assert.strictEqual(asked.mock.callCount(), 1)
+      assert.strictEqual(dispatcher.moveTabToWindow.mock.callCount(), 0)
+      assert.strictEqual(dispatcher.postError.mock.callCount(), 0)
+    })
+
+    it('moves to the window it was released over, also when it is the only tab', async () => {
+      endsAt({ kind: 'window', windowId: 7 })
+
+      for (const tabCount of [1, 2] as const) {
+        const { app, dispatcher } = createApp(windowState(tabCount, 2))
+
+        await dragOut(app, 't1')
+
+        assert.deepStrictEqual(
+          moves(dispatcher),
+          [['t1', { kind: 'window', windowId: 7 }]],
+          `${tabCount} tab(s)`
+        )
+      }
+    })
+
+    it('does nothing when it was released inside its own window', async () => {
+      const asked = endsAt({ kind: 'source' })
+
+      for (const tabCount of [1, 2] as const) {
+        const { app, dispatcher } = createApp(windowState(tabCount, 2))
+
+        await dragOut(app, 't1')
+
+        assert.strictEqual(dispatcher.moveTabToWindow.mock.callCount(), 0)
+        assert.strictEqual(dispatcher.postError.mock.callCount(), 0)
+      }
+      assert.strictEqual(asked.mock.callCount(), 2)
+    })
+
+    it('reads the tabs after the drop is resolved', async () => {
+      const { app, dispatcher } = createApp(windowState(2, 2))
+      // The other tab closed while the main process answered: t2 is the only
+      // one left, and it must not leave for a new window.
+      handlers.set('resolve-tab-drop', async () => {
+        app.state = windowState(1, 2)
+        return { kind: 'outside', x: 10, y: 20 }
+      })
+
+      await dragOut(app, 't1')
+
+      assert.strictEqual(dispatcher.moveTabToWindow.mock.callCount(), 0)
+    })
+
+    it('moves nothing, and shows no error, for a tab that closed meanwhile', async () => {
+      const { app, dispatcher } = createApp(windowState(2, 2))
+      handlers.set('resolve-tab-drop', async () => {
+        app.state = windowState(1, 2)
+        return { kind: 'window', windowId: 7 }
+      })
+
+      await dragOut(app, 't2')
+
+      assert.strictEqual(dispatcher.moveTabToWindow.mock.callCount(), 0)
+      assert.strictEqual(dispatcher.postError.mock.callCount(), 0)
+    })
+
+    it('logs a drop that cannot be resolved, without a dialog and without throwing', async t => {
+      const logged = t.mock.method(log, 'error')
+      handlers.set('resolve-tab-drop', async () => {
+        throw new Error('no answer')
+      })
+      const { app, dispatcher } = createApp(windowState(2, 2))
+
+      await dragOut(app, 't1')
+
+      assert.strictEqual(logged.mock.callCount(), 1)
+      assert.strictEqual(dispatcher.moveTabToWindow.mock.callCount(), 0)
+      assert.strictEqual(dispatcher.postError.mock.callCount(), 0)
+    })
+
+    it('shows why a move failed, as the menu does', async () => {
+      endsAt({ kind: 'window', windowId: 7 })
+      const { app, dispatcher } = createApp(
+        windowState(2, 2),
+        async () => 'target-gone'
+      )
+
+      await dragOut(app, 't1')
+
+      assert.deepStrictEqual(
+        dispatcher.postError.mock.calls.map(call => call.arguments[0].message),
+        [moveTabFailureMessage('target-gone')]
+      )
+    })
+  })
+
   describe('the Window menu item Move Tab to New Window', () => {
     /** A window of `tabCount` tabs that shows `repository` (tab t1 is active). */
     const showing = (
@@ -529,6 +655,24 @@ describe('App tab menu and close button', () => {
 
       assert.strictEqual(element.type, Workspace)
       assert.strictEqual(element.props.showTabStrip, true)
+    })
+
+    it('hands a tab dragged out of the strip to App', async () => {
+      handlers.set('resolve-tab-drop', async () => ({
+        kind: 'window',
+        windowId: 7,
+      }))
+      const { app, dispatcher } = createApp(windowState(2, 2))
+      const element = app['renderRepository']() as React.ReactElement<{
+        onTabDraggedOut: (tabId: TabId) => Promise<void>
+      }>
+
+      await element.props.onTabDraggedOut('t2')
+
+      assert.deepStrictEqual(
+        dispatcher.moveTabToWindow.mock.calls.map(call => call.arguments),
+        [['t2', { kind: 'window', windowId: 7 }]]
+      )
     })
 
     it('shows no strip for one tab in a window of its own', () => {

@@ -428,6 +428,7 @@ describe('Workspace measuring the pane area', () => {
         dispatcher={{} as Dispatcher}
         onTabContextMenu={() => {}}
         onCloseTab={() => {}}
+        onTabDraggedOut={() => {}}
       >
         {containerWidth => (
           <PaneArea
