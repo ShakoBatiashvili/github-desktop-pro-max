@@ -19,6 +19,11 @@ import * as ipcWebContents from './ipc-webcontents'
 import { installNotificationCallback } from './notifications'
 import { addTrustedIPCSender } from './trusted-ipc-sender'
 import { CLIAction } from '../lib/cli-action'
+import {
+  IWindowLaunchOptions,
+  windowLaunchHashParameters,
+} from '../lib/workspace/window-slot'
+import { IRect } from '../lib/workspace/window-placement'
 
 export class AppWindow {
   private window: Electron.BrowserWindow
@@ -47,22 +52,34 @@ export class AppWindow {
   private hasTitleBarOverlay = false
 
   /**
-   * @param workspaceSlot The window's workspace slot (see `window-slot.ts`):
-   *                      the renderer reads it from the `ws` hash parameter and
-   *                      saves its workspace under that slot's key.
+   * @param launch    How the window starts (see `window-slot.ts`): its
+   *                  workspace slot, the restore mode and, for the launch
+   *                  window, the slots to keep. The renderer reads them from
+   *                  the URL hash. Each slot saves its bounds in its own file.
+   * @param placement Bounds for a new window (next to the window that opened
+   *                  it, or at a drop point), or null to use the slot's saved
+   *                  bounds.
    */
-  public constructor(public readonly workspaceSlot: number = 0) {
+  public constructor(
+    public readonly launch: IWindowLaunchOptions,
+    placement: IRect | null = null
+  ) {
     const savedWindowState = windowStateKeeper({
+      file:
+        launch.slot === 0
+          ? 'window-state.json'
+          : `window-state-${launch.slot}.json`,
       defaultWidth: this.minWidth,
       defaultHeight: this.minHeight,
       maximize: false,
     })
 
+    const bounds = placement ?? savedWindowState
     const windowOptions: Electron.BrowserWindowConstructorOptions = {
-      x: savedWindowState.x,
-      y: savedWindowState.y,
-      width: savedWindowState.width,
-      height: savedWindowState.height,
+      x: bounds.x,
+      y: bounds.y,
+      width: bounds.width,
+      height: bounds.height,
       minWidth: this.minWidth,
       minHeight: this.minHeight,
       show: false,
@@ -116,7 +133,8 @@ export class AppWindow {
     this.addCleanupTask(installNotificationCallback(this.window))
 
     savedWindowState.manage(this.window)
-    this.shouldMaximizeOnShow = savedWindowState.isMaximized
+    this.shouldMaximizeOnShow =
+      placement === null && savedWindowState.isMaximized
 
     const onBeforeQuit = () => {
       this.quitting = true
@@ -207,7 +225,12 @@ export class AppWindow {
 
     const rendererReadyListener = ipcMain.on(
       'renderer-ready',
-      (_, readyTime) => {
+      (event, readyTime) => {
+        // Every window's renderer sends this on the same channel, and the
+        // windows of a restored session load at the same time.
+        if (event.sender !== this.window.webContents) {
+          return
+        }
         this._rendererReadyTime = readyTime
         this.maybeEmitDidLoad()
         ipcMain.removeListener('renderer-ready', rendererReadyListener)
@@ -244,9 +267,12 @@ export class AppWindow {
     // formatting defaults. This is a bit of a hack but it avoids the need to
     // have an IPC round trip to get that information from the main process.
     const localeCountryCode = app.getLocaleCountryCode() ?? ''
+    // The workspace slot, the restore mode and the slots to keep: see
+    // window-slot.ts, which the renderer uses to read them back.
+    const launchParameters = windowLaunchHashParameters(this.launch)
     this.window.loadURL(
       encodePathAsUrl(__dirname, 'index.html') +
-        `#lc=${encodeURIComponent(localeCountryCode)}&ws=${this.workspaceSlot}`
+        `#lc=${encodeURIComponent(localeCountryCode)}&${launchParameters}`
     )
 
     const onNativeThemeUpdated = () => {
@@ -310,6 +336,15 @@ export class AppWindow {
 
   public get id() {
     return this.window.id
+  }
+
+  /** The window's workspace slot: the renderer saves its workspace under it. */
+  public get workspaceSlot(): number {
+    return this.launch.slot
+  }
+
+  public getBounds(): Electron.Rectangle {
+    return this.window.getBounds()
   }
 
   public focus() {

@@ -11,6 +11,7 @@ import {
   session,
   systemPreferences,
   nativeTheme,
+  screen,
   WebContents,
 } from 'electron'
 import * as Fs from 'fs'
@@ -59,7 +60,22 @@ import {
 } from './notifications'
 import parseCommandLineArgs from 'minimist'
 import { CLIAction } from '../lib/cli-action'
-import { lowestFreeSlot } from '../lib/workspace/window-slot'
+import { MaxWorkspaceSlot } from '../lib/workspace/window-slot'
+import {
+  emptyWindowSession,
+  IWindowSession,
+  planWindowRestore,
+  withFocusedSlot,
+  withWindowClosed,
+  withWindowOpened,
+} from '../lib/workspace/window-session'
+import { IRect, placeNewWindow } from '../lib/workspace/window-placement'
+import {
+  ICreateWindowOptions,
+  nextWindowSlot,
+  restoreWindows,
+} from './window-restore'
+import { readWindowSession, writeWindowSession } from './window-session-file'
 import {
   acknowledgeImportStateResetDone,
   importRepositoriesAtStartup,
@@ -85,6 +101,28 @@ app.userAgentFallback = withProductToken(app.userAgentFallback, __APP_VERSION__)
 const windows = new Map<number, AppWindow>()
 let lastFocusedWindowId: number | null = null
 
+// The slots of the open windows, saved for the next launch to open again (see
+// window-session.ts). Declared before anything can call handleUncaughtException.
+let windowSession: IWindowSession = emptyWindowSession
+
+/** Slots of the last session whose windows are not created yet (see restoreWindows). */
+const reservedSlots = new Set<number>()
+
+/** Set by before-quit, handleUncaughtException and restart-app; cleared by cancel-quitting. No session writes while set. */
+let isSessionFrozen = false
+
+/**
+ * Saves the window session, unless it is frozen (the app is quitting, so the
+ * windows that close now stay in it) or nothing changed.
+ */
+function saveWindowSession(next: IWindowSession): void {
+  if (isSessionFrozen || next === windowSession) {
+    return
+  }
+  windowSession = next
+  writeWindowSession(app.getPath('userData'), next)
+}
+
 const launchTime = now()
 
 let preventQuit = false
@@ -95,6 +133,10 @@ const pendingOnDidLoadFns = new Array<OnDidLoadFn>()
 
 function handleUncaughtException(error: Error) {
   preventQuit = true
+
+  // The windows are destroyed below, not closed by the user: the next launch
+  // opens them all again.
+  isSessionFrozen = true
 
   // If we haven't got a window we'll assume it's because
   // we've just launched and haven't created it yet.
@@ -250,6 +292,17 @@ app.on('browser-window-focus', (_, browserWindow) => {
   if (windows.has(browserWindow.id)) {
     lastFocusedWindowId = browserWindow.id
   }
+})
+
+// A quit closes every window, which must not be saved as the user closing
+// them: record which one had the focus, then freeze the session.
+app.on('before-quit', () => {
+  const focusedWindow =
+    lastFocusedWindowId === null ? undefined : windows.get(lastFocusedWindowId)
+  saveWindowSession(
+    withFocusedSlot(windowSession, focusedWindow?.workspaceSlot ?? null)
+  )
+  isSessionFrozen = true
 })
 
 function sendAppMenuToAllWindows() {
@@ -439,7 +492,7 @@ function handleCLIAction(action: CLIAction, forceNewWindow = false) {
   // action up from the pending queue, so creating another one here would just
   // leave a redundant blank window behind.
   if (forceNewWindow && app.isReady()) {
-    createWindow(window => {
+    createWindow({ mode: 'empty' }, window => {
       window.focus()
       window.sendCLIAction(action)
     })
@@ -493,7 +546,16 @@ app.on('ready', () => {
 
   possibleProtocols.forEach(protocol => setAsDefaultProtocolClient(protocol))
 
-  createWindow()
+  // Open the windows of the last session: the launch window now, the others
+  // once it has loaded. The plan is saved first, so that a crash before they
+  // have all opened still leaves them in the session.
+  // Not `session`: that is Electron's, used below.
+  const lastSession = readWindowSession(app.getPath('userData'))
+  const plan = planWindowRestore(lastSession, {
+    importPending: isImportStateResetPending(),
+  })
+  saveWindowSession({ openSlots: plan.slots, focusedSlot: null })
+  restoreWindows(plan, { createWindow: o => createWindow(o), reservedSlots })
 
   const orderedWebRequest = new OrderedWebRequest(
     session.defaultSession.webRequest
@@ -700,6 +762,9 @@ app.on('ready', () => {
   )
 
   ipcMain.on('restart-app', () => {
+    // app.exit() closes the windows without before-quit: keep them in the
+    // session so that the relaunch opens them again.
+    isSessionFrozen = true
     app.relaunch()
     app.exit()
   })
@@ -707,7 +772,7 @@ app.on('ready', () => {
   ipcMain.on('quit-app', () => app.quit())
 
   ipcMain.on('open-repository-in-new-window', (_, path: string) => {
-    createWindow(window => {
+    createWindow({ mode: 'empty' }, window => {
       window.sendCLIAction({
         kind: 'open-repository',
         path,
@@ -987,6 +1052,7 @@ app.on('ready', () => {
   })
 
   ipcMain.on('cancel-quitting', event => {
+    isSessionFrozen = false
     for (const window of getAppWindows()) {
       window.cancelQuitting()
     }
@@ -1004,7 +1070,8 @@ app.on('ready', () => {
 
 app.on('activate', () => {
   if (windows.size === 0) {
-    createWindow()
+    // No keepSlots: no saved workspace is removed.
+    createWindow({ mode: 'launch' })
     return
   }
 
@@ -1036,12 +1103,28 @@ app.on(
   }
 )
 
-function createWindow(onWindowDidLoad?: OnDidLoadFn) {
-  // Each open window has its own workspace slot: the lowest one free.
+function createWindow(
+  options: ICreateWindowOptions,
+  onWindowDidLoad?: OnDidLoadFn
+): AppWindow {
+  // Each open window has its own workspace slot: by default the lowest one
+  // that no open window uses and no window of the last session still waits for.
+  const slot =
+    options.slot ??
+    nextWindowSlot([
+      ...getAppWindows().map(w => w.workspaceSlot),
+      ...reservedSlots,
+    ])
+  if (slot === null) {
+    return reuseWindowAtSlotLimit(onWindowDidLoad)
+  }
+
   const window = new AppWindow(
-    lowestFreeSlot([...windows.values()].map(w => w.workspaceSlot))
+    { slot, mode: options.mode, keepSlots: options.keepSlots ?? null },
+    options.placement ?? cascadedPlacement(options)
   )
   windows.set(window.id, window)
+  saveWindowSession(withWindowOpened(windowSession, slot))
 
   if (__DEV__) {
     const {
@@ -1067,6 +1150,7 @@ function createWindow(onWindowDidLoad?: OnDidLoadFn) {
 
   window.onClosed(() => {
     windows.delete(window.id)
+    saveWindowSession(withWindowClosed(windowSession, slot))
     if (!__DARWIN__ && windows.size === 0 && !preventQuit) {
       app.quit()
     }
@@ -1092,6 +1176,57 @@ function createWindow(onWindowDidLoad?: OnDidLoadFn) {
 
   window.load()
 
+  return window
+}
+
+/**
+ * Where an 'empty' window without explicit bounds opens: next to the window it
+ * was opened from, inside that window's display. Other windows, and an 'empty'
+ * one with no window to open it from, use their slot's saved bounds (null).
+ */
+function cascadedPlacement(options: ICreateWindowOptions): IRect | null {
+  const opener = options.mode === 'empty' ? getTargetWindow() : null
+  if (opener === null) {
+    return null
+  }
+
+  const openerBounds = opener.getBounds()
+  return placeNewWindow(
+    openerBounds,
+    null,
+    screen.getDisplayMatching(openerBounds).workArea
+  )
+}
+
+/**
+ * Every window slot is in use (see nextWindowSlot), so no window can open.
+ * Reveals and focuses the window that had the focus last and gives it what was
+ * meant for the new window, so that no action is lost.
+ */
+function reuseWindowAtSlotLimit(onWindowDidLoad?: OnDidLoadFn): AppWindow {
+  log.warn(
+    `All ${MaxWorkspaceSlot + 1} window slots are in use: not opening a window`
+  )
+
+  const window =
+    (lastFocusedWindowId === null
+      ? undefined
+      : windows.get(lastFocusedWindowId)) ?? getTargetWindow()
+  if (window === null) {
+    // Cannot happen: a launch reserves at most MaxWorkspaceSlot slots, so
+    // when every slot is in use at least one window is open.
+    throw new Error('Every window slot is in use, but no window is open')
+  }
+
+  window.revealAndFocus()
+  if (onWindowDidLoad !== undefined) {
+    // `did-load` is emitted once, so a window that has loaded runs it now.
+    if (window.isLoaded) {
+      onWindowDidLoad(window)
+    } else {
+      window.onDidLoad(() => onWindowDidLoad(window))
+    }
+  }
   return window
 }
 
