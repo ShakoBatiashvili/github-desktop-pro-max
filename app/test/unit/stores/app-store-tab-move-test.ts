@@ -1,0 +1,437 @@
+import assert from 'node:assert'
+import {
+  after,
+  afterEach,
+  beforeEach,
+  describe,
+  it,
+  TestContext,
+} from 'node:test'
+import type { AppStore } from '../../../src/lib/stores/app-store'
+import type { Repository } from '../../../src/models/repository'
+import type { ICloneProgress } from '../../../src/models/progress'
+import type {
+  IMoveTabRequest,
+  MoveTabResult,
+  MoveTabTarget,
+} from '../../../src/lib/workspace/tab-move'
+import {
+  assertStoreInvariants,
+  createWorkspaceAppStore,
+  IWorkspaceHarness,
+  restoreWorkspaceHarnessMocks,
+} from '../../helpers/app-store-workspace-harness'
+import { emptyWorkspace } from '../../../src/lib/workspace/workspace-state'
+import { activeRepositoryId } from '../../../src/lib/workspace/workspace-reducers'
+
+// Everything that reaches `models/repository` is imported after the harness
+// has mocked `main-process-proxy`.
+type Modules = Awaited<ReturnType<typeof importModules>>
+
+async function importModules() {
+  return {
+    ...(await import('../../../src/models/cloning-repository')),
+    RepositoriesStore: (
+      await import('../../../src/lib/stores/repositories-store')
+    ).RepositoriesStore,
+    RepositoriesDatabase: (await import('../../../src/lib/databases'))
+      .RepositoriesDatabase,
+    setupEmptyRepository: (await import('../../helpers/repositories'))
+      .setupEmptyRepository,
+  }
+}
+
+const toWindow3: MoveTabTarget = { kind: 'window', windowId: 3 }
+
+describe('AppStore tab move', () => {
+  let h: IWorkspaceHarness
+  let appStore: AppStore
+  let m: Modules
+
+  /** What the store asked the main process, in order. */
+  let moves: Array<IMoveTabRequest>
+  /** What the fake main process answers the next move with. */
+  let answer: () => Promise<MoveTabResult>
+  /** How often the store asked to close its window. */
+  let closeCount: number
+
+  beforeEach(async () => {
+    localStorage.clear()
+    h = await createWorkspaceAppStore()
+    appStore = h.appStore
+    m ??= await importModules()
+
+    moves = []
+    answer = async () => 'failed'
+    closeCount = 0
+    appStore['moveTabToWindowProxy'] = request => {
+      moves.push(request)
+      return answer()
+    }
+    appStore['closeWindowProxy'] = () => {
+      closeCount++
+    }
+  })
+
+  afterEach(async () => {
+    try {
+      await h.settle()
+      assertStoreInvariants(appStore)
+    } finally {
+      h.dispose()
+      localStorage.clear()
+    }
+  })
+
+  after(() => restoreWorkspaceHarnessMocks())
+
+  const workspace = () => appStore.getState().workspace
+  const selectedId = () => appStore['selectedRepository']?.id
+  const tabRepositoryIds = () => workspace().tabs.map(t => t.repositoryId)
+
+  function tabIdOf(repositoryId: number): string {
+    const tab = workspace().tabs.find(t => t.repositoryId === repositoryId)
+    assert.ok(tab !== undefined, `repository ${repositoryId} has a tab`)
+    return tab.id
+  }
+
+  /**
+   * Counts the store's reads of the repositories database for its own list
+   * (`reloadRepositories(await getAll())`). Counting `getAll` itself would
+   * also count the updates that the repositories store emits in the
+   * background.
+   */
+  function countReloads(t: TestContext): () => number {
+    const reload = t.mock.method(
+      appStore as unknown as {
+        reloadRepositories(...args: Array<unknown>): void
+      },
+      'reloadRepositories'
+    )
+    return () => reload.mock.callCount()
+  }
+
+  /** Adds A and B and opens both in tabs of one pane, B active. */
+  async function tabsAB(t: TestContext) {
+    const a = await h.addRepository(t, 'A')
+    const b = await h.addRepository(t, 'B')
+    await appStore._selectRepository(a)
+    await appStore._selectRepository(b)
+    assert.deepStrictEqual(tabRepositoryIds(), [a.id, b.id])
+    return { a, b }
+  }
+
+  it('adopting opens a tab in the active pane', async t => {
+    const a = await h.addRepository(t, 'A')
+    const b = await h.addRepository(t, 'B')
+    await appStore._selectRepository(a)
+
+    const result = await appStore._adoptWorkspaceTab(b.id, b.path)
+
+    assert.strictEqual(result, 'opened')
+    assert.deepStrictEqual(tabRepositoryIds(), [a.id, b.id])
+    assert.strictEqual(workspace().panes.length, 1)
+    assert.strictEqual(activeRepositoryId(workspace()), b.id)
+    assert.strictEqual(selectedId(), b.id)
+  })
+
+  it('adopting a repository that already has a tab focuses it', async t => {
+    const { a, b } = await tabsAB(t)
+    await appStore._activateWorkspaceTab(tabIdOf(a.id))
+    assert.strictEqual(selectedId(), a.id)
+
+    const result = await appStore._adoptWorkspaceTab(b.id, b.path)
+
+    assert.strictEqual(result, 'focused')
+    assert.deepStrictEqual(tabRepositoryIds(), [a.id, b.id])
+    assert.strictEqual(activeRepositoryId(workspace()), b.id)
+    assert.strictEqual(selectedId(), b.id)
+  })
+
+  it('adopting accepts the path in another spelling of the same folder', async t => {
+    const a = await h.addRepository(t, 'A')
+    const b = await h.addRepository(t, 'B')
+    await appStore._selectRepository(a)
+
+    const result = await appStore._adoptWorkspaceTab(b.id, `${b.path}/`)
+
+    assert.strictEqual(result, 'opened')
+    assert.deepStrictEqual(tabRepositoryIds(), [a.id, b.id])
+  })
+
+  it('adopting reads the database once for an id it does not know', async t => {
+    const a = await h.addRepository(t, 'A')
+    await appStore._selectRepository(a)
+
+    // Another window adds a repository to the shared database; this store has
+    // not heard of it.
+    t.after(() => h.settle())
+    const folder = await m.setupEmptyRepository(t)
+    const otherDatabase = new m.RepositoriesDatabase(
+      h.repositoriesStore['db'].name
+    )
+    t.after(() => otherDatabase.close())
+    const otherWindow = new m.RepositoriesStore(otherDatabase)
+    const added = await otherWindow.addRepository(
+      folder.path,
+      folder.resolvedGitDir
+    )
+    assert.ok(!appStore['repositories'].some(r => r.id === added.id))
+
+    const reloads = countReloads(t)
+    const result = await appStore._adoptWorkspaceTab(added.id, added.path)
+
+    assert.strictEqual(result, 'opened')
+    assert.strictEqual(reloads(), 1)
+    assert.ok(
+      appStore.getState().repositories.some(r => r.id === added.id),
+      'the adopted repository is in the list'
+    )
+    assert.deepStrictEqual(tabRepositoryIds(), [a.id, added.id])
+    assert.strictEqual(selectedId(), added.id)
+  })
+
+  it('adopting a known id does not read the database', async t => {
+    const a = await h.addRepository(t, 'A')
+    const b = await h.addRepository(t, 'B')
+    await appStore._selectRepository(a)
+
+    const reloads = countReloads(t)
+    assert.strictEqual(
+      await appStore._adoptWorkspaceTab(b.id, b.path),
+      'opened'
+    )
+
+    assert.strictEqual(reloads(), 0)
+  })
+
+  it('adopting with another path or an unknown id fails', async t => {
+    const a = await h.addRepository(t, 'A')
+    const b = await h.addRepository(t, 'B')
+    await appStore._selectRepository(a)
+
+    assert.strictEqual(
+      await appStore._adoptWorkspaceTab(b.id, '/elsewhere'),
+      'failed'
+    )
+    assert.strictEqual(await appStore._adoptWorkspaceTab(999, '/r/x'), 'failed')
+
+    assert.deepStrictEqual(tabRepositoryIds(), [a.id])
+    assert.strictEqual(selectedId(), a.id)
+  })
+
+  it('a move the target accepted releases the source tab', async t => {
+    const { a, b } = await tabsAB(t)
+    answer = async () => 'opened'
+
+    const result = await appStore._moveWorkspaceTab(tabIdOf(b.id), toWindow3)
+
+    assert.strictEqual(result, 'opened')
+    assert.deepStrictEqual(tabRepositoryIds(), [a.id])
+    assert.deepStrictEqual(moves, [
+      { repositoryId: b.id, path: b.path, target: toWindow3 },
+    ])
+    assert.strictEqual(selectedId(), a.id)
+    assert.strictEqual(closeCount, 0)
+  })
+
+  it('a focused answer also releases the source tab', async t => {
+    const { a, b } = await tabsAB(t)
+    answer = async () => 'focused'
+
+    const result = await appStore._moveWorkspaceTab(tabIdOf(b.id), {
+      kind: 'new-window',
+      at: { x: 5, y: 6 },
+    })
+
+    assert.strictEqual(result, 'focused')
+    assert.deepStrictEqual(tabRepositoryIds(), [a.id])
+    assert.deepStrictEqual(moves[0].target, {
+      kind: 'new-window',
+      at: { x: 5, y: 6 },
+    })
+    assert.strictEqual(closeCount, 0)
+  })
+
+  it('a failed, gone or timed-out move keeps the tab', async t => {
+    const { a, b } = await tabsAB(t)
+
+    for (const failure of ['failed', 'target-gone', 'timed-out'] as const) {
+      answer = async () => failure
+      const result = await appStore._moveWorkspaceTab(tabIdOf(b.id), toWindow3)
+
+      assert.strictEqual(result, failure)
+      assert.deepStrictEqual(tabRepositoryIds(), [a.id, b.id], failure)
+      assert.strictEqual(selectedId(), b.id, failure)
+    }
+    assert.strictEqual(moves.length, 3)
+    assert.strictEqual(closeCount, 0)
+  })
+
+  it('a move the main process could not take keeps the tab', async t => {
+    const { a, b } = await tabsAB(t)
+    answer = async () => {
+      throw new Error('No handler for move-tab-to-window')
+    }
+
+    const result = await appStore._moveWorkspaceTab(tabIdOf(b.id), toWindow3)
+
+    assert.strictEqual(result, 'failed')
+    assert.deepStrictEqual(tabRepositoryIds(), [a.id, b.id])
+    // The tab can move again.
+    answer = async () => 'opened'
+    assert.strictEqual(
+      await appStore._moveWorkspaceTab(tabIdOf(b.id), toWindow3),
+      'opened'
+    )
+    assert.deepStrictEqual(tabRepositoryIds(), [a.id])
+  })
+
+  it('moving the only tab to another window closes this window', async t => {
+    const a = await h.addRepository(t, 'A')
+    await appStore._selectRepository(a)
+    answer = async () => 'opened'
+
+    const result = await appStore._moveWorkspaceTab(tabIdOf(a.id), toWindow3)
+
+    assert.strictEqual(result, 'opened')
+    assert.strictEqual(workspace(), emptyWorkspace)
+    assert.strictEqual(appStore.getState().selectedState, null)
+    assert.strictEqual(closeCount, 1)
+  })
+
+  it('a second move of the same tab while one runs fails', async t => {
+    const { a, b } = await tabsAB(t)
+    let finishFirst!: (result: MoveTabResult) => void
+    answer = () => new Promise(resolve => (finishFirst = resolve))
+
+    const first = appStore._moveWorkspaceTab(tabIdOf(b.id), toWindow3)
+    const second = await appStore._moveWorkspaceTab(tabIdOf(b.id), toWindow3)
+
+    assert.strictEqual(second, 'failed')
+    assert.strictEqual(moves.length, 1)
+
+    finishFirst('timed-out')
+    assert.strictEqual(await first, 'timed-out')
+    assert.deepStrictEqual(tabRepositoryIds(), [a.id, b.id])
+    assert.deepStrictEqual([...appStore['movingTabIds']], [])
+  })
+
+  it('two tabs moving at once both leave, and the window closes once', async t => {
+    const { a, b } = await tabsAB(t)
+    const finishers = new Array<(result: MoveTabResult) => void>()
+    answer = () => new Promise(resolve => finishers.push(resolve))
+
+    const moveA = appStore._moveWorkspaceTab(tabIdOf(a.id), toWindow3)
+    const moveB = appStore._moveWorkspaceTab(tabIdOf(b.id), {
+      kind: 'new-window',
+      at: null,
+    })
+    assert.strictEqual(moves.length, 2)
+
+    finishers[1]('opened')
+    assert.strictEqual(await moveB, 'opened')
+    assert.deepStrictEqual(tabRepositoryIds(), [a.id])
+    assert.strictEqual(closeCount, 0)
+
+    finishers[0]('focused')
+    assert.strictEqual(await moveA, 'focused')
+    assert.strictEqual(workspace(), emptyWorkspace)
+    assert.strictEqual(closeCount, 1)
+  })
+
+  it('a tab closed while its move runs is not released again', async t => {
+    const { a, b } = await tabsAB(t)
+    let finish!: (result: MoveTabResult) => void
+    answer = () => new Promise(resolve => (finish = resolve))
+
+    const move = appStore._moveWorkspaceTab(tabIdOf(b.id), toWindow3)
+    await appStore._closeWorkspaceTab(tabIdOf(b.id))
+    assert.deepStrictEqual(tabRepositoryIds(), [a.id])
+
+    finish('opened')
+    assert.strictEqual(await move, 'opened')
+    // The window still has A: it stays open.
+    assert.deepStrictEqual(tabRepositoryIds(), [a.id])
+    assert.strictEqual(selectedId(), a.id)
+    assert.strictEqual(closeCount, 0)
+  })
+
+  it('an unknown tab cannot move', async t => {
+    await tabsAB(t)
+
+    const result = await appStore._moveWorkspaceTab('no-such-tab', toWindow3)
+
+    assert.strictEqual(result, 'failed')
+    assert.strictEqual(moves.length, 0)
+  })
+
+  it('cloning and missing repositories cannot move', async t => {
+    const a = await h.addRepository(t, 'A')
+    const x = await h.addRepository(t, 'X')
+    await appStore._selectRepository(a)
+    await appStore._openRepositoryInSplit(x)
+    await appStore._focusWorkspacePane(
+      workspace().panes.find(p => p.tabId === tabIdOf(a.id))!.id
+    )
+    await h.settle()
+
+    // X is missing; A stays focused, so nothing selects X and recovers it.
+    await appStore._updateRepositoryMissing(x, true)
+    await h.waitForRepositories(rs => rs.some(r => r.id === x.id && r.missing))
+
+    // A clone in progress, in a tab of its own.
+    const clone = new m.CloningRepository(
+      '/repositories/clone-in-progress',
+      'https://github.com/octo/clone.git'
+    )
+    const progress: ICloneProgress = {
+      kind: 'clone',
+      title: 'Cloning into the test folder',
+      value: 0.5,
+    }
+    t.mock.method(h.cloningRepositoriesStore, 'repositories', () => [clone], {
+      getter: true,
+    })
+    t.mock.method(
+      h.cloningRepositoriesStore,
+      'getRepositoryState',
+      () => progress
+    )
+    // It opens in A's pane, the active one; A's tab stays in the strip.
+    await appStore._selectRepository(clone)
+    answer = async () => 'opened'
+
+    assert.strictEqual(
+      await appStore._moveWorkspaceTab(tabIdOf(clone.id), toWindow3),
+      'failed'
+    )
+    assert.strictEqual(
+      await appStore._moveWorkspaceTab(tabIdOf(x.id), toWindow3),
+      'failed'
+    )
+
+    assert.strictEqual(moves.length, 0)
+    assert.deepStrictEqual(tabRepositoryIds(), [a.id, x.id, clone.id])
+    // A movable tab next to them still moves.
+    assert.strictEqual(
+      await appStore._moveWorkspaceTab(tabIdOf(a.id), toWindow3),
+      'opened'
+    )
+    assert.deepStrictEqual(tabRepositoryIds(), [x.id, clone.id])
+  })
+
+  it('adopting never goes by the path alone', async t => {
+    // The id decides, and the path must be that repository's: B's id with
+    // A's path is refused (the source then keeps its tab).
+    const a = await h.addRepository(t, 'A')
+    const b: Repository = await h.addRepository(t, 'B')
+    await appStore._selectRepository(a)
+
+    assert.strictEqual(
+      await appStore._adoptWorkspaceTab(b.id, a.path),
+      'failed'
+    )
+    assert.deepStrictEqual(tabRepositoryIds(), [a.id])
+  })
+})

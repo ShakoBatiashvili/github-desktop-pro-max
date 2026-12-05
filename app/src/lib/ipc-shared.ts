@@ -20,7 +20,12 @@ import { CLIAction } from './cli-action'
 import { MainProcessConfig } from './main-process-config'
 import { SharedStateKind } from './workspace/shared-state-sync'
 import { IWindowWorkspaceSummary } from './workspace/window-routing'
-import { IMoveTabTargetWindow } from './workspace/tab-move'
+import {
+  AdoptTabResult,
+  IMoveTabRequest,
+  IMoveTabTargetWindow,
+  MoveTabResult,
+} from './workspace/tab-move'
 
 /**
  * Defines the simplex IPC channel names we use from the renderer
@@ -121,6 +126,14 @@ export type RequestChannels = {
    * when a window has loaded or closed.
    */
   'window-count-changed': (count: number) => void
+  /**
+   * The main process asks this window to take a tab of another window: open
+   * the repository with the id (in a tab of its active pane) if it knows it at
+   * that path. It answers with `adopted-tab` and the same request id.
+   */
+  'adopt-tab': (requestId: number, repositoryId: number, path: string) => void
+  /** This window's answer to `adopt-tab`. */
+  'adopted-tab': (requestId: number, result: AdoptTabResult) => void
 }
 
 /**
@@ -178,4 +191,9 @@ export type RequestResponseChannels = {
    * targets of "Move to Window".
    */
   'get-move-tab-targets': () => Promise<ReadonlyArray<IMoveTabTargetWindow>>
+  /**
+   * Move a tab of this window to another window or a new one. The target
+   * takes it first; this window closes its tab only on 'opened' or 'focused'.
+   */
+  'move-tab-to-window': (request: IMoveTabRequest) => Promise<MoveTabResult>
 }

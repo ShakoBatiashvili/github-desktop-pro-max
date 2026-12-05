@@ -28,6 +28,58 @@ export function isAdoptTabResult(value: unknown): value is AdoptTabResult {
   return value === 'opened' || value === 'focused' || value === 'failed'
 }
 
+/**
+ * The longest repository path a move request may carry: the longest path any
+ * supported platform allows (Windows' extended-length paths).
+ */
+export const MaxMoveTabPathLength = 32_767
+
+/** A plain object (not null, not an array), to read untrusted fields from. */
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+}
+
+function isMoveTabTarget(value: unknown): value is MoveTabTarget {
+  const target = asRecord(value)
+  if (target === null) {
+    return false
+  }
+
+  if (target.kind === 'window') {
+    return Number.isInteger(target.windowId)
+  }
+
+  if (target.kind !== 'new-window') {
+    return false
+  }
+
+  if (target.at === null) {
+    return true
+  }
+  const at = asRecord(target.at)
+  return at !== null && Number.isFinite(at.x) && Number.isFinite(at.y)
+}
+
+/**
+ * Whether the value has the shape of an IMoveTabRequest: the main process gets
+ * it from a renderer and does not trust it. An integer repository id, a
+ * non-empty path of at most MaxMoveTabPathLength characters, and either an
+ * open window's integer id or a new window with `at` null or a finite point.
+ */
+export function isMoveTabRequest(value: unknown): value is IMoveTabRequest {
+  const request = asRecord(value)
+  return (
+    request !== null &&
+    Number.isInteger(request.repositoryId) &&
+    typeof request.path === 'string' &&
+    request.path.length > 0 &&
+    request.path.length <= MaxMoveTabPathLength &&
+    isMoveTabTarget(request.target)
+  )
+}
+
 /** Only 'opened' and 'focused' remove the tab from the source window. */
 export function shouldReleaseSourceTab(result: MoveTabResult): boolean {
   return result === 'opened' || result === 'focused'

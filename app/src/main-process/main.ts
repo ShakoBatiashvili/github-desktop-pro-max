@@ -38,6 +38,7 @@ import { buildContextMenu } from './menu/build-context-menu'
 import { OrderedWebRequest } from './ordered-webrequest'
 import { installAuthenticatedImageFilter } from './authenticated-image-filter'
 import { createAuthenticatedImageTokenResolver } from './authenticated-image-token-resolver'
+import { createTabMoveCoordinator } from './tab-move-coordinator'
 import { installAliveOriginFilter } from './alive-origin-filter'
 import { installSameOriginFilter } from './same-origin-filter'
 import * as ipcMain from './ipc-main'
@@ -901,6 +902,76 @@ app.on('ready', () => {
       .sort((a, b) => a.slot - b.slot)
   })
 
+  // Moving a tab to another window (see tab-move-coordinator.ts): the target
+  // takes it first; the source closes its tab only once the target has.
+  const tabMoveCoordinator = createTabMoveCoordinator({
+    findWindow: id => {
+      const window = windows.get(id)
+      return window !== undefined && window.isLoaded && !window.isDestroyed()
+        ? window
+        : null
+    },
+    openWindow: (source, at, signal) =>
+      new Promise(resolve => {
+        // With every slot in use createWindow hands back an open window (see
+        // reuseWindowAtSlotLimit), maybe the source itself: open none.
+        const slot = nextWindowSlot([
+          ...getAppWindows().map(w => w.workspaceSlot),
+          ...reservedSlots,
+        ])
+        if (slot === null || signal.aborted) {
+          resolve(null)
+          return
+        }
+
+        const window = createWindow({
+          mode: 'empty',
+          slot,
+          placement: tabWindowPlacement(source, at),
+        })
+        // The move gave up on the window before it loaded: close it.
+        const onAbort = () => {
+          if (!window.isDestroyed()) {
+            window.closeWindow()
+          }
+          resolve(null)
+        }
+        signal.addEventListener('abort', onAbort, { once: true })
+        window.onDidLoad(() => {
+          signal.removeEventListener('abort', onAbort)
+          resolve(window)
+        })
+        window.onClosed(() => {
+          signal.removeEventListener('abort', onAbort)
+          resolve(null)
+        })
+      }),
+    closeWindow: w => {
+      const window = windows.get(w.id)
+      if (window !== undefined && !window.isDestroyed()) {
+        window.closeWindow()
+      }
+    },
+    // The user sees where the tab went.
+    revealWindow: w => {
+      const window = windows.get(w.id)
+      if (window !== undefined && !window.isDestroyed()) {
+        window.revealAndFocus()
+      }
+    },
+  })
+
+  // The request comes from a renderer: the coordinator checks its shape.
+  ipcMain.handle('move-tab-to-window', async (event, request) =>
+    getAppWindowFromWebContents(event.sender) === null
+      ? 'failed'
+      : tabMoveCoordinator.move(event.sender, request)
+  )
+
+  ipcMain.on('adopted-tab', (event, requestId, result) =>
+    tabMoveCoordinator.acceptAdoptResult(event.sender, requestId, result)
+  )
+
   ipcMain.on('minimize-window', event =>
     getAppWindowFromWebContents(event.sender)?.minimizeWindow()
   )
@@ -1315,6 +1386,39 @@ function cascadedPlacement(options: ICreateWindowOptions): IRect | null {
     openerBounds,
     null,
     screen.getDisplayMatching(openerBounds).workArea
+  )
+}
+
+/**
+ * Where the window for a moved tab opens: with its tab strip under the drop
+ * point `at` (inside the display nearest to it), or else next to the source
+ * window. Undefined when the source window is gone: createWindow then places
+ * it next to the focused window.
+ */
+function tabWindowPlacement(
+  source: WebContents,
+  at: { readonly x: number; readonly y: number } | null
+): IRect | undefined {
+  const sourceWindow = getAppWindowFromWebContents(source)
+  if (sourceWindow === null || sourceWindow.isDestroyed()) {
+    return undefined
+  }
+
+  const bounds = sourceWindow.getBounds()
+  if (at === null) {
+    return placeNewWindow(
+      bounds,
+      null,
+      screen.getDisplayMatching(bounds).workArea
+    )
+  }
+
+  // Window bounds are whole pixels.
+  const point = { x: Math.round(at.x), y: Math.round(at.y) }
+  return placeNewWindow(
+    bounds,
+    point,
+    screen.getDisplayNearestPoint(point).workArea
   )
 }
 

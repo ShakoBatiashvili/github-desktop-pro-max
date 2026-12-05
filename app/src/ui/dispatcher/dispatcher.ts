@@ -72,6 +72,11 @@ import { BranchesTab } from '../../models/branches-tab'
 import { CloneRepositoryTab } from '../../models/clone-repository-tab'
 import { CloningRepository } from '../../models/cloning-repository'
 import { PaneId, TabId } from '../../lib/workspace/workspace-state'
+import {
+  AdoptTabResult,
+  MoveTabResult,
+  MoveTabTarget,
+} from '../../lib/workspace/tab-move'
 import { Commit, ICommitContext, CommitOneLine } from '../../models/commit'
 import { ICommitMessage } from '../../models/commit-message'
 import { CommitMode } from '../../models/commit-mode'
@@ -480,6 +485,26 @@ export class Dispatcher {
   /** Close the workspace tab (never the only one). */
   public closeTab(tabId: TabId): Promise<void> {
     return this.appStore._closeWorkspaceTab(tabId)
+  }
+
+  /**
+   * Move the workspace tab to another window or a new one. The tab leaves this
+   * window only once the target has taken it ('opened' or 'focused'); the only
+   * tab leaving closes this window.
+   */
+  public moveTabToWindow(
+    tabId: TabId,
+    target: MoveTabTarget
+  ): Promise<MoveTabResult> {
+    return this.appStore._moveWorkspaceTab(tabId, target)
+  }
+
+  /**
+   * Take a tab of another window: open the repository with the id, if it is
+   * at `path`, in a tab of the active pane (or focus its tab).
+   */
+  public adoptTab(repositoryId: number, path: string): Promise<AdoptTabResult> {
+    return this.appStore._adoptWorkspaceTab(repositoryId, path)
   }
 
   /** Move the workspace tab to `toIndex` in the tab strip. */

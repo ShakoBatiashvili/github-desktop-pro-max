@@ -4,10 +4,12 @@ import {
   AdoptTabResult,
   IDropWindow,
   IMoveTabTargetWindow,
+  MaxMoveTabPathLength,
   MoveTabResult,
   canMoveTab,
   canMoveTabToNewWindow,
   isAdoptTabResult,
+  isMoveTabRequest,
   moveTabFailureMessage,
   moveTargetForDrop,
   moveTargetLabels,
@@ -97,6 +99,95 @@ describe('isAdoptTabResult', () => {
       { toString: () => 'opened' },
     ]) {
       assert.strictEqual(isAdoptTabResult(value), false, String(value))
+    }
+  })
+})
+
+describe('isMoveTabRequest', () => {
+  const valid = {
+    repositoryId: 7,
+    path: '/r/a',
+    target: { kind: 'window', windowId: 3 },
+  }
+
+  it('accepts a request for an open window or a new one', () => {
+    assert.strictEqual(isMoveTabRequest(valid), true)
+    assert.strictEqual(
+      isMoveTabRequest({ ...valid, target: { kind: 'new-window', at: null } }),
+      true
+    )
+    assert.strictEqual(
+      isMoveTabRequest({
+        ...valid,
+        target: { kind: 'new-window', at: { x: -12.5, y: 40 } },
+      }),
+      true
+    )
+    assert.strictEqual(
+      isMoveTabRequest({ ...valid, path: 'p'.repeat(MaxMoveTabPathLength) }),
+      true
+    )
+  })
+
+  it('rejects what is not a request object', () => {
+    for (const value of [undefined, null, 7, '/r/a', true, [], [valid]]) {
+      assert.strictEqual(isMoveTabRequest(value), false, String(value))
+    }
+  })
+
+  it('rejects a repository id that is not an integer', () => {
+    for (const repositoryId of [1.5, NaN, Infinity, -Infinity, '7', null]) {
+      assert.strictEqual(
+        isMoveTabRequest({ ...valid, repositoryId }),
+        false,
+        String(repositoryId)
+      )
+    }
+    const withoutId: Record<string, unknown> = { ...valid }
+    delete withoutId.repositoryId
+    assert.strictEqual(isMoveTabRequest(withoutId), false)
+  })
+
+  it('rejects a path that is not a string of a sane length', () => {
+    for (const path of [
+      '',
+      'p'.repeat(MaxMoveTabPathLength + 1),
+      7,
+      null,
+      ['/r/a'],
+    ]) {
+      assert.strictEqual(
+        isMoveTabRequest({ ...valid, path }),
+        false,
+        String(path).slice(0, 20)
+      )
+    }
+  })
+
+  it('rejects a target of another shape', () => {
+    for (const target of [
+      undefined,
+      null,
+      'window',
+      [],
+      { kind: 'window' },
+      { kind: 'window', windowId: '3' },
+      { kind: 'window', windowId: 3.5 },
+      { kind: 'window', windowId: NaN },
+      { kind: 'new-window' },
+      { kind: 'new-window', at: undefined },
+      { kind: 'new-window', at: { x: 1 } },
+      { kind: 'new-window', at: { x: 1, y: Infinity } },
+      { kind: 'new-window', at: { x: NaN, y: 1 } },
+      { kind: 'new-window', at: { x: '1', y: 1 } },
+      { kind: 'new-window', at: [1, 2] },
+      { kind: 'tab', windowId: 3 },
+    ]) {
+      assert.strictEqual(
+        isMoveTabRequest({ ...valid, target }),
+        false,
+        JSON.stringify(target)
+      )
     }
   })
 })

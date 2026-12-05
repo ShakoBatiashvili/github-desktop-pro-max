@@ -199,6 +199,8 @@ import {
   getMainProcessConfig,
   updateMainProcessConfig,
   showOpenDialog,
+  moveTabToWindow,
+  closeWindow,
 } from '../../ui/main-process-proxy'
 import {
   API,
@@ -627,6 +629,14 @@ import {
   workspaceStorageKey,
   WorkspaceRestoreMode,
 } from '../workspace/window-slot'
+import {
+  AdoptTabResult,
+  canMoveTab,
+  IMoveTabRequest,
+  MoveTabResult,
+  MoveTabTarget,
+  shouldReleaseSourceTab,
+} from '../workspace/tab-move'
 
 const LastSelectedRepositoryIDKey = 'last-selected-repository-id'
 
@@ -1003,6 +1013,20 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
   /** Makes the ids of new tabs and panes. Tests may replace it. */
   private workspaceIdFactory: () => string = newWorkspaceId
+
+  /**
+   * The tabs that are moving to another window (see `_moveWorkspaceTab`): a
+   * second move of one of them fails until the first has ended.
+   */
+  private readonly movingTabIds = new Set<TabId>()
+
+  /** Asks the main process to move a tab to another window. Tests replace it. */
+  private moveTabToWindowProxy: (
+    request: IMoveTabRequest
+  ) => Promise<MoveTabResult> = moveTabToWindow
+
+  /** Asks the main process to close this window. Tests replace it. */
+  private closeWindowProxy: () => void = closeWindow
 
   /**
    * One background fetcher per visible GitHub repository, by repository id,
@@ -3830,6 +3854,130 @@ export class AppStore extends TypedBaseStore<IAppState> {
       return
     }
     await this.commitWorkspace(closeTab(this.workspace, tabId))
+  }
+
+  /**
+   * Takes a tab of another window (the target side of a move, see
+   * `tab-move-coordinator.ts`): the repository with the id, which must be at
+   * `path` (both normalized). The id decides, never the path alone. When the
+   * list lacks the id, the repositories database is read once: the other
+   * window may have added the repository a moment ago. 'focused' when the
+   * repository had a tab here already, 'opened' when it got one in the active
+   * pane, 'failed' otherwise.
+   *
+   * Answers once the tab shows the repository and it is selected (that happens
+   * before the select's first await); the rest of the select (the refresh, the
+   * API) goes on after, so that a slow one does not run the move out of time.
+   *
+   * This shouldn't be called directly. See `Dispatcher`.
+   */
+  public async _adoptWorkspaceTab(
+    repositoryId: number,
+    path: string
+  ): Promise<AdoptTabResult> {
+    let repository = this.repositories.find(r => r.id === repositoryId)
+    if (repository === undefined) {
+      this.reloadRepositories(await this.repositoriesStore.getAll())
+      repository = this.repositories.find(r => r.id === repositoryId)
+    }
+
+    if (
+      repository === undefined ||
+      normalizePath(repository.path) !== normalizePath(path)
+    ) {
+      return 'failed'
+    }
+
+    const hadTab = tabIdForRepository(this.workspace, repository.id) !== null
+    this._selectRepository(repository).catch(e =>
+      log.error('Could not select a repository taken from another window', e)
+    )
+
+    // The select hook may have declined it (see `_selectRepository`).
+    if (activeRepositoryId(this.workspace) !== repository.id) {
+      return 'failed'
+    }
+    return hadTab ? 'focused' : 'opened'
+  }
+
+  /**
+   * Moves the tab to another window or a new one (the source side, see
+   * `tab-move-coordinator.ts`): asks the main process, and closes the tab here
+   * only when the target took it ('opened' or 'focused', see
+   * `_releaseWorkspaceTab`). Every other result leaves the tab where it is.
+   * 'failed' without asking when the tab is unknown, already moving, or its
+   * repository cannot move (cloning or missing, see `canMoveTab`).
+   *
+   * This shouldn't be called directly. See `Dispatcher`.
+   */
+  public async _moveWorkspaceTab(
+    tabId: TabId,
+    target: MoveTabTarget
+  ): Promise<MoveTabResult> {
+    const tab = this.workspace.tabs.find(t => t.id === tabId)
+    if (tab === undefined || this.movingTabIds.has(tabId)) {
+      return 'failed'
+    }
+
+    const repository = this.findWorkspaceRepository(tab.repositoryId)
+    if (
+      repository === null ||
+      !canMoveTab({
+        isCloning: repository instanceof CloningRepository,
+        isMissing: repository instanceof Repository && repository.missing,
+      })
+    ) {
+      return 'failed'
+    }
+
+    this.movingTabIds.add(tabId)
+    try {
+      let result: MoveTabResult
+      try {
+        result = await this.moveTabToWindowProxy({
+          repositoryId: repository.id,
+          path: repository.path,
+          target,
+        })
+      } catch (e) {
+        log.error('Could not move a tab to another window', e)
+        result = 'failed'
+      }
+
+      // The tab may have closed meanwhile, or show another repository now
+      // (one recovered into another): then there is nothing here to release.
+      const current = this.workspace.tabs.find(t => t.id === tabId)
+      if (
+        shouldReleaseSourceTab(result) &&
+        current?.repositoryId === repository.id
+      ) {
+        await this._releaseWorkspaceTab(tabId).catch(e =>
+          log.error('Could not close a tab that moved to another window', e)
+        )
+      }
+      return result
+    } finally {
+      this.movingTabIds.delete(tabId)
+    }
+  }
+
+  /**
+   * Closes the tab of a repository that another window took: like
+   * `_closeWorkspaceTab`, but the last tab may go too. A window left without
+   * tabs selects nothing and closes; until it has closed it does not fall back
+   * to selecting a repository by itself.
+   */
+  private async _releaseWorkspaceTab(tabId: TabId): Promise<void> {
+    if (!this.workspace.tabs.some(t => t.id === tabId)) {
+      return
+    }
+
+    await this.commitWorkspace(closeTab(this.workspace, tabId))
+    if (this.workspace.tabs.length === 0) {
+      this.suppressFallbackSelection = true
+      await this._selectRepository(null)
+      this.closeWindowProxy()
+    }
   }
 
   /**

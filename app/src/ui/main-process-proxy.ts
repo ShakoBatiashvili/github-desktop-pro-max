@@ -270,6 +270,16 @@ export const setWindowWorkspaceSummary = sendProxy(
 /** Ask the main process for the other loaded, visible windows (ascending slot). */
 export const getMoveTabTargets = invokeProxy('get-move-tab-targets', 0)
 
+/**
+ * Ask the main process to move a tab of this window to another window or a new
+ * one. Resolves with what the target did; this window closes its tab only on
+ * 'opened' or 'focused'.
+ */
+export const moveTabToWindow = invokeProxy('move-tab-to-window', 1)
+
+/** Answer the main process's `adopt-tab` request with the same request id. */
+export const sendAdoptedTab = sendProxy('adopted-tab', 2)
+
 /** Subscribes to the native theme updated event originating from the main process */
 export function onNativeThemeUpdated(eventHandler: () => void) {
   ipcRenderer.on('native-theme-updated', eventHandler)

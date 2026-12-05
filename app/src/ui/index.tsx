@@ -54,6 +54,7 @@ import {
   isImportStateResetPendingSync,
   notifySharedStateChanged,
   reportUncaughtException,
+  sendAdoptedTab,
   sendErrorReport,
 } from './main-process-proxy'
 import {
@@ -479,6 +480,19 @@ ipcRenderer.on('shared-state-changed', (_, kind) => {
         log.error('Could not reload the accounts changed in another window', e)
       )
   }
+})
+
+// Another window moves a tab here (see tab-move-coordinator.ts): take it and
+// answer with the same request id. An error answers 'failed', so that the
+// other window keeps its tab.
+ipcRenderer.on('adopt-tab', (_, requestId, repositoryId, path) => {
+  dispatcher
+    .adoptTab(repositoryId, path)
+    .catch(e => {
+      log.error('Could not adopt a tab from another window', e)
+      return 'failed' as const
+    })
+    .then(result => sendAdoptedTab(requestId, result))
 })
 
 // react-virtualized will use the literal string "grid" as the 'aria-label'
