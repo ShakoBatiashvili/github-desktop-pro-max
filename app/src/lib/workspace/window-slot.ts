@@ -4,6 +4,11 @@
 // Instead the main process hands each new window the lowest slot that no open
 // window uses, and the window reads it from its URL hash (`#lc=US&ws=1`).
 //
+// The same hash says how the window starts its workspace: `wsmode` is one of
+// `launch`, `restore` and `empty` (see WorkspaceRestoreMode), and the launch
+// window also gets `keep=<a>.<b>...`, the slots whose saved workspaces survive
+// (`#lc=US&ws=0&wsmode=launch&keep=0.1`).
+//
 // Pure functions only, so that the main process and the renderer can use them
 // and tests need no window.
 

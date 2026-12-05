@@ -104,6 +104,42 @@ describe('pickWindowForRepositoryPath', () => {
     assert.strictEqual(pick([w1, w2], '/r/b/src/'), 2)
   })
 
+  it('normalizes the target with the same function as the candidate paths', () => {
+    // A normalize that does more than strip trailing separators (here: fold the
+    // case, as on a case-insensitive file system). The target and the
+    // candidates must both go through it, whichever side is written in capitals.
+    const fold = (p: string) => p.toLowerCase().replace(/\/+$/, '')
+
+    assert.strictEqual(
+      pickWindowForRepositoryPath(
+        [candidate(1, null, ['/r/a'])],
+        '/R/A/src',
+        fold,
+        '/'
+      ),
+      1
+    )
+    assert.strictEqual(
+      pickWindowForRepositoryPath(
+        [candidate(2, '/R/Nested', ['/R/Nested'])],
+        '/r/nested/x',
+        fold,
+        '/'
+      ),
+      2
+    )
+    // The prefix rule still holds after folding.
+    assert.strictEqual(
+      pickWindowForRepositoryPath(
+        [candidate(1, null, ['/r/a'])],
+        '/R/AB',
+        fold,
+        '/'
+      ),
+      null
+    )
+  })
+
   it('uses the separator it is given', () => {
     const backslash = (p: string) => p.replace(/\\+$/, '')
     const w = candidate(7, null, ['C:\\repos\\a'])

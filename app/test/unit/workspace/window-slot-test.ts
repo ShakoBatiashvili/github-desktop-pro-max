@@ -138,6 +138,19 @@ describe('windowLaunchHashParameters', () => {
     assert.deepStrictEqual(keepSlots, [10, 2, 99, 2, 0])
   })
 
+  it('writes keep whenever keepSlots is not null, whatever the mode', () => {
+    // Only the launch window reads it (see parseWindowLaunchOptions), but the
+    // writer follows keepSlots alone.
+    assert.strictEqual(
+      windowLaunchHashParameters({
+        slot: 2,
+        mode: 'restore',
+        keepSlots: [0, 1],
+      }),
+      'ws=2&wsmode=restore&keep=0.1'
+    )
+  })
+
   it('writes no leading # or &', () => {
     for (const mode of Modes) {
       const written = windowLaunchHashParameters({
