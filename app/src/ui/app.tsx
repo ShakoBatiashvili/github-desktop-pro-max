@@ -711,11 +711,26 @@ export class App extends React.Component<IAppProps, IAppState> {
   /**
    * Window > Move Tab to New Window: the active tab, as the tab's context menu
    * does. The menu item is enabled with two or more tabs and a movable
-   * repository (`getWorkspaceMenuState`); `moveTab` shows the error when the
-   * move fails.
+   * repository (`getWorkspaceMenuState`), but the item's state is the last
+   * focused window's, and the event may reach another window (a click with no
+   * focused window goes to the first one), so the rule is checked again here:
+   * a window's only tab does not leave it for a new one, and neither the store
+   * nor the main process refuse that. `moveTab` shows the error when the move
+   * fails.
    */
   private moveActiveTabToNewWindow() {
-    const tabId = activeTabId(this.state.workspace)
+    const { workspace, selectedState } = this.state
+    if (
+      !getWorkspaceMenuState(
+        workspace,
+        window.innerWidth,
+        isSelectionMovable(selectedState)
+      ).moveTabToNewWindow
+    ) {
+      return
+    }
+
+    const tabId = activeTabId(workspace)
     if (tabId !== null) {
       this.moveTab(tabId, { kind: 'new-window', at: null })
     }

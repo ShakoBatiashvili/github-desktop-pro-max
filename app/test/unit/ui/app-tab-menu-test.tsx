@@ -4,7 +4,7 @@ import { ipcRenderer } from 'electron'
 import * as React from 'react'
 
 import type { App as AppComponent } from '../../../src/ui/app'
-import { IAppState } from '../../../src/lib/app-state'
+import { IAppState, SelectionType } from '../../../src/lib/app-state'
 import {
   IMoveTabTargetWindow,
   MoveTabResult,
@@ -12,6 +12,7 @@ import {
   moveTabFailureMessage,
 } from '../../../src/lib/workspace/tab-move'
 import { TabId } from '../../../src/lib/workspace/workspace-state'
+import { CloningRepository } from '../../../src/models/cloning-repository'
 import { Repository } from '../../../src/models/repository'
 import { Workspace } from '../../../src/ui/workspace/workspace'
 
@@ -429,6 +430,67 @@ describe('App tab menu and close button', () => {
       assert.strictEqual(dispatcher.moveTabToWindow.mock.callCount(), 2)
       answers.forEach(answer => answer())
       await third
+    })
+  })
+
+  describe('the Window menu item Move Tab to New Window', () => {
+    /** A window of `tabCount` tabs that shows `repository` (tab t1 is active). */
+    const showing = (
+      tabCount: 1 | 2,
+      selectedState: unknown = {
+        type: SelectionType.Repository,
+        repository: a,
+        state: {},
+      }
+    ): IAppState =>
+      ({
+        ...windowState(tabCount, 2),
+        selectedState,
+      } as unknown as IAppState)
+
+    const chooseItem = (app: AppComponent) =>
+      app['onMenuEvent']('move-tab-to-new-window')
+
+    it('moves the active tab to a new window', () => {
+      const { app, dispatcher } = createApp(showing(2))
+
+      chooseItem(app)
+
+      assert.deepStrictEqual(
+        dispatcher.moveTabToWindow.mock.calls.map(call => call.arguments),
+        [['t1', { kind: 'new-window', at: null }]]
+      )
+    })
+
+    it('does nothing in a window with one tab, whatever the menu says', () => {
+      // The menu event can reach a window whose own state would have disabled
+      // the item (the click had no focused window): its only tab must not leave.
+      const { app, dispatcher } = createApp(showing(1))
+
+      chooseItem(app)
+
+      assert.strictEqual(dispatcher.moveTabToWindow.mock.callCount(), 0)
+      assert.strictEqual(dispatcher.postError.mock.callCount(), 0)
+    })
+
+    it('does nothing when the selected repository cannot move', () => {
+      const cloning = {
+        type: SelectionType.CloningRepository,
+        repository: new CloningRepository('/repos/c', 'https://example.test/c'),
+        progress: { kind: 'clone', title: 'Cloning', value: 0 },
+      }
+      const missing = {
+        type: SelectionType.MissingRepository,
+        repository: new Repository('/repos/m', 3, null, true),
+      }
+
+      for (const selectedState of [null, cloning, missing]) {
+        const { app, dispatcher } = createApp(showing(2, selectedState))
+
+        chooseItem(app)
+
+        assert.strictEqual(dispatcher.moveTabToWindow.mock.callCount(), 0)
+      }
     })
   })
 
