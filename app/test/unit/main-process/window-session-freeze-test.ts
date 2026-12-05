@@ -32,9 +32,10 @@ describe('window-session-freeze', () => {
   })
 
   // The import's relaunch needs Electron, so this only reads the source: every
-  // relaunch in it freezes the session first, so that the windows closing
-  // with app.exit() stay in the session.
-  it('is frozen before every relaunch of the repository import', () => {
+  // app.relaunch(...) and app.exit(...) in it comes right after
+  // freezeWindowSession() (an exit may follow its relaunch), so that the
+  // windows closing with app.exit() stay in the session.
+  it('is frozen before every relaunch and exit of the repository import', () => {
     const glue = Fs.readFileSync(
       Path.join(
         __dirname,
@@ -48,10 +49,23 @@ describe('window-session-freeze', () => {
       'utf8'
     )
 
-    const relaunches = glue.match(/app\.relaunch\(\)/g) ?? []
-    const frozenRelaunches =
-      glue.match(/freezeWindowSession\(\)\s*app\.relaunch\(\)/g) ?? []
-    assert.ok(relaunches.length > 0, 'the import no longer relaunches')
-    assert.strictEqual(frozenRelaunches.length, relaunches.length)
+    const calls = [...glue.matchAll(/app\.(?:relaunch|exit)\(/g)]
+    assert.ok(
+      calls.some(c => c[0] === 'app.relaunch('),
+      'the import no longer relaunches'
+    )
+
+    for (const call of calls) {
+      // What runs just before the call, an app.relaunch(...) excepted.
+      const before = glue
+        .slice(0, call.index)
+        .replace(/(?:app\.relaunch\([^)]*\)\s*)+$/, '')
+        .trimEnd()
+      const line = glue.slice(0, call.index).split('\n').length
+      assert.ok(
+        before.endsWith('freezeWindowSession()'),
+        `line ${line}: ${call[0]} without freezeWindowSession() before it`
+      )
+    }
   })
 })

@@ -202,6 +202,19 @@ describe('restoreWindows', () => {
     assert.deepStrictEqual(focusCounts(), { 0: 1, 2: 0 })
   })
 
+  it('a launch window that closed during the restore is not focused', () => {
+    const { windowOf, focusCounts } = restore({
+      slots: [0, 2],
+      focusSlot: 0,
+    })
+
+    windowOf(0).load()
+    windowOf(0).close()
+    windowOf(2).load()
+
+    assert.deepStrictEqual(focusCounts(), { 0: 0, 2: 0 })
+  })
+
   it('a window that loads and then closes is counted once', () => {
     const { windowOf, focusCounts } = restore({
       slots: [0, 2, 5],

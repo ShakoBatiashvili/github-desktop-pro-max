@@ -42,6 +42,27 @@ describe('window-session-file', () => {
     assert.strictEqual(readWindowSession(dir), emptyWindowSession)
   })
 
+  it('reads the empty session from an unreadable file and logs no path', (t: TestContext) => {
+    const error = t.mock.method(log, 'error', () => {})
+    // A folder where the file should be fails with EISDIR. A file where the
+    // user data folder should be fails with ENOTDIR, whose message names the
+    // path. Neither is a missing file.
+    Fs.mkdirSync(Path.join(dir, WindowSessionFileName))
+    const notAFolder = Path.join(dir, 'not-a-folder')
+    Fs.writeFileSync(notAFolder, '')
+
+    assert.strictEqual(readWindowSession(dir), emptyWindowSession)
+    assert.strictEqual(readWindowSession(notAFolder), emptyWindowSession)
+    assert.strictEqual(error.mock.callCount(), 2)
+    for (const { arguments: args } of error.mock.calls) {
+      assert.strictEqual(args.length, 1, 'the error object is logged')
+      assert.ok(
+        !String(args[0]).includes(dir),
+        `the log names the folder: ${args[0]}`
+      )
+    }
+  })
+
   it('leaves no temporary file behind', () => {
     writeWindowSession(dir, { openSlots: [0, 2], focusedSlot: 2 })
     writeWindowSession(dir, { openSlots: [0], focusedSlot: null })
@@ -62,5 +83,20 @@ describe('window-session-file', () => {
     assert.strictEqual(error.mock.callCount(), 1)
     const logged = JSON.stringify(error.mock.calls[0].arguments)
     assert.ok(!logged.includes(dir), `the log names the folder: ${logged}`)
+  })
+
+  it('a failed write leaves the saved session as it was', (t: TestContext) => {
+    t.mock.method(log, 'error', () => {})
+    writeWindowSession(dir, { openSlots: [0, 2], focusedSlot: 2 })
+    // The temporary file cannot be written where a folder is.
+    Fs.mkdirSync(Path.join(dir, `${WindowSessionFileName}.tmp`))
+
+    assert.doesNotThrow(() =>
+      writeWindowSession(dir, { openSlots: [0], focusedSlot: null })
+    )
+    assert.deepStrictEqual(readWindowSession(dir), {
+      openSlots: [0, 2],
+      focusedSlot: 2,
+    })
   })
 })
