@@ -72,6 +72,9 @@ export class AppWindow {
       defaultWidth: this.minWidth,
       defaultHeight: this.minHeight,
       maximize: false,
+      // A placed window is new: it does not take over the full screen of
+      // whichever window last used its slot.
+      fullScreen: placement === null,
     })
 
     const bounds = placement ?? savedWindowState

@@ -12,6 +12,7 @@ import {
   scheduleImportOnNextLaunch,
   StartupNotice,
 } from './profile-import'
+import { freezeWindowSession } from './window-session-freeze'
 
 // The Electron-facing half of the GitHub Desktop repository import. All of the
 // logic is in profile-import.ts (which is unit tested); this only supplies the
@@ -226,6 +227,7 @@ async function confirmAndScheduleImport(
 
   switch (result) {
     case 'scheduled':
+      freezeWindowSession()
       app.relaunch()
       app.exit(0)
       return

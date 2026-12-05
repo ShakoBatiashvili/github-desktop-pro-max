@@ -77,6 +77,11 @@ import {
 } from './window-restore'
 import { readWindowSession, writeWindowSession } from './window-session-file'
 import {
+  freezeWindowSession,
+  isWindowSessionFrozen,
+  unfreezeWindowSession,
+} from './window-session-freeze'
+import {
   acknowledgeImportStateResetDone,
   importRepositoriesAtStartup,
   isImportStateResetPending,
@@ -108,19 +113,26 @@ let windowSession: IWindowSession = emptyWindowSession
 /** Slots of the last session whose windows are not created yet (see restoreWindows). */
 const reservedSlots = new Set<number>()
 
-/** Set by before-quit, handleUncaughtException and restart-app; cleared by cancel-quitting. No session writes while set. */
-let isSessionFrozen = false
-
 /**
- * Saves the window session, unless it is frozen (the app is quitting, so the
- * windows that close now stay in it) or nothing changed.
+ * Saves the window session, unless it is frozen (see window-session-freeze.ts:
+ * set by before-quit, handleUncaughtException, restart-app and the import's
+ * relaunch; cleared by cancel-quitting) or nothing changed.
  */
 function saveWindowSession(next: IWindowSession): void {
-  if (isSessionFrozen || next === windowSession) {
+  if (isWindowSessionFrozen() || next === windowSession) {
     return
   }
   windowSession = next
   writeWindowSession(app.getPath('userData'), next)
+}
+
+/** Saves which window had the focus last, for the next launch to focus it. */
+function saveFocusedWindowSlot(): void {
+  const focusedWindow =
+    lastFocusedWindowId === null ? undefined : windows.get(lastFocusedWindowId)
+  saveWindowSession(
+    withFocusedSlot(windowSession, focusedWindow?.workspaceSlot ?? null)
+  )
 }
 
 const launchTime = now()
@@ -136,7 +148,7 @@ function handleUncaughtException(error: Error) {
 
   // The windows are destroyed below, not closed by the user: the next launch
   // opens them all again.
-  isSessionFrozen = true
+  freezeWindowSession()
 
   // If we haven't got a window we'll assume it's because
   // we've just launched and haven't created it yet.
@@ -297,12 +309,8 @@ app.on('browser-window-focus', (_, browserWindow) => {
 // A quit closes every window, which must not be saved as the user closing
 // them: record which one had the focus, then freeze the session.
 app.on('before-quit', () => {
-  const focusedWindow =
-    lastFocusedWindowId === null ? undefined : windows.get(lastFocusedWindowId)
-  saveWindowSession(
-    withFocusedSlot(windowSession, focusedWindow?.workspaceSlot ?? null)
-  )
-  isSessionFrozen = true
+  saveFocusedWindowSlot()
+  freezeWindowSession()
 })
 
 function sendAppMenuToAllWindows() {
@@ -762,9 +770,10 @@ app.on('ready', () => {
   )
 
   ipcMain.on('restart-app', () => {
-    // app.exit() closes the windows without before-quit: keep them in the
-    // session so that the relaunch opens them again.
-    isSessionFrozen = true
+    // app.exit() closes the windows without before-quit: record the focus
+    // and keep them in the session, so that the relaunch opens them again.
+    saveFocusedWindowSlot()
+    freezeWindowSession()
     app.relaunch()
     app.exit()
   })
@@ -1052,7 +1061,7 @@ app.on('ready', () => {
   })
 
   ipcMain.on('cancel-quitting', event => {
-    isSessionFrozen = false
+    unfreezeWindowSession()
     for (const window of getAppWindows()) {
       window.cancelQuitting()
     }
