@@ -9,6 +9,7 @@ import {
 import { IOAuthToken } from '../../src/lib/oauth-token'
 import { serializeAccountCredential } from '../../src/lib/account-credential'
 import { getKeyForAccount } from '../../src/lib/auth'
+import { ForkAccountMigrationKey } from '../../src/lib/stores/helpers/migrate-fork-account-assignments'
 import { InMemoryStore, AsyncInMemoryStore } from '../helpers/stores'
 
 // Every token below is fake.
@@ -549,4 +550,142 @@ describe('AccountsStore across app windows', () => {
       assert.equal(await storedValue(secure, other), signedIn.token)
     })
   }
+
+  it('a reload after a failed load does nothing and resolves', async () => {
+    const data = new InMemoryStore()
+    const secure = new AsyncInMemoryStore()
+    // `users` that cannot be parsed, holding the text of a (fake) legacy
+    // refresh token, which the parse error may quote.
+    const users = '[{"login":"octocat","refreshToken": fake-legacy-refresh}]'
+    data.setItem('users', users)
+    // As after the first launch: the fork migration no longer parses `users`.
+    const migrated = localStorage.getItem(ForkAccountMigrationKey)
+    localStorage.setItem(ForkAccountMigrationKey, '1')
+    let store: AccountsStore
+    try {
+      store = window(data, secure)
+    } finally {
+      if (migrated === null) {
+        localStorage.removeItem(ForkAccountMigrationKey)
+      } else {
+        localStorage.setItem(ForkAccountMigrationKey, migrated)
+      }
+    }
+    await assert.rejects(store.getAll())
+
+    // Not printed: the load's error may quote `users`.
+    let rejected = false
+    await store.reloadFromStorage().catch(() => {
+      rejected = true
+    })
+    assert.equal(rejected, false, 'the reload passed on the failed load')
+    assert.equal(data.getItem('users'), users)
+  })
+
+  it('a reload whose update listener throws does not block later reloads', async () => {
+    const { store: first, data, secure } = setup()
+    await first.addAccount(account)
+    const second = window(data, secure)
+    await second.getAll()
+    let thrown = false
+    second.onDidUpdate(() => {
+      if (!thrown) {
+        thrown = true
+        throw new Error('listener failed')
+      }
+    })
+
+    await first.addAccount(other)
+    await assert.rejects(second.reloadFromStorage(), /listener failed/)
+    await first.addAccount(third)
+    await second.reloadFromStorage()
+
+    assert.deepEqual(await second.getAll(), [account, other, third])
+  })
+
+  it('a reload started before loading finished waits for it', async t => {
+    const { store: first, data, secure } = setup()
+    await first.addAccount(account)
+
+    // Hold the second window's load while it reads the credential.
+    const getItem = secure.getItem.bind(secure)
+    const reading = deferred<void>()
+    const gate = deferred<void>()
+    let held = false
+    t.mock.method(secure, 'getItem', async (key: string, login?: string) => {
+      const value = await getItem(key, login)
+      if (login === account.login && !held) {
+        held = true
+        reading.resolve()
+        await gate.promise
+      }
+      return value
+    })
+    const restore = t.mock.method(CredentialSessions.prototype, 'restore')
+    const second = window(data, secure)
+    let reload: Promise<void> | undefined
+    try {
+      await reading.promise
+      reload = second.reloadFromStorage()
+      await settle()
+    } finally {
+      gate.resolve()
+    }
+    await reload
+
+    const accounts = await second.getAll()
+    assert.deepEqual(accounts, [account])
+    assert.deepEqual(
+      restore.mock.calls.map(call => call.arguments[0].login),
+      [account.login]
+    )
+    assert.equal(
+      (await second.createTokenGetter(accounts[0])()).accessToken,
+      account.token
+    )
+  })
+
+  it('adopting and forgetting log no credential', async t => {
+    const { store: first, data, secure } = setup()
+    const otherRefreshToken = 'fake-hubot-refresh'
+    await first.addAccount(account)
+    await first.addAccount(third)
+    const second = window(data, secure)
+    await second.getAll()
+    // One account to adopt, with a refresh token, and one to forget.
+    await first.addAccount(other, {
+      accessToken: other.token,
+      refreshToken: otherRefreshToken,
+      expiresAt: now + 28_800_000,
+    })
+    await first.removeAccount(third)
+
+    const spies = {
+      error: t.mock.method(log, 'error'),
+      warn: t.mock.method(log, 'warn'),
+      info: t.mock.method(log, 'info'),
+      debug: t.mock.method(log, 'debug'),
+    }
+    await second.reloadFromStorage()
+
+    assert.deepEqual(await second.getAll(), [account, other])
+    const calls = Object.entries(spies).flatMap(([level, spy]) =>
+      spy.mock.calls.map(call => [level, ...call.arguments])
+    )
+    for (const secret of [
+      account.token,
+      other.token,
+      otherRefreshToken,
+      third.token,
+    ]) {
+      assert.ok(
+        !calls.some(call => call.some(arg => String(arg).includes(secret))),
+        'a log call carries a credential'
+      )
+    }
+    // Nothing but the login-level message of the forget.
+    assert.deepEqual(calls, [
+      ['info', `Account '${third.login}' was removed in another window.`],
+    ])
+  })
 })
