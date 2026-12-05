@@ -120,6 +120,7 @@ function renderWorkspace(
       paneCount={2}
       dispatcher={dispatcher}
       onTabContextMenu={() => {}}
+      onCloseTab={() => {}}
       {...props}
     >
       <div className="test-child" />
@@ -368,6 +369,7 @@ describe('Workspace body width', () => {
         paneCount={count}
         dispatcher={{} as Dispatcher}
         onTabContextMenu={() => {}}
+        onCloseTab={() => {}}
       >
         {body}
       </Workspace>

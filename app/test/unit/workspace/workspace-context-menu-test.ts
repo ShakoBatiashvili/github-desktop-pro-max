@@ -32,11 +32,24 @@ function tabView(
 function tabActions() {
   return {
     openInNewWindow: mock.fn(() => {}),
+    moveToNewWindow: mock.fn(() => {}),
+    moveToWindow: mock.fn((windowId: number) => {}),
     moveLeft: mock.fn(() => {}),
     moveRight: mock.fn(() => {}),
     close: mock.fn(() => {}),
   }
 }
+
+/** The other windows "Move to Window" offers, as `moveTargetLabels` lists them. */
+const twoTargets = [
+  { windowId: 4, label: 'Window 1: repo-b' },
+  { windowId: 7, label: 'Window 2: repo-a and 2 more' },
+]
+
+const noTargets: ReadonlyArray<{
+  readonly windowId: number
+  readonly label: string
+}> = []
 
 function dividerActions() {
   return {
@@ -63,10 +76,12 @@ const isEnabled = (items: ReadonlyArray<IMenuItem>, label: string) =>
 
 describe('buildTabContextMenu', () => {
   it('has Open in New Window and Close Tab', () => {
-    const items = buildTabContextMenu(tabView(), 1, 3, tabActions())
+    const items = buildTabContextMenu(tabView(), 1, 3, noTargets, tabActions())
 
     assert.deepStrictEqual(labelsOf(items), [
       'Open in New Window',
+      'Move to New Window',
+      'Move to Window',
       '---',
       'Move Tab Left',
       'Move Tab Right',
@@ -77,48 +92,138 @@ describe('buildTabContextMenu', () => {
     assert.strictEqual(isEnabled(items, 'Close Tab'), true)
   })
 
+  it('lists Open in New Window, Move to New Window, Move to Window and Close Tab', () => {
+    const items = buildTabContextMenu(tabView(), 1, 3, twoTargets, tabActions())
+
+    assert.deepStrictEqual(labelsOf(items), [
+      'Open in New Window',
+      'Move to New Window',
+      'Move to Window',
+      '---',
+      'Move Tab Left',
+      'Move Tab Right',
+      '---',
+      'Close Tab',
+    ])
+    assert.deepStrictEqual(
+      items.map(item => item.type === 'separator'),
+      [false, false, false, true, false, false, true, false]
+    )
+
+    // Every item is enabled here, and none is bound to an application menu id.
+    for (const item of items) {
+      assert.ok(!('id' in item), 'no menu id')
+      if (item.type !== 'separator') {
+        assert.strictEqual(item.enabled, true, `${item.label} is enabled`)
+      }
+    }
+    // Only Move to Window opens a submenu.
+    assert.deepStrictEqual(
+      items.filter(item => item.submenu !== undefined).map(i => i.label),
+      ['Move to Window']
+    )
+  })
+
   it('Open in New Window is disabled for cloning and missing repositories', () => {
     for (const view of [
       tabView({ isCloning: true }),
       tabView({ isMissing: true }),
     ]) {
-      const items = buildTabContextMenu(view, 0, 2, tabActions())
+      const items = buildTabContextMenu(view, 0, 2, noTargets, tabActions())
       assert.strictEqual(isEnabled(items, 'Open in New Window'), false)
       assert.strictEqual(isEnabled(items, 'Close Tab'), true)
     }
   })
 
+  it('the move items are disabled for cloning and missing repositories', () => {
+    for (const view of [
+      tabView({ isCloning: true }),
+      tabView({ isMissing: true }),
+    ]) {
+      const items = buildTabContextMenu(view, 1, 3, twoTargets, tabActions())
+      assert.strictEqual(isEnabled(items, 'Open in New Window'), false)
+      assert.strictEqual(isEnabled(items, 'Move to New Window'), false)
+      assert.strictEqual(isEnabled(items, 'Move to Window'), false)
+      // The tab can still be reordered and closed.
+      assert.strictEqual(isEnabled(items, 'Move Tab Left'), true)
+      assert.strictEqual(isEnabled(items, 'Close Tab'), true)
+    }
+  })
+
+  it('Move to New Window needs two tabs', () => {
+    const only = buildTabContextMenu(tabView(), 0, 1, twoTargets, tabActions())
+    assert.strictEqual(isEnabled(only, 'Move to New Window'), false)
+    // The only tab may still go into an open window (Decision 5).
+    assert.strictEqual(isEnabled(only, 'Move to Window'), true)
+
+    const two = buildTabContextMenu(tabView(), 0, 2, twoTargets, tabActions())
+    assert.strictEqual(isEnabled(two, 'Move to New Window'), true)
+  })
+
+  it('Move to Window lists the other windows and calls back with the window id', () => {
+    const actions = tabActions()
+    const items = buildTabContextMenu(tabView(), 1, 3, twoTargets, actions)
+
+    const submenu = byLabel(items, 'Move to Window').submenu
+    assert.ok(submenu !== undefined, 'a submenu')
+    assert.deepStrictEqual(
+      submenu.map(item => item.label),
+      ['Window 1: repo-b', 'Window 2: repo-a and 2 more']
+    )
+    assert.ok(submenu.every(item => item.enabled !== false))
+
+    submenu[1].action?.()
+
+    assert.deepStrictEqual(
+      actions.moveToWindow.mock.calls.map(call => call.arguments),
+      [[7]]
+    )
+    assert.strictEqual(actions.moveToNewWindow.mock.callCount(), 0)
+  })
+
+  it('Move to Window is disabled when no other window is open', () => {
+    const items = buildTabContextMenu(tabView(), 1, 3, noTargets, tabActions())
+
+    assert.strictEqual(isEnabled(items, 'Move to Window'), false)
+    assert.strictEqual(byLabel(items, 'Move to Window').submenu, undefined)
+    // A new window does not need another one.
+    assert.strictEqual(isEnabled(items, 'Move to New Window'), true)
+  })
+
   it('Close Tab is disabled for the only tab', () => {
-    const items = buildTabContextMenu(tabView(), 0, 1, tabActions())
+    const items = buildTabContextMenu(tabView(), 0, 1, noTargets, tabActions())
     assert.strictEqual(isEnabled(items, 'Close Tab'), false)
     assert.strictEqual(isEnabled(items, 'Move Tab Left'), false)
     assert.strictEqual(isEnabled(items, 'Move Tab Right'), false)
   })
 
   it('Move Tab Left is disabled on the first tab and Move Tab Right on the last', () => {
-    const first = buildTabContextMenu(tabView(), 0, 3, tabActions())
+    const first = buildTabContextMenu(tabView(), 0, 3, noTargets, tabActions())
     assert.strictEqual(isEnabled(first, 'Move Tab Left'), false)
     assert.strictEqual(isEnabled(first, 'Move Tab Right'), true)
 
-    const middle = buildTabContextMenu(tabView(), 1, 3, tabActions())
+    const middle = buildTabContextMenu(tabView(), 1, 3, noTargets, tabActions())
     assert.strictEqual(isEnabled(middle, 'Move Tab Left'), true)
     assert.strictEqual(isEnabled(middle, 'Move Tab Right'), true)
 
-    const last = buildTabContextMenu(tabView(), 2, 3, tabActions())
+    const last = buildTabContextMenu(tabView(), 2, 3, noTargets, tabActions())
     assert.strictEqual(isEnabled(last, 'Move Tab Left'), true)
     assert.strictEqual(isEnabled(last, 'Move Tab Right'), false)
   })
 
   it('actions call the callbacks', () => {
     const actions = tabActions()
-    const items = buildTabContextMenu(tabView(), 1, 3, actions)
+    const items = buildTabContextMenu(tabView(), 1, 3, twoTargets, actions)
 
     byLabel(items, 'Open in New Window').action?.()
+    byLabel(items, 'Move to New Window').action?.()
     byLabel(items, 'Move Tab Left').action?.()
     byLabel(items, 'Move Tab Right').action?.()
     byLabel(items, 'Close Tab').action?.()
 
     assert.strictEqual(actions.openInNewWindow.mock.callCount(), 1)
+    assert.strictEqual(actions.moveToNewWindow.mock.callCount(), 1)
+    assert.strictEqual(actions.moveToWindow.mock.callCount(), 0)
     assert.strictEqual(actions.moveLeft.mock.callCount(), 1)
     assert.strictEqual(actions.moveRight.mock.callCount(), 1)
     assert.strictEqual(actions.close.mock.callCount(), 1)

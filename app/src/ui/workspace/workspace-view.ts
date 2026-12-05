@@ -86,9 +86,17 @@ export function buildTabViews(
   return views
 }
 
-/** The tab strip shows from two tabs (Decision 4). */
-export function shouldShowTabStrip(workspace: IWorkspaceState): boolean {
-  return workspace.tabs.length >= 2
+/**
+ * The tab strip shows from two tabs (Decision 4), and from one tab while two or
+ * more windows are open (Decision 6): a window's only tab is then a card that
+ * can be dragged to another window, and its close button closes the window.
+ */
+export function shouldShowTabStrip(
+  workspace: IWorkspaceState,
+  windowCount: number
+): boolean {
+  const { length } = workspace.tabs
+  return length >= 2 || (length >= 1 && windowCount >= 2)
 }
 
 /** Panes (with headers and dividers) render from two panes. */

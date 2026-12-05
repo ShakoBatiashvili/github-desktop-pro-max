@@ -303,16 +303,24 @@ function findWindowForRepositoryPath(rawTargetPath: string): AppWindow | null {
   return windowId === null ? null : windows.get(windowId) ?? null
 }
 
+/** Tells a loaded window how many windows are open. */
+function sendWindowCount(window: AppWindow): void {
+  if (window.isLoaded && !window.isDestroyed()) {
+    ipcWebContents.send(
+      window.webContents,
+      'window-count-changed',
+      windows.size
+    )
+  }
+}
+
 /**
  * Tells every loaded window how many windows are open. Called when a window has
  * loaded and when one has closed (which has left `windows` by then).
  */
 function broadcastWindowCount(): void {
-  const count = windows.size
   for (const window of getAppWindows()) {
-    if (window.isLoaded && !window.isDestroyed()) {
-      ipcWebContents.send(window.webContents, 'window-count-changed', count)
-    }
+    sendWindowCount(window)
   }
 }
 
@@ -1364,6 +1372,12 @@ function createWindow(
   if (onWindowDidLoad !== undefined) {
     window.onDidLoad(() => onWindowDidLoad(window))
   }
+
+  // `onDidLoad` fires for the first load only. A renderer that reloads starts
+  // over with one window, and would keep that until a window opened or closed:
+  // tell this window the count again. The first load is skipped (the window is
+  // not loaded yet, and the broadcast above tells it).
+  window.webContents.on('did-finish-load', () => sendWindowCount(window))
 
   window.load()
 

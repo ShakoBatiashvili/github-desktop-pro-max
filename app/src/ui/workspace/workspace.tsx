@@ -26,6 +26,13 @@ interface IWorkspaceProps {
   readonly onTabContextMenu: (tabId: TabId) => void
 
   /**
+   * A tab's close button was clicked. App decides what that closes: the tab,
+   * or the window when it is the only tab (the strip shows it while other
+   * windows are open, Decision 6).
+   */
+  readonly onCloseTab: (tabId: TabId) => void
+
+  /**
    * The body: the pane area, or the one repository view with a single pane.
    * A function receives the measured width of the body, `null` until the
    * first measurement. With one pane it is called again only when the number
@@ -62,8 +69,8 @@ const splitZoneLabels: Record<SplitRefusal | 'ready', string> = {
 
 /**
  * The tab strip above the window's panes. It replaces upstream's
- * `#repository` in the app's column; with one tab App renders upstream's view
- * without it.
+ * `#repository` in the app's column; with one tab and no other window App
+ * renders upstream's view without it.
  *
  * It measures its body, the width the pane area has (the window's), once for
  * everything that needs it: the pane layout, the split zone and the strip's
@@ -180,7 +187,7 @@ export class Workspace extends React.Component<
   }
 
   private onClose = (tabId: TabId) => {
-    this.props.dispatcher.closeTab(tabId)
+    this.props.onCloseTab(tabId)
   }
 
   private onReorder = (tabId: TabId, toIndex: number) => {

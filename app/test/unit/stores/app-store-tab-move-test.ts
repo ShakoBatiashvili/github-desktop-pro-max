@@ -594,6 +594,68 @@ describe('AppStore tab move', () => {
     assert.deepStrictEqual(tabRepositoryIds(), [x.id, clone.id])
   })
 
+  it('the window count is in the state and ignores invalid values', () => {
+    // One window until the main process says otherwise.
+    assert.strictEqual(appStore.getState().windowCount, 1)
+
+    appStore._setWindowCount(2)
+    assert.strictEqual(appStore.getState().windowCount, 2)
+
+    // The count comes over IPC: whatever is not a whole number of windows is dropped.
+    appStore._setWindowCount(0)
+    assert.strictEqual(appStore.getState().windowCount, 2)
+    appStore._setWindowCount(1.5)
+    assert.strictEqual(appStore.getState().windowCount, 2)
+
+    const untrusted: ReadonlyArray<unknown> = [
+      -1,
+      NaN,
+      Infinity,
+      '3',
+      null,
+      undefined,
+      {},
+    ]
+    for (const value of untrusted) {
+      appStore._setWindowCount(value as number)
+      assert.strictEqual(appStore.getState().windowCount, 2, String(value))
+    }
+
+    appStore._setWindowCount(1)
+    assert.strictEqual(appStore.getState().windowCount, 1)
+  })
+
+  it('the window count emits an update only when it changes', () => {
+    let updates = 0
+    const subscription = appStore.onDidUpdate(() => {
+      updates++
+    })
+
+    try {
+      // Nothing awaits in between, and a store that is not focused emits at
+      // once, so each call's update is counted before the next one runs.
+      appStore._setWindowCount(1)
+      assert.strictEqual(updates, 0, 'the same count')
+
+      appStore._setWindowCount(3)
+      assert.strictEqual(updates, 1)
+
+      appStore._setWindowCount(3)
+      appStore._setWindowCount(0)
+      appStore._setWindowCount(2.5)
+      assert.strictEqual(
+        updates,
+        1,
+        'the same count, and counts that are refused'
+      )
+
+      appStore._setWindowCount(2)
+      assert.strictEqual(updates, 2)
+    } finally {
+      subscription.dispose()
+    }
+  })
+
   it('adopting never goes by the path alone', async t => {
     // The id decides, and the path must be that repository's: B's id with
     // A's path is refused (the source then keeps its tab).

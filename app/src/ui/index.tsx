@@ -495,6 +495,14 @@ ipcRenderer.on('adopt-tab', (_, requestId, repositoryId, path) => {
     .then(result => sendAdoptedTab(requestId, result))
 })
 
+// The main process says how many windows are open: when this window has loaded
+// and whenever one closes. Registered before App renders (and before it tells
+// the main process that it is ready), so the first count is not missed. The
+// store ignores a count that is not a whole number of at least 1.
+ipcRenderer.on('window-count-changed', (_, count) =>
+  dispatcher.setWindowCount(count)
+)
+
 // react-virtualized will use the literal string "grid" as the 'aria-label'
 // attribute unless we override it. This is a problem because aria-label should
 // not be set unless there's a compelling reason for it[1].

@@ -833,10 +833,12 @@ describe('Workspace', () => {
       splitTab: async (tabId: TabId) => {
         calls.push(`split ${tabId}`)
       },
-      closeTab: async (tabId: TabId) => {
-        calls.push(`close ${tabId}`)
-      },
     } as unknown as Dispatcher
+    // App decides what a close button closes (a tab, or the window), so the
+    // strip's close goes to it and not to the dispatcher.
+    const onCloseTab = (tabId: TabId) => {
+      calls.push(`close ${tabId}`)
+    }
 
     const view = render(
       <Workspace
@@ -846,6 +848,7 @@ describe('Workspace', () => {
         paneCount={2}
         dispatcher={dispatcher}
         onTabContextMenu={() => {}}
+        onCloseTab={onCloseTab}
       >
         <div className="test-child" />
       </Workspace>
@@ -875,6 +878,7 @@ describe('Workspace', () => {
         paneCount={2}
         dispatcher={dispatcher}
         onTabContextMenu={() => {}}
+        onCloseTab={onCloseTab}
       >
         <div className="test-child" />
       </Workspace>
@@ -900,6 +904,7 @@ describe('Workspace', () => {
         paneCount={2}
         dispatcher={dispatcher}
         onTabContextMenu={onTabContextMenu}
+        onCloseTab={() => {}}
       >
         <div />
       </Workspace>
@@ -911,5 +916,42 @@ describe('Workspace', () => {
 
     assert.deepStrictEqual(callArgs(onTabContextMenu), ['t3'])
     assert.deepStrictEqual(reorders, ['t1 to 1'])
+  })
+
+  it('shows the strip with one tab and hands its close button to App', () => {
+    enableTestTimers(['setTimeout'])
+    // Closing a tab goes through App: the dispatcher is not asked, which is
+    // what closes a window's only tab instead of the store ignoring it.
+    const dispatcher = {} as unknown as Dispatcher
+    const onCloseTab = mock.fn((tabId: TabId) => {})
+    const onlyTab = views.slice(0, 1)
+
+    const view = render(
+      <Workspace
+        tabs={onlyTab}
+        showTabStrip={true}
+        canSplit={true}
+        paneCount={1}
+        dispatcher={dispatcher}
+        onTabContextMenu={() => {}}
+        onCloseTab={onCloseTab}
+      >
+        <div className="test-child" />
+      </Workspace>
+    )
+
+    assert.strictEqual(screen.getAllByRole('tab').length, 1)
+    assert.ok(
+      view.container.querySelector(
+        '.workspace > .workspace-tab-strip + .workspace__body > .test-child'
+      ) !== null
+    )
+
+    fireEvent.click(
+      view.container.querySelector('[aria-label="Close desktop"]') as Element
+    )
+    advanceTimersBy(120)
+
+    assert.deepStrictEqual(callArgs(onCloseTab), ['t1'])
   })
 })

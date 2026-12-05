@@ -80,6 +80,7 @@ import {
   setWindowSelectedRepository,
   setWindowWorkspaceSummary,
   closeWindow,
+  getMoveTabTargets,
 } from './main-process-proxy'
 import { DiscardChanges } from './discard-changes'
 import { Welcome } from './welcome'
@@ -272,6 +273,12 @@ import {
 } from '../lib/workspace/window-routing'
 import { getWorkspaceMenuState } from '../lib/workspace/workspace-menu-state'
 import {
+  MoveTabResult,
+  MoveTabTarget,
+  moveTabFailureMessage,
+  moveTargetLabels,
+} from '../lib/workspace/tab-move'
+import {
   activeTabId,
   cycleTabId,
   nextHiddenTabId,
@@ -360,6 +367,12 @@ export class App extends React.Component<IAppProps, IAppState> {
     Repository,
     IPaneRepositoryActions
   >()
+
+  /** A tab's menu is being prepared or shown: no second menu opens meanwhile. */
+  private isTabMenuOpen = false
+
+  /** The tabs whose move to another window has not been answered yet. */
+  private readonly movingTabIds = new Set<TabId>()
 
   /**
    * Gets a value indicating whether or not we're currently showing a
@@ -4647,15 +4660,20 @@ export class App extends React.Component<IAppProps, IAppState> {
     const { workspace } = this.state
 
     // Two panes imply two tabs, so the pane area is always inside Workspace,
-    // which measures the width it lays the panes out in.
-    return shouldShowTabStrip(workspace) || isMultiPane(workspace) ? (
+    // which measures the width it lays the panes out in. The strip also shows
+    // one tab while other windows are open: the layout is then the one of two
+    // tabs in one pane.
+    const { windowCount } = this.state
+    return shouldShowTabStrip(workspace, windowCount) ||
+      isMultiPane(workspace) ? (
       <Workspace
         tabs={this.getWorkspaceTabViews()}
-        showTabStrip={shouldShowTabStrip(workspace)}
+        showTabStrip={shouldShowTabStrip(workspace, windowCount)}
         canSplit={workspace.panes.length < MaxPanes}
         paneCount={workspace.panes.length}
         dispatcher={this.props.dispatcher}
         onTabContextMenu={this.onTabContextMenu}
+        onCloseTab={this.onCloseTab}
       >
         {this.renderWorkspaceBody}
       </Workspace>
@@ -4790,29 +4808,117 @@ export class App extends React.Component<IAppProps, IAppState> {
     )
   }
 
-  /** A tab's menu (DESIGN 9.5): open in a new window, move, close. */
-  private onTabContextMenu = (tabId: TabId) => {
-    const { workspace, repositories } = this.state
-    const view = this.getWorkspaceTabViews().find(v => v.tabId === tabId)
-    // Positions in the store's strip, which reorderTab works in.
-    const index = workspace.tabs.findIndex(tab => tab.id === tabId)
-    if (view === undefined || index === -1) {
+  /**
+   * The close button of a tab. The only tab (the strip shows it while other
+   * windows are open) closes the window, like File > Close Tab with one tab; the
+   * store never closes the only tab.
+   */
+  private onCloseTab = (tabId: TabId) => {
+    if (this.state.workspace.tabs.length < 2) {
+      closeWindow()
       return
     }
 
-    const { dispatcher } = this.props
-    const repository = repositories.find(r => r.id === view.repositoryId)
+    this.props.dispatcher.closeTab(tabId)
+  }
 
-    showContextualMenu(
-      buildTabContextMenu(view, index, workspace.tabs.length, {
-        openInNewWindow: () =>
-          this.openRepositoryInNewWindow(repository ?? null),
-        moveLeft: () => dispatcher.reorderTab(tabId, index - 1),
-        moveRight: () => dispatcher.reorderTab(tabId, index + 1),
-        // The store never closes the only tab.
-        close: () => dispatcher.closeTab(tabId),
-      })
-    )
+  /**
+   * The other windows a tab can move to, as menu items. When the main process
+   * cannot say, the menu still opens, without a window to move to.
+   */
+  private async getTabMoveTargets() {
+    try {
+      return moveTargetLabels(await getMoveTabTargets())
+    } catch (e) {
+      log.error('Could not list the windows a tab can move to', e)
+      return []
+    }
+  }
+
+  /**
+   * A tab's menu (DESIGN 9.5): open in a new window, move to another window,
+   * move within the strip, close. It asks the main process for the other
+   * windows first, so a second right-click meanwhile (or while the menu is
+   * open) does not open another menu.
+   */
+  private onTabContextMenu = async (tabId: TabId) => {
+    if (this.isTabMenuOpen) {
+      return
+    }
+
+    this.isTabMenuOpen = true
+    try {
+      const targets = await this.getTabMoveTargets()
+
+      // Read after the wait: the tab may have closed or moved meanwhile.
+      const { workspace, repositories } = this.state
+      const view = this.getWorkspaceTabViews().find(v => v.tabId === tabId)
+      // Positions in the store's strip, which reorderTab works in.
+      const index = workspace.tabs.findIndex(tab => tab.id === tabId)
+      if (view === undefined || index === -1) {
+        return
+      }
+
+      const { dispatcher } = this.props
+      const repository = repositories.find(r => r.id === view.repositoryId)
+
+      await showContextualMenu(
+        buildTabContextMenu(view, index, workspace.tabs.length, targets, {
+          openInNewWindow: () =>
+            this.openRepositoryInNewWindow(repository ?? null),
+          moveToNewWindow: () =>
+            this.moveTab(tabId, { kind: 'new-window', at: null }),
+          moveToWindow: windowId =>
+            this.moveTab(tabId, { kind: 'window', windowId }),
+          moveLeft: () => dispatcher.reorderTab(tabId, index - 1),
+          moveRight: () => dispatcher.reorderTab(tabId, index + 1),
+          // The strip's close button closes the window when this is the only
+          // tab; the menu item is disabled then.
+          close: () => dispatcher.closeTab(tabId),
+        })
+      )
+    } catch (e) {
+      log.error('Could not show the menu of a tab', e)
+    } finally {
+      this.isTabMenuOpen = false
+    }
+  }
+
+  /**
+   * Moves the tab to another window or to a new one. The tab leaves this window
+   * only once the other window has taken it; when it did not, the error says so
+   * and the tab stays. A tab whose move is still running is not moved again:
+   * the store would answer that second move with 'failed', and the error would
+   * be shown for a move that may well succeed.
+   *
+   * Menu actions do not wait for the promise nor handle its rejection, so
+   * nothing throws out of here.
+   */
+  private async moveTab(tabId: TabId, target: MoveTabTarget) {
+    if (this.movingTabIds.has(tabId)) {
+      return
+    }
+
+    let result: MoveTabResult = 'failed'
+    this.movingTabIds.add(tabId)
+    try {
+      result = await this.props.dispatcher.moveTabToWindow(tabId, target)
+    } catch (e) {
+      log.error('Could not move a tab to another window', e)
+    } finally {
+      this.movingTabIds.delete(tabId)
+    }
+
+    const message = moveTabFailureMessage(result)
+    if (message === null) {
+      return
+    }
+
+    try {
+      await this.props.dispatcher.postError(new Error(message))
+    } catch (e) {
+      log.error('Could not show why a tab did not move', e)
+    }
   }
 
   /** The callbacks of a pane's view, bound to the pane's own repository. */

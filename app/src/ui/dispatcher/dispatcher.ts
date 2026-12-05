@@ -499,6 +499,11 @@ export class Dispatcher {
     return this.appStore._moveWorkspaceTab(tabId, target)
   }
 
+  /** Record how many app windows are open (ignores an invalid count). */
+  public setWindowCount(count: number): void {
+    this.appStore._setWindowCount(count)
+  }
+
   /**
    * Take a tab of another window: open the repository with the id, if it is
    * at `path`, in a tab of the active pane (or focus its tab).

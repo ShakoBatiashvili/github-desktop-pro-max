@@ -1130,6 +1130,9 @@ export class AppStore extends TypedBaseStore<IAppState> {
   private windowZoomFactor: number = 1
   private resizablePaneActive = false
 
+  /** How many app windows are open, as the main process last said; 1 until then. */
+  private windowCount: number = 1
+
   private askToMoveToApplicationsFolderSetting: boolean =
     askToMoveToApplicationsFolderDefault
   private useExternalCredentialHelper: boolean =
@@ -2324,6 +2327,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       workspacePaneSelections: this.getWorkspacePaneSelections(),
       workspaceLiveModes: this.getWorkspaceLiveModes(),
       isLaunchWindow: this.restoreMode === 'launch',
+      windowCount: this.windowCount,
       signInState: this.signInStore.getState(),
       currentPopup: this.popupManager.currentPopup,
       allPopups: this.popupManager.allPopups,
@@ -3996,6 +4000,25 @@ export class AppStore extends TypedBaseStore<IAppState> {
       await this._selectRepository(null)
       this.closeWindowProxy()
     }
+  }
+
+  /**
+   * Records how many app windows are open (the main process says so when a
+   * window has loaded and when one has closed). The tab strip shows a window's
+   * only tab while there are two or more. The count came over IPC, so anything
+   * that is not a whole number of at least 1 is ignored; an unchanged count
+   * emits nothing.
+   *
+   * This shouldn't be called directly. See `Dispatcher`.
+   */
+  public _setWindowCount(count: number): void {
+    // Number.isInteger is false for anything that is not a number.
+    if (!Number.isInteger(count) || count < 1 || count === this.windowCount) {
+      return
+    }
+
+    this.windowCount = count
+    this.emitUpdate()
   }
 
   /**

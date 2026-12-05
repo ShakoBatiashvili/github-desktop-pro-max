@@ -197,10 +197,33 @@ describe('workspace-view', () => {
       tabs: [...oneTab.tabs, { id: 't2', repositoryId: 2 }],
     }
 
-    assert.strictEqual(shouldShowTabStrip(emptyWorkspace), false)
-    assert.strictEqual(shouldShowTabStrip(oneTab), false)
-    assert.strictEqual(shouldShowTabStrip(twoTabsOnePane), true)
-    assert.strictEqual(shouldShowTabStrip(threeTabs), true)
+    // A window of its own: the rule is the tab count alone.
+    assert.strictEqual(shouldShowTabStrip(emptyWorkspace, 1), false)
+    assert.strictEqual(shouldShowTabStrip(oneTab, 1), false)
+    assert.strictEqual(shouldShowTabStrip(twoTabsOnePane, 1), true)
+    assert.strictEqual(shouldShowTabStrip(threeTabs, 1), true)
+  })
+
+  it('the strip shows one tab while another window is open', () => {
+    const oneTab: IWorkspaceState = {
+      tabs: [{ id: 't1', repositoryId: 1 }],
+      panes: [{ id: 'p1', tabId: 't1' }],
+      activePaneId: 'p1',
+      paneWidths: [1],
+    }
+    const twoTabsOnePane: IWorkspaceState = {
+      ...oneTab,
+      tabs: [...oneTab.tabs, { id: 't2', repositoryId: 2 }],
+    }
+
+    assert.strictEqual(shouldShowTabStrip(oneTab, 2), true)
+    assert.strictEqual(shouldShowTabStrip(oneTab, 3), true)
+    assert.strictEqual(shouldShowTabStrip(oneTab, 1), false)
+    // No tab, nothing to show (a window with no tabs shows its empty view).
+    assert.strictEqual(shouldShowTabStrip(emptyWorkspace, 2), false)
+    assert.strictEqual(shouldShowTabStrip(twoTabsOnePane, 1), true)
+    assert.strictEqual(shouldShowTabStrip(twoTabsOnePane, 2), true)
+    assert.strictEqual(shouldShowTabStrip(threeTabs, 2), true)
   })
 
   it('isMultiPane is true from two panes', () => {

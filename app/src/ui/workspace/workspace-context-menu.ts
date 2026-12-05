@@ -1,5 +1,6 @@
 import { IMenuItem } from '../../lib/menu-item'
 import { MinPaneWidth } from '../../lib/workspace/pane-layout'
+import { canMoveTab, canMoveTabToNewWindow } from '../../lib/workspace/tab-move'
 import { KeyboardResizeStepPx, resizeAtDivider } from './pane-resize'
 import { IWorkspaceTabView } from './workspace-view'
 
@@ -14,28 +15,59 @@ const TwoThirdsMinTotalPx = 3 * MinPaneWidth
 
 const separator: IMenuItem = { type: 'separator' }
 
+/** What a tab's menu does; App binds each to the tab it was opened on. */
+export interface ITabContextMenuActions {
+  readonly openInNewWindow: () => void
+  readonly moveToNewWindow: () => void
+  readonly moveToWindow: (windowId: number) => void
+
+  /** Through `reorderTab` (16b). */
+  readonly moveLeft: () => void
+  readonly moveRight: () => void
+  readonly close: () => void
+}
+
 /**
  * The menu of a tab at `index` in a strip of `tabCount` tabs (DESIGN 9.5):
- * Open in New Window, Move Tab Left, Move Tab Right and Close Tab. The moves
- * are the single-pointer and menu alternative to dragging (DESIGN 10.4 item
- * 12); the only tab cannot be closed from here.
+ * Open in New Window, Move to New Window, Move to Window (one item per other
+ * window in `moveTargets`), Move Tab Left, Move Tab Right and Close Tab. Move
+ * Tab Left and Right are the single-pointer and menu alternative to dragging
+ * (DESIGN 10.4 item 12). The only tab cannot be closed from here (its close
+ * button closes the window), nor moved to a new window (Decision 5), but it can
+ * move into another open one.
  */
 export function buildTabContextMenu(
   view: IWorkspaceTabView,
   index: number,
   tabCount: number,
-  actions: {
-    readonly openInNewWindow: () => void
-    readonly moveLeft: () => void
-    readonly moveRight: () => void
-    readonly close: () => void
-  }
+  moveTargets: ReadonlyArray<{
+    readonly windowId: number
+    readonly label: string
+  }>,
+  actions: ITabContextMenuActions
 ): ReadonlyArray<IMenuItem> {
   return [
     {
       label: 'Open in New Window',
       action: actions.openInNewWindow,
-      enabled: !view.isCloning && !view.isMissing,
+      enabled: canMoveTab(view),
+    },
+    {
+      label: 'Move to New Window',
+      action: actions.moveToNewWindow,
+      enabled: canMoveTabToNewWindow(tabCount, view),
+    },
+    {
+      label: 'Move to Window',
+      enabled: canMoveTab(view) && moveTargets.length > 0,
+      // No submenu without a target: an empty one would open as a blank flyout.
+      submenu:
+        moveTargets.length > 0
+          ? moveTargets.map(({ windowId, label }) => ({
+              label,
+              action: () => actions.moveToWindow(windowId),
+            }))
+          : undefined,
     },
     separator,
     {

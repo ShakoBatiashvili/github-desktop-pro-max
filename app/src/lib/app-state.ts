@@ -149,6 +149,9 @@ export interface IAppState {
   /** Whether this window is the first window of the launch (restoreMode 'launch'). */
   readonly isLaunchWindow: boolean
 
+  /** Open app windows, as told by the main process; 1 until told. */
+  readonly windowCount: number
+
   /**
    * The state of the ongoing (if any) sign in process. See SignInState
    * and SignInStore for more details. Null if no current sign in flow
