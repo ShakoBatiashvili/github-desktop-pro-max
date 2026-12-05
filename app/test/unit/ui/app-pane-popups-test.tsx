@@ -1,5 +1,6 @@
 import assert from 'node:assert'
-import { before, describe, it, mock } from 'node:test'
+import { afterEach, before, beforeEach, describe, it, mock } from 'node:test'
+import { ipcRenderer } from 'electron'
 import * as React from 'react'
 import * as Path from 'path'
 
@@ -331,6 +332,7 @@ describe('App follows the active pane', () => {
     return {
       ...focusedOnB(),
       currentFoldout,
+      repositories: [a, b],
       workspace: {
         tabs: [
           { id: 't1', repositoryId: a.id },
@@ -345,6 +347,21 @@ describe('App follows the active pane', () => {
       },
     } as IAppState
   }
+
+  // Every update reports the window's tabs to the main process. The electron
+  // mock has no `ipcRenderer.send`: record the calls here.
+  const send = mock.fn((channel: string, ...args: unknown[]) => {})
+  let previousSend: typeof ipcRenderer.send
+
+  beforeEach(() => {
+    previousSend = ipcRenderer.send
+    send.mock.resetCalls()
+    ipcRenderer.send = send
+  })
+
+  afterEach(() => {
+    ipcRenderer.send = previousSend
+  })
 
   /** Runs App.componentDidUpdate for a change from `previous` to `current`. */
   function update(previous: IAppState, current: IAppState) {
@@ -403,5 +420,44 @@ describe('App follows the active pane', () => {
       app['getWindowTitle']({ ...state, selectedState: null }),
       'GitHub Desktop Pro Max'
     )
+  })
+
+  it('reports its tabs to the main process, and only when they change', () => {
+    const state = twoPanes('p2', null)
+    const { app } = createApp(state)
+    const props = {} as React.ComponentProps<typeof AppComponent>
+    const summaries = () =>
+      send.mock.calls
+        .filter(call => call.arguments[0] === 'set-window-workspace-summary')
+        .map(call => call.arguments[1])
+
+    // The first update sends; the same state again does not.
+    app.componentDidUpdate(props, state)
+    app.componentDidUpdate(props, state)
+    assert.deepStrictEqual(summaries(), [
+      {
+        activeRepositoryName: 'b',
+        tabRepositoryPaths: ['/repos/a', '/repos/b'],
+      },
+    ])
+
+    // The focused repository got an alias: the name changed, so it sends.
+    const aliased = new Repository('/repos/b', 2, null, false, 'Backend')
+    app.state = {
+      ...state,
+      repositories: [a, aliased],
+      selectedState: {
+        type: SelectionType.Repository,
+        repository: aliased,
+        state: states.get(b)!,
+      },
+    } as IAppState
+    app.componentDidUpdate(props, state)
+    assert.deepStrictEqual(summaries().slice(1), [
+      {
+        activeRepositoryName: 'Backend',
+        tabRepositoryPaths: ['/repos/a', '/repos/b'],
+      },
+    ])
   })
 })

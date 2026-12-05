@@ -15,7 +15,7 @@ Classes:
 - `unrelated`: the name matches but it is not the single selected repository.
 - `MIXED`: one site does both. The Split column says exactly how to cut it.
 
-Task: the task that changes the row (`15b` workspace in the store, `15c` services for every visible repository, `16a` pane UI, `16b` menus and shortcuts, `17` popups, foldouts, title, `18` e2e) or `none` (nothing changes; the reason is in the row). `Phase 3` and `Phase 5` mean later phases.
+Task: the task that changes the row (`15b` workspace in the store, `15c` services for every visible repository, `16a` pane UI, `16b` menus and shortcuts, `17` popups, foldouts, title, `18` e2e, `19f` the main process knows every window's tabs) or `none` (nothing changes; the reason is in the row). `Phase 5` means a later phase.
 
 No row is `UNCLASSIFIED`. The only one the preliminary inventory had (`app-store.ts` assisted-commit config) is resolved in the next section.
 
@@ -158,7 +158,7 @@ Sum of the Sites column: 114.
 
 | Row | Line(s) | Method | Sites | Class | Split (MIXED) / reason | Task |
 |---|---|---|---|---|---|---|
-| A01 | 79, 1158, 1167, 1168, 1170, 1195, 1198, 1201, 1202 | `setWindowSelectedRepository` import, `componentDidMount`, `componentDidUpdate`, `getSelectedRepositoryPath`, `updateSelectedRepository` | 9 | active pane | Sends the focused repository's path to the main process (`ipc-shared.ts:90`). Phase 3 gap: the main process routes "open repository" by that single path. | none (Phase 3) |
+| A01 | 79, 1158, 1167, 1168, 1170, 1195, 1198, 1201, 1202 | `setWindowSelectedRepository` import, `componentDidMount`, `componentDidUpdate`, `getSelectedRepositoryPath`, `updateSelectedRepository` | 9 | active pane | Sends the focused repository's path to the main process (`ipc-shared.ts:90`). Phase 3 gap: the main process routes "open repository" by that single path. Resolved: it stays as the `activePath` source, and `updateWorkspaceSummary` (called from `componentDidMount` and `componentDidUpdate`) also sends the paths of every tab and the focused repository's name (`set-window-workspace-summary`, only when the summary changed). | 19f |
 | A02 | 544, 546 | `onMenuEvent` (441) | 2 | active pane | Menu acts on focus (`getRepository()` at 449, 477, 572 as well). | none |
 | A03 | 656, 658, 659, 664 | `updateBranchWithContributionTargetBranch` (655) | 4 | active pane | Menu handler. | none |
 | A04 | 732, 734, 735, 739 | `mergeBranch` (731) | 4 | active pane | Menu handler. | none |
@@ -223,10 +223,10 @@ Other methods in `app.tsx` that handle the selection without a grep line: `onRes
 | C01 | `app/src/ui/clone-repository/cloneable-repository-filter-list.tsx` 91, 93, 96 | selected `IAPIRepository` | 3 | unrelated | Clone picker. | none |
 | G01 | `app/src/ui/create-repository-group/create-repository-group-dialog.tsx` 28, 40, 60, 136, 213, 229, 232, 234, 237, 246, 249, 259 | `preselectedRepositoryIds`, `selectedRepositoryIds` | 12 | unrelated | Group picker. (The preliminary gave the path `app/src/ui/create-repository-group-dialog.tsx`, which does not exist.) | none |
 | P01 | `app/src/models/popup.ts` 405 | `preselectedRepositoryIds` | 1 | unrelated | Popup field of the group dialog. | none |
-| W01 | `app/src/main-process/app-window.ts` 37, 332, 333, 336, 337, 340, 341, 553, 554 | `selectedRepositoryPath`, `setSelectedRepositoryPath`, `hasSelectedRepositoryPath`, `AppWindowWithSelectedRepository` | 9 | active pane | Phase 3 gap: the main process knows one path per window. | none (Phase 3) |
-| W02 | `app/src/main-process/main.ts` 199, 201, 205 | `findWindowForRepositoryPath` (197; caller at 449) | 3 | active pane | Same Phase 3 gap: routing by the focused path only. | none (Phase 3) |
-| W03 | `app/src/main-process/main.ts` 723 | `set-window-selected-repository` handler (channel declared at `ipc-shared.ts:90`, which the grep cannot see) | 1 | active pane | Same Phase 3 gap. | none (Phase 3) |
-| W04 | `app/src/ui/main-process-proxy.ts` 254 | `setWindowSelectedRepository` | 1 | active pane | Same Phase 3 gap. | none (Phase 3) |
+| W01 | `app/src/main-process/app-window.ts` 37, 332, 333, 336, 337, 340, 341, 553, 554 | `selectedRepositoryPath`, `setSelectedRepositoryPath`, `hasSelectedRepositoryPath`, `AppWindowWithSelectedRepository` | 9 | active pane | Phase 3 gap: the main process knows one path per window. Resolved: `selectedRepositoryPath` and `setSelectedRepositoryPath` stay (the focused pane's path, the `activePath` of a routing candidate); `workspaceSummary` and `setWorkspaceSummary` hold the paths of every tab; `hasSelectedRepositoryPath` and `AppWindowWithSelectedRepository` are removed (nothing calls them: `windowsByFocus` lists the loaded windows). | 19f |
+| W02 | `app/src/main-process/main.ts` 199, 201, 205 | `findWindowForRepositoryPath` (197; caller at 449) | 3 | active pane | Same Phase 3 gap: routing by the focused path only. Resolved: the name and the caller (`handleCLIAction`) stay; the body calls `pickWindowForRepositoryPath` over `windowsByFocus()` (loaded windows, the most recently focused first), matching a window's focused path or any of its tab paths, through `normalizeRepositoryPath`. | 19f |
+| W03 | `app/src/main-process/main.ts` 723 | `set-window-selected-repository` handler (channel declared at `ipc-shared.ts:90`, which the grep cannot see) | 1 | active pane | Same Phase 3 gap. Resolved: the handler stays (the `activePath` source); a second handler, `set-window-workspace-summary`, stores the tab paths after `parseWindowWorkspaceSummary` has checked the payload, and `get-move-tab-targets` lists the other windows from those summaries. | 19f |
+| W04 | `app/src/ui/main-process-proxy.ts` 254 | `setWindowSelectedRepository` | 1 | active pane | Same Phase 3 gap. Resolved: it stays (the `activePath` source); `setWindowWorkspaceSummary` and `getMoveTabTargets` are added beside it. | 19f |
 | D01 | `app/src/lib/app-state.ts` 126 | `IAppState.selectedState` | 1 | active pane | Stays as the shim; 15b adds `workspace` and `workspacePaneSelections` beside it. | 15b (`4f54b27c9`) |
 | T01 | `app/src/lib/assisted-commit/types.ts` 54 | `IAssistedCommitConfiguration.selectedRepository` | 1 | active pane | Field declaration; the value is a getter (see "Resolved"). | none |
 | T02 | `app/src/lib/assisted-commit/readers.ts` 326 | `deferRefresh` | 1 | active pane | Resolved above. | none |
@@ -329,4 +329,5 @@ Other rows left for later phases, unchanged by Phase 2:
 
 - X03 / R31: `openBypassPushProtection`, `bypassPushProtection` and `_createPushProtectionBypass` use the selection at click time; the popup carries no repository (Phase 5).
 - X02: `NotificationsStore` follows the focused repository only (product decision; Phase 4/5).
-- A01, W01-W04: the main process knows one repository path per window (Phase 3).
+
+Resolved in Phase 3: A01 and W01-W04 (the main process knew one repository path per window; since 19f it knows every window's tab paths).

@@ -24,6 +24,10 @@ import {
   windowLaunchHashParameters,
 } from '../lib/workspace/window-slot'
 import { IRect } from '../lib/workspace/window-placement'
+import {
+  IWindowWorkspaceSummary,
+  emptyWindowWorkspaceSummary,
+} from '../lib/workspace/window-routing'
 
 export class AppWindow {
   private window: Electron.BrowserWindow
@@ -34,12 +38,17 @@ export class AppWindow {
   private _rendererReadyTime: number | null = null
 
   /**
-   * The path of the repository currently selected in this window, as reported
-   * by the renderer, or null if no repository is selected. Used to route
+   * The path of the repository currently selected in this window (the focused
+   * pane's), as reported by the renderer, or null if no repository is
+   * selected. With the tab paths of the workspace summary it is what routes
    * `open-repository` actions to the window that already has the repository
    * open.
    */
   private _selectedRepositoryPath: string | null = null
+
+  /** The tabs of this window, as reported by the renderer. */
+  private _workspaceSummary: IWindowWorkspaceSummary =
+    emptyWindowWorkspaceSummary
 
   private minWidth = 960
   private minHeight = 660
@@ -337,6 +346,15 @@ export class AppWindow {
     return this.window.isFocused()
   }
 
+  /**
+   * Whether the native window or its web contents are destroyed. Check it
+   * before anything that touches either: they throw once destroyed (and
+   * sending to destroyed web contents throws in a development build).
+   */
+  public isDestroyed() {
+    return this.window.isDestroyed() || this.window.webContents.isDestroyed()
+  }
+
   public get id() {
     return this.window.id
   }
@@ -380,8 +398,17 @@ export class AppWindow {
     this._selectedRepositoryPath = path
   }
 
-  public hasSelectedRepositoryPath(): this is AppWindowWithSelectedRepository {
-    return this.isLoaded && this.selectedRepositoryPath !== null
+  /**
+   * The repository paths of this window's tabs and the focused repository's
+   * name, as the renderer last reported them (`emptyWindowWorkspaceSummary`
+   * until it has).
+   */
+  public get workspaceSummary(): IWindowWorkspaceSummary {
+    return this._workspaceSummary
+  }
+
+  public setWorkspaceSummary(summary: IWindowWorkspaceSummary) {
+    this._workspaceSummary = summary
   }
 
   /** Selects all the windows web contents */
@@ -591,8 +618,4 @@ export class AppWindow {
       task()
     }
   }
-}
-
-export type AppWindowWithSelectedRepository = AppWindow & {
-  selectedRepositoryPath: string
 }

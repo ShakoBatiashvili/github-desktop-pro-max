@@ -71,6 +71,8 @@ describe('IPC channel contract', () => {
     'set-title-bar-overlay-height',
     'notify-shared-state-changed',
     'shared-state-changed',
+    'set-window-workspace-summary',
+    'window-count-changed',
   ] as const
 
   const expectedResponseChannels = [
@@ -102,6 +104,7 @@ describe('IPC channel contract', () => {
     'request-notifications-permission',
     'update-main-process-config',
     'get-main-process-config',
+    'get-move-tab-targets',
   ] as const
 
   describe('RequestChannels', () => {

@@ -2,8 +2,20 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert'
 import {
   IWindowRoutingCandidate,
+  IWindowWorkspaceSummary,
+  MaxSummaryTabPaths,
+  buildWindowWorkspaceSummary,
+  emptyWindowWorkspaceSummary,
+  isSameWindowWorkspaceSummary,
+  parseWindowWorkspaceSummary,
   pickWindowForRepositoryPath,
 } from '../../../src/lib/workspace/window-routing'
+import {
+  IWorkspaceState,
+  emptyWorkspace,
+} from '../../../src/lib/workspace/workspace-state'
+import { CloningRepository } from '../../../src/models/cloning-repository'
+import { Repository } from '../../../src/models/repository'
 
 /** A small seeded PRNG (mulberry32), so a failing run can be replayed. */
 function mulberry32(seed: number): () => number {
@@ -262,5 +274,339 @@ describe('pickWindowForRepositoryPath', () => {
         )
       }
     })
+  })
+})
+
+function repo(name: string, id: number, alias: string | null = null) {
+  return new Repository(`/repos/${name}`, id, null, false, alias)
+}
+
+/** One tab per repository, in the order given; one pane shows the tab at `shownIndex`. */
+function workspaceOf(
+  repositoryIds: ReadonlyArray<number>,
+  shownIndex: number
+): IWorkspaceState {
+  if (repositoryIds.length === 0) {
+    return emptyWorkspace
+  }
+
+  const tabs = repositoryIds.map((repositoryId, i) => ({
+    id: `t${i + 1}`,
+    repositoryId,
+  }))
+  return {
+    tabs,
+    panes: [{ id: 'p1', tabId: tabs[shownIndex].id }],
+    activePaneId: 'p1',
+    paneWidths: [1],
+  }
+}
+
+describe('buildWindowWorkspaceSummary', () => {
+  const a = repo('repo-a', 1)
+  const b = repo('repo-b', 2)
+
+  it('the summary lists tab paths in strip order and names the active repository', () => {
+    // The repository list is not in strip order, and the pane shows tab B.
+    const summary = buildWindowWorkspaceSummary(
+      workspaceOf([a.id, b.id], 1),
+      [b, a],
+      b
+    )
+
+    assert.deepStrictEqual(summary, {
+      activeRepositoryName: 'repo-b',
+      tabRepositoryPaths: [a.path, b.path],
+    })
+  })
+
+  it('the summary uses the alias as the name', () => {
+    const aliased = repo('repo-b', 2, 'My Project')
+    const summary = buildWindowWorkspaceSummary(
+      workspaceOf([a.id, aliased.id], 1),
+      [a, aliased],
+      aliased
+    )
+
+    assert.strictEqual(summary.activeRepositoryName, 'My Project')
+    assert.deepStrictEqual(summary.tabRepositoryPaths, [a.path, aliased.path])
+  })
+
+  it('without tabs the summary is the selected repository', () => {
+    assert.deepStrictEqual(
+      buildWindowWorkspaceSummary(emptyWorkspace, [a], a),
+      {
+        activeRepositoryName: 'repo-a',
+        tabRepositoryPaths: [a.path],
+      }
+    )
+
+    const aliased = repo('repo-a', 1, 'Alias A')
+    assert.deepStrictEqual(
+      buildWindowWorkspaceSummary(emptyWorkspace, [aliased], aliased),
+      { activeRepositoryName: 'Alias A', tabRepositoryPaths: [aliased.path] }
+    )
+
+    assert.strictEqual(
+      buildWindowWorkspaceSummary(emptyWorkspace, [a], null),
+      emptyWindowWorkspaceSummary
+    )
+    assert.strictEqual(
+      buildWindowWorkspaceSummary(emptyWorkspace, [], null),
+      emptyWindowWorkspaceSummary
+    )
+  })
+
+  it('the summary skips tabs of unknown repositories', () => {
+    const summary = buildWindowWorkspaceSummary(
+      workspaceOf([a.id, 99, b.id], 2),
+      [a, b],
+      b
+    )
+
+    assert.deepStrictEqual(summary, {
+      activeRepositoryName: 'repo-b',
+      tabRepositoryPaths: [a.path, b.path],
+    })
+
+    // Nothing known and nothing selected: the same as no tabs at all.
+    assert.strictEqual(
+      buildWindowWorkspaceSummary(workspaceOf([98, 99], 0), [a, b], null),
+      emptyWindowWorkspaceSummary
+    )
+  })
+
+  it('a cloning repository gives its clone path and its name', () => {
+    const cloning = new CloningRepository(
+      '/clones/new-project',
+      'https://example.com/team/new-project.git'
+    )
+
+    const summary = buildWindowWorkspaceSummary(
+      workspaceOf([a.id, cloning.id], 1),
+      [a, cloning],
+      cloning
+    )
+    assert.deepStrictEqual(summary, {
+      activeRepositoryName: 'new-project',
+      tabRepositoryPaths: [a.path, '/clones/new-project'],
+    })
+
+    // The one-repository path takes a cloning repository too.
+    assert.deepStrictEqual(
+      buildWindowWorkspaceSummary(emptyWorkspace, [cloning], cloning),
+      {
+        activeRepositoryName: 'new-project',
+        tabRepositoryPaths: ['/clones/new-project'],
+      }
+    )
+  })
+
+  it('the name comes from the selected repository, and is null when none is selected', () => {
+    const summary = buildWindowWorkspaceSummary(
+      workspaceOf([a.id, b.id], 0),
+      [a, b],
+      null
+    )
+
+    assert.deepStrictEqual(summary, {
+      activeRepositoryName: null,
+      tabRepositoryPaths: [a.path, b.path],
+    })
+  })
+
+  it('does not change its inputs', () => {
+    const workspace = workspaceOf([a.id, b.id], 1)
+    const repositories = [b, a]
+    const before = JSON.stringify({ workspace, repositories })
+
+    buildWindowWorkspaceSummary(workspace, repositories, b)
+
+    assert.strictEqual(JSON.stringify({ workspace, repositories }), before)
+  })
+})
+
+describe('emptyWindowWorkspaceSummary', () => {
+  it('has no name and no tabs, and cannot be changed', () => {
+    assert.deepStrictEqual(emptyWindowWorkspaceSummary, {
+      activeRepositoryName: null,
+      tabRepositoryPaths: [],
+    })
+    assert.ok(Object.isFrozen(emptyWindowWorkspaceSummary))
+    assert.ok(Object.isFrozen(emptyWindowWorkspaceSummary.tabRepositoryPaths))
+  })
+})
+
+describe('isSameWindowWorkspaceSummary', () => {
+  const summary = (
+    activeRepositoryName: string | null,
+    tabRepositoryPaths: ReadonlyArray<string>
+  ): IWindowWorkspaceSummary => ({ activeRepositoryName, tabRepositoryPaths })
+
+  it('summaries compare by value', () => {
+    assert.ok(
+      isSameWindowWorkspaceSummary(
+        summary('a', ['/r/a', '/r/b']),
+        summary('a', ['/r/a', '/r/b'])
+      )
+    )
+    assert.ok(
+      isSameWindowWorkspaceSummary(
+        summary(null, []),
+        emptyWindowWorkspaceSummary
+      )
+    )
+    assert.ok(
+      isSameWindowWorkspaceSummary(
+        emptyWindowWorkspaceSummary,
+        emptyWindowWorkspaceSummary
+      )
+    )
+
+    // A different name, order, length or path is a different summary.
+    const base = summary('a', ['/r/a', '/r/b'])
+    assert.ok(
+      !isSameWindowWorkspaceSummary(base, summary('b', base.tabRepositoryPaths))
+    )
+    assert.ok(
+      !isSameWindowWorkspaceSummary(
+        base,
+        summary(null, base.tabRepositoryPaths)
+      )
+    )
+    assert.ok(
+      !isSameWindowWorkspaceSummary(base, summary('a', ['/r/b', '/r/a']))
+    )
+    assert.ok(!isSameWindowWorkspaceSummary(base, summary('a', ['/r/a'])))
+    assert.ok(
+      !isSameWindowWorkspaceSummary(
+        base,
+        summary('a', ['/r/a', '/r/b', '/r/c'])
+      )
+    )
+    assert.ok(
+      !isSameWindowWorkspaceSummary(base, summary('a', ['/r/a', '/r/c']))
+    )
+  })
+})
+
+describe('parseWindowWorkspaceSummary', () => {
+  it('accepts a summary and returns its two fields', () => {
+    assert.deepStrictEqual(
+      parseWindowWorkspaceSummary({
+        activeRepositoryName: 'repo-a',
+        tabRepositoryPaths: ['/r/a', '/r/b'],
+      }),
+      { activeRepositoryName: 'repo-a', tabRepositoryPaths: ['/r/a', '/r/b'] }
+    )
+  })
+
+  it('accepts no name and no tabs', () => {
+    assert.deepStrictEqual(
+      parseWindowWorkspaceSummary({
+        activeRepositoryName: null,
+        tabRepositoryPaths: [],
+      }),
+      { activeRepositoryName: null, tabRepositoryPaths: [] }
+    )
+  })
+
+  it('rejects a value that is not an object with the two fields', () => {
+    for (const value of [
+      null,
+      undefined,
+      'summary',
+      42,
+      true,
+      [],
+      ['repo-a', ['/r/a']],
+      {},
+      { activeRepositoryName: null },
+      { tabRepositoryPaths: [] },
+    ]) {
+      assert.strictEqual(
+        parseWindowWorkspaceSummary(value),
+        null,
+        `value ${JSON.stringify(value)}`
+      )
+    }
+  })
+
+  it('rejects a name that is not a string or null', () => {
+    for (const activeRepositoryName of [undefined, 5, true, {}, ['a']]) {
+      assert.strictEqual(
+        parseWindowWorkspaceSummary({
+          activeRepositoryName,
+          tabRepositoryPaths: ['/r/a'],
+        }),
+        null,
+        `name ${JSON.stringify(activeRepositoryName)}`
+      )
+    }
+  })
+
+  it('rejects tab paths that are not an array of strings', () => {
+    // A sparse array has holes that `every` would skip.
+    const sparse = new Array<string>(2)
+
+    for (const tabRepositoryPaths of [
+      undefined,
+      null,
+      '/r/a',
+      { 0: '/r/a', length: 1 },
+      [1],
+      ['/r/a', null],
+      [['/r/a']],
+      [{ path: '/r/a' }],
+      sparse,
+    ]) {
+      assert.strictEqual(
+        parseWindowWorkspaceSummary({
+          activeRepositoryName: 'repo-a',
+          tabRepositoryPaths,
+        }),
+        null,
+        `paths ${JSON.stringify(tabRepositoryPaths)}`
+      )
+    }
+  })
+
+  it('accepts up to the limit of tab paths and rejects more', () => {
+    const paths = (count: number) =>
+      Array.from({ length: count }, (_, i) => `/r/${i}`)
+
+    assert.strictEqual(MaxSummaryTabPaths, 200)
+    assert.deepStrictEqual(
+      parseWindowWorkspaceSummary({
+        activeRepositoryName: null,
+        tabRepositoryPaths: paths(MaxSummaryTabPaths),
+      })?.tabRepositoryPaths.length,
+      MaxSummaryTabPaths
+    )
+    assert.strictEqual(
+      parseWindowWorkspaceSummary({
+        activeRepositoryName: null,
+        tabRepositoryPaths: paths(MaxSummaryTabPaths + 1),
+      }),
+      null
+    )
+  })
+
+  it('drops fields it does not know and copies the paths', () => {
+    const paths = ['/r/a']
+    const parsed = parseWindowWorkspaceSummary({
+      activeRepositoryName: 'repo-a',
+      tabRepositoryPaths: paths,
+      extra: 'ignored',
+      selectedRepositoryPath: '/r/a',
+    })
+
+    assert.ok(parsed !== null)
+    assert.deepStrictEqual(Object.keys(parsed).sort(), [
+      'activeRepositoryName',
+      'tabRepositoryPaths',
+    ])
+    assert.deepStrictEqual(parsed.tabRepositoryPaths, ['/r/a'])
+    assert.notStrictEqual(parsed.tabRepositoryPaths, paths)
   })
 })

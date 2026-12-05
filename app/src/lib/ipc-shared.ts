@@ -19,6 +19,8 @@ import { DesktopAliveEvent } from './stores/alive-store'
 import { CLIAction } from './cli-action'
 import { MainProcessConfig } from './main-process-config'
 import { SharedStateKind } from './workspace/shared-state-sync'
+import { IWindowWorkspaceSummary } from './workspace/window-routing'
+import { IMoveTabTargetWindow } from './workspace/tab-move'
 
 /**
  * Defines the simplex IPC channel names we use from the renderer
@@ -108,6 +110,17 @@ export type RequestChannels = {
   'notify-shared-state-changed': (kind: SharedStateKind) => void
   /** Another window changed shared state: read it again. */
   'shared-state-changed': (kind: SharedStateKind) => void
+  /**
+   * This window's tabs: the repository paths in strip order and the focused
+   * repository's name. The main process routes "open repository" with it and
+   * lists the window in the "Move to Window" menu of the others.
+   */
+  'set-window-workspace-summary': (summary: IWindowWorkspaceSummary) => void
+  /**
+   * How many windows are open, sent by the main process to every loaded window
+   * when a window has loaded or closed.
+   */
+  'window-count-changed': (count: number) => void
 }
 
 /**
@@ -160,4 +173,9 @@ export type RequestResponseChannels = {
   ) => Promise<string | null>
   'get-notifications-permission': () => Promise<DesktopNotificationPermission>
   'request-notifications-permission': () => Promise<boolean>
+  /**
+   * The other loaded, visible windows, by ascending workspace slot: the
+   * targets of "Move to Window".
+   */
+  'get-move-tab-targets': () => Promise<ReadonlyArray<IMoveTabTargetWindow>>
 }

@@ -78,6 +78,7 @@ import {
   openRepositoryInNewWindow,
   setWindowTitle,
   setWindowSelectedRepository,
+  setWindowWorkspaceSummary,
   closeWindow,
 } from './main-process-proxy'
 import { DiscardChanges } from './discard-changes'
@@ -264,6 +265,11 @@ import {
   TabId,
 } from '../lib/workspace/workspace-state'
 import { PaneHeaderCompactWidthPx } from '../lib/workspace/pane-layout'
+import {
+  IWindowWorkspaceSummary,
+  buildWindowWorkspaceSummary,
+  isSameWindowWorkspaceSummary,
+} from '../lib/workspace/window-routing'
 import { getWorkspaceMenuState } from '../lib/workspace/workspace-menu-state'
 import {
   activeTabId,
@@ -340,6 +346,12 @@ export class App extends React.Component<IAppProps, IAppState> {
   private lastKeyPressed: string | null = null
 
   private updateIntervalHandle?: number
+
+  /**
+   * The workspace summary last sent to the main process, or null before the
+   * first one (so that the first is always sent).
+   */
+  private lastSentWorkspaceSummary: IWindowWorkspaceSummary | null = null
 
   private repositoryViewRef = React.createRef<RepositoryView>()
 
@@ -1299,6 +1311,7 @@ export class App extends React.Component<IAppProps, IAppState> {
 
     this.updateWindowTitle()
     this.updateSelectedRepository()
+    this.updateWorkspaceSummary()
   }
 
   public componentDidUpdate(prevProps: IAppProps, prevState: IAppState): void {
@@ -1312,6 +1325,8 @@ export class App extends React.Component<IAppProps, IAppState> {
     ) {
       this.updateSelectedRepository()
     }
+
+    this.updateWorkspaceSummary()
 
     // A header foldout opened for the previous pane closes when another pane
     // takes the focus: it belongs to that pane's repository.
@@ -1346,6 +1361,30 @@ export class App extends React.Component<IAppProps, IAppState> {
 
   private updateSelectedRepository() {
     setWindowSelectedRepository(this.getSelectedRepositoryPath())
+  }
+
+  /**
+   * Tells the main process which repositories this window has in its tabs and
+   * the focused repository's name, when that changed since the last time. Runs
+   * on every update, so it builds the summary (a few tabs) and compares by
+   * value before it sends anything.
+   */
+  private updateWorkspaceSummary() {
+    const summary = buildWindowWorkspaceSummary(
+      this.state.workspace,
+      this.state.repositories,
+      this.state.selectedState?.repository ?? null
+    )
+
+    if (
+      this.lastSentWorkspaceSummary !== null &&
+      isSameWindowWorkspaceSummary(this.lastSentWorkspaceSummary, summary)
+    ) {
+      return
+    }
+
+    this.lastSentWorkspaceSummary = summary
+    setWindowWorkspaceSummary(summary)
   }
 
   /**

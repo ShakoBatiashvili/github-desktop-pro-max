@@ -64,6 +64,10 @@ import { CLIAction } from '../lib/cli-action'
 import { MaxWorkspaceSlot } from '../lib/workspace/window-slot'
 import { isSharedStateKind } from '../lib/workspace/shared-state-sync'
 import {
+  parseWindowWorkspaceSummary,
+  pickWindowForRepositoryPath,
+} from '../lib/workspace/window-routing'
+import {
   emptyWindowSession,
   IWindowSession,
   planWindowRestore,
@@ -107,6 +111,14 @@ app.userAgentFallback = withProductToken(app.userAgentFallback, __APP_VERSION__)
 
 const windows = new Map<number, AppWindow>()
 let lastFocusedWindowId: number | null = null
+
+/**
+ * The ids of the windows that have had the focus, the most recently focused
+ * first: 'browser-window-focus' moves an id to the front and a closed window's
+ * id is removed. A window that never had the focus is not in it (see
+ * windowsByFocus).
+ */
+const focusOrder = new Array<number>()
 
 // The slots of the open windows, saved for the next launch to open again (see
 // window-session.ts). Declared before anything can call handleUncaughtException.
@@ -251,24 +263,56 @@ function normalizeRepositoryPath(path: string) {
   return __WIN32__ ? normalized.toLowerCase() : normalized
 }
 
-function findWindowForRepositoryPath(rawTargetPath: string): AppWindow | null {
-  const targetPath = normalizeRepositoryPath(rawTargetPath)
-  const allWindows = getAppWindows().filter(w => w.hasSelectedRepositoryPath())
-  const windowsSortedFromMostSpecificToLeast = allWindows.toSorted(
-    (a, b) => b.selectedRepositoryPath.length - a.selectedRepositoryPath.length
-  )
+/**
+ * The loaded windows that are not destroyed: those that have had the focus
+ * first, the most recently focused first, then the others in creation order.
+ */
+function windowsByFocus(): ReadonlyArray<AppWindow> {
+  const loaded = getAppWindows().filter(w => !w.isDestroyed() && w.isLoaded)
 
-  for (const window of windowsSortedFromMostSpecificToLeast) {
-    const candidatePath = normalizeRepositoryPath(window.selectedRepositoryPath)
-    if (
-      targetPath === candidatePath ||
-      targetPath.startsWith(candidatePath + Path.sep)
-    ) {
-      return window
+  const focused = new Array<AppWindow>()
+  for (const id of focusOrder) {
+    const window = loaded.find(w => w.id === id)
+    if (window !== undefined) {
+      focused.push(window)
     }
   }
 
-  return null // fallback to getLoadedTargetWindow()
+  return [...focused, ...loaded.filter(w => !focusOrder.includes(w.id))]
+}
+
+/**
+ * The window that has the repository at (or containing) the path: as its
+ * focused repository, or else in a tab. The most recently focused window wins
+ * a tie (see pickWindowForRepositoryPath). Null when none has it, then the
+ * caller falls back to getLoadedTargetWindow().
+ */
+function findWindowForRepositoryPath(rawTargetPath: string): AppWindow | null {
+  const windowId = pickWindowForRepositoryPath(
+    windowsByFocus().map(window => ({
+      windowId: window.id,
+      activePath: window.selectedRepositoryPath,
+      tabPaths: window.workspaceSummary.tabRepositoryPaths,
+    })),
+    rawTargetPath,
+    normalizeRepositoryPath,
+    Path.sep
+  )
+
+  return windowId === null ? null : windows.get(windowId) ?? null
+}
+
+/**
+ * Tells every loaded window how many windows are open. Called when a window has
+ * loaded and when one has closed (which has left `windows` by then).
+ */
+function broadcastWindowCount(): void {
+  const count = windows.size
+  for (const window of getAppWindows()) {
+    if (window.isLoaded && !window.isDestroyed()) {
+      ipcWebContents.send(window.webContents, 'window-count-changed', count)
+    }
+  }
 }
 
 function getLoadedTargetWindow() {
@@ -305,6 +349,13 @@ function getMenuOwnerWindowId(): number | null {
 app.on('browser-window-focus', (_, browserWindow) => {
   if (windows.has(browserWindow.id)) {
     lastFocusedWindowId = browserWindow.id
+
+    // This window is now the most recently focused.
+    const index = focusOrder.indexOf(browserWindow.id)
+    if (index !== -1) {
+      focusOrder.splice(index, 1)
+    }
+    focusOrder.unshift(browserWindow.id)
   }
 })
 
@@ -816,6 +867,40 @@ app.on('ready', () => {
     getAppWindowFromWebContents(event.sender)?.setSelectedRepositoryPath(path)
   )
 
+  // The tabs of a window, for routing `open-repository` actions and for the
+  // "Move to Window" menu of the other windows.
+  ipcMain.on('set-window-workspace-summary', (event, summary) => {
+    // The summary comes from a renderer: store nothing but a well-formed one.
+    const parsed = parseWindowWorkspaceSummary(summary)
+    if (parsed === null) {
+      log.warn('Ignored a malformed window workspace summary')
+      return
+    }
+
+    getAppWindowFromWebContents(event.sender)?.setWorkspaceSummary(parsed)
+  })
+
+  // The other loaded, visible windows, by ascending slot.
+  ipcMain.handle('get-move-tab-targets', async event => {
+    const askingWindow = getAppWindowFromWebContents(event.sender)
+    if (askingWindow === null) {
+      return []
+    }
+
+    return windowsByFocus()
+      .filter(
+        // A minimized window is still open and can take a tab.
+        w => w.id !== askingWindow.id && (w.isVisible() || w.isMinimized())
+      )
+      .map(w => ({
+        windowId: w.id,
+        slot: w.workspaceSlot,
+        activeRepositoryName: w.workspaceSummary.activeRepositoryName,
+        tabCount: w.workspaceSummary.tabRepositoryPaths.length,
+      }))
+      .sort((a, b) => a.slot - b.slot)
+  })
+
   ipcMain.on('minimize-window', event =>
     getAppWindowFromWebContents(event.sender)?.minimizeWindow()
   )
@@ -1177,7 +1262,13 @@ function createWindow(
 
   window.onClosed(() => {
     windows.delete(window.id)
+    const focusIndex = focusOrder.indexOf(window.id)
+    if (focusIndex !== -1) {
+      focusOrder.splice(focusIndex, 1)
+    }
     saveWindowSession(withWindowClosed(windowSession, slot))
+    // The closed window is out of `windows` now: the others learn the new count.
+    broadcastWindowCount()
     if (!__DARWIN__ && windows.size === 0 && !preventQuit) {
       app.quit()
     }
@@ -1190,6 +1281,8 @@ function createWindow(
       loadTime: window.loadTime!,
       rendererReadyTime: window.rendererReadyTime!,
     })
+    // This window and every loaded one learn how many windows are open.
+    broadcastWindowCount()
 
     const fns = pendingOnDidLoadFns.splice(0, pendingOnDidLoadFns.length)
     for (const fn of fns) {

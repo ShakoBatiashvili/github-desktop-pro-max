@@ -256,6 +256,20 @@ export const setWindowSelectedRepository = sendProxy(
   1
 )
 
+/**
+ * Tell the main process which repositories this window has in its tabs (paths
+ * in strip order) and the name of the focused one. The main process routes
+ * `open-repository` actions with it and lists the window as a "Move to Window"
+ * target for the others.
+ */
+export const setWindowWorkspaceSummary = sendProxy(
+  'set-window-workspace-summary',
+  1
+)
+
+/** Ask the main process for the other loaded, visible windows (ascending slot). */
+export const getMoveTabTargets = invokeProxy('get-move-tab-targets', 0)
+
 /** Subscribes to the native theme updated event originating from the main process */
 export function onNativeThemeUpdated(eventHandler: () => void) {
   ipcRenderer.on('native-theme-updated', eventHandler)
