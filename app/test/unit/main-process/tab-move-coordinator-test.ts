@@ -57,6 +57,25 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
+/**
+ * The promise's value, or 'still pending' when it has not settled within
+ * `ms`: a move that hangs fails its test instead of the whole run.
+ */
+async function settledWithin<T>(
+  promise: Promise<T>,
+  ms = 50
+): Promise<T | 'still pending'> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const pending = new Promise<'still pending'>(resolve => {
+    timer = setTimeout(() => resolve('still pending'), ms)
+  })
+  try {
+    return await Promise.race([promise, pending])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /** Nothing of a settled move is left on the web contents. */
 function assertNoListeners(...windows: ReadonlyArray<IFakeWindow>) {
   for (const { window, contents } of windows) {
@@ -591,5 +610,71 @@ describe('tab move coordinator', () => {
     coordinator.acceptAdoptResult(target.window.webContents, 0, 'opened')
 
     assert.strictEqual(await result, 'opened')
+  })
+
+  it('a revealWindow that throws does not keep the move from resolving', async () => {
+    const { coordinator, source, target } = setup({
+      revealWindow: () => {
+        throw new Error('reveal failed')
+      },
+    })
+
+    const result = coordinator.move(source.window.webContents, toWindow(2))
+    assert.doesNotThrow(() =>
+      coordinator.acceptAdoptResult(target.window.webContents, 0, 'opened')
+    )
+
+    assert.strictEqual(await settledWithin(result), 'opened')
+    assertNoListeners(source, target)
+  })
+
+  it('a closeWindow that throws does not keep the move from resolving', async () => {
+    const opened = fakeWindow(3)
+    const closeWindow = mock.fn((_: ITabMoveWindow) => {
+      throw new Error('close failed')
+    })
+    const { coordinator, source } = setup({
+      openWindow: async () => opened.window,
+      closeWindow,
+    })
+
+    const result = coordinator.move(source.window.webContents, toNewWindow())
+    await flush()
+    assert.doesNotThrow(() =>
+      coordinator.acceptAdoptResult(opened.window.webContents, 0, 'failed')
+    )
+
+    assert.strictEqual(await settledWithin(result), 'failed')
+    assert.deepStrictEqual(calledWindowIds(closeWindow), [3])
+    assertNoListeners(source, opened)
+  })
+
+  it('a send that throws resolves target-gone and closes a new window', async () => {
+    const opened = fakeWindow(3)
+    opened.contents.send.mock.mockImplementation(() => {
+      throw new Error('send failed')
+    })
+    const { coordinator, source, closeWindow } = setup({
+      openWindow: async () => opened.window,
+    })
+
+    const result = coordinator.move(source.window.webContents, toNewWindow())
+
+    assert.strictEqual(await settledWithin(result), 'target-gone')
+    assert.deepStrictEqual(calledWindowIds(closeWindow), [3])
+    assertNoListeners(source, opened)
+  })
+
+  it('a send that throws resolves target-gone and leaves an open window open', async () => {
+    const { coordinator, source, target, closeWindow } = setup()
+    target.contents.send.mock.mockImplementation(() => {
+      throw new Error('send failed')
+    })
+
+    const result = coordinator.move(source.window.webContents, toWindow(2))
+
+    assert.strictEqual(await settledWithin(result), 'target-gone')
+    assert.strictEqual(closeWindow.mock.callCount(), 0)
+    assertNoListeners(source, target)
   })
 })

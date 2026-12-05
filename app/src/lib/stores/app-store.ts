@@ -3863,7 +3863,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
    * list lacks the id, the repositories database is read once: the other
    * window may have added the repository a moment ago. 'focused' when the
    * repository had a tab here already, 'opened' when it got one in the active
-   * pane, 'failed' otherwise.
+   * pane, 'failed' otherwise, and when its tab here is itself moving away.
    *
    * Answers once the tab shows the repository and it is selected (that happens
    * before the select's first await); the rest of the select (the refresh, the
@@ -3888,7 +3888,15 @@ export class AppStore extends TypedBaseStore<IAppState> {
       return 'failed'
     }
 
-    const hadTab = tabIdForRepository(this.workspace, repository.id) !== null
+    const tabId = tabIdForRepository(this.workspace, repository.id)
+    // This window is moving its own tab of the repository away (in a swap, to
+    // the window that asks now): 'focused' here would let both windows release
+    // it, and it would be in neither. Refusing keeps it in both.
+    if (tabId !== null && this.movingTabIds.has(tabId)) {
+      return 'failed'
+    }
+
+    const hadTab = tabId !== null
     this._selectRepository(repository).catch(e =>
       log.error('Could not select a repository taken from another window', e)
     )
@@ -3963,18 +3971,28 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
   /**
    * Closes the tab of a repository that another window took: like
-   * `_closeWorkspaceTab`, but the last tab may go too. A window left without
-   * tabs selects nothing and closes; until it has closed it does not fall back
-   * to selecting a repository by itself.
+   * `_closeWorkspaceTab`, but the last tab may go too. The release that
+   * empties the window selects nothing and asks for the window to close, once;
+   * from then on the window does not fall back to selecting a repository by
+   * itself.
    */
   private async _releaseWorkspaceTab(tabId: TabId): Promise<void> {
     if (!this.workspace.tabs.some(t => t.id === tabId)) {
       return
     }
 
-    await this.commitWorkspace(closeTab(this.workspace, tabId))
-    if (this.workspace.tabs.length === 0) {
+    // Decided before the await: the commit may run a full select of the next
+    // tab, and another release can empty the window meanwhile. Only the
+    // release that empties it closes it.
+    const next = closeTab(this.workspace, tabId)
+    const emptied = next.tabs.length === 0
+    if (emptied) {
       this.suppressFallbackSelection = true
+    }
+
+    await this.commitWorkspace(next)
+    // A tab adopted meanwhile keeps the window open.
+    if (emptied && this.workspace.tabs.length === 0) {
       await this._selectRepository(null)
       this.closeWindowProxy()
     }
