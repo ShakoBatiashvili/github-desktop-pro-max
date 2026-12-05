@@ -8,8 +8,11 @@ import {
 } from '../../../src/lib/workspace/workspace-state'
 import {
   getWorkspaceMenuState,
+  isSelectionMovable,
   splitFitsWindow,
 } from '../../../src/lib/workspace/workspace-menu-state'
+import { CloningRepository } from '../../../src/models/cloning-repository'
+import { Repository } from '../../../src/models/repository'
 
 /**
  * A state with the tabs `tabIds` (repository ids 1, 2, 3, ...) and one pane
@@ -31,43 +34,54 @@ function ws(
 describe('getWorkspaceMenuState', () => {
   it('close tab is always enabled', () => {
     assert.strictEqual(
-      getWorkspaceMenuState(emptyWorkspace, null).closeTab,
+      getWorkspaceMenuState(emptyWorkspace, null, true).closeTab,
       true
     )
     assert.strictEqual(
-      getWorkspaceMenuState(ws(['A'], ['A']), 1440).closeTab,
+      getWorkspaceMenuState(ws(['A'], ['A']), 1440, true).closeTab,
       true
     )
     assert.strictEqual(
-      getWorkspaceMenuState(ws(['A', 'B', 'C'], ['A', 'B', 'C']), 960).closeTab,
+      getWorkspaceMenuState(ws(['A', 'B', 'C'], ['A', 'B', 'C']), 960, true)
+        .closeTab,
       true
     )
   })
 
   it('split right is disabled at three panes', () => {
     const three = ws(['A', 'B', 'C', 'D'], ['A', 'B', 'C'])
-    assert.strictEqual(getWorkspaceMenuState(three, 4000).splitTabRight, false)
-    assert.strictEqual(getWorkspaceMenuState(three, null).splitTabRight, false)
+    assert.strictEqual(
+      getWorkspaceMenuState(three, 4000, true).splitTabRight,
+      false
+    )
+    assert.strictEqual(
+      getWorkspaceMenuState(three, null, true).splitTabRight,
+      false
+    )
 
     const two = ws(['A', 'B', 'C', 'D'], ['A', 'B'])
-    assert.strictEqual(getWorkspaceMenuState(two, 4000).splitTabRight, true)
+    assert.strictEqual(
+      getWorkspaceMenuState(two, 4000, true).splitTabRight,
+      true
+    )
   })
 
   it('split right is disabled when every tab is visible', () => {
     assert.strictEqual(
-      getWorkspaceMenuState(ws(['A', 'B'], ['A', 'B']), 4000).splitTabRight,
+      getWorkspaceMenuState(ws(['A', 'B'], ['A', 'B']), 4000, true)
+        .splitTabRight,
       false
     )
     assert.strictEqual(
-      getWorkspaceMenuState(ws(['A'], ['A']), 4000).splitTabRight,
+      getWorkspaceMenuState(ws(['A'], ['A']), 4000, true).splitTabRight,
       false
     )
     assert.strictEqual(
-      getWorkspaceMenuState(emptyWorkspace, 4000).splitTabRight,
+      getWorkspaceMenuState(emptyWorkspace, 4000, true).splitTabRight,
       false
     )
     assert.strictEqual(
-      getWorkspaceMenuState(ws(['A', 'B'], ['A']), 4000).splitTabRight,
+      getWorkspaceMenuState(ws(['A', 'B'], ['A']), 4000, true).splitTabRight,
       true
     )
   })
@@ -76,26 +90,32 @@ describe('getWorkspaceMenuState', () => {
     const twoPanes = ws(['A', 'B', 'C'], ['A', 'B'])
     // floor(1280 / 480) = 2 < 2 + 1
     assert.strictEqual(
-      getWorkspaceMenuState(twoPanes, 1280).splitTabRight,
+      getWorkspaceMenuState(twoPanes, 1280, true).splitTabRight,
       false
     )
     assert.strictEqual(
-      getWorkspaceMenuState(twoPanes, 1439).splitTabRight,
+      getWorkspaceMenuState(twoPanes, 1439, true).splitTabRight,
       false
     )
     // floor(1440 / 480) = 3 >= 2 + 1
     assert.strictEqual(
-      getWorkspaceMenuState(twoPanes, 1440).splitTabRight,
+      getWorkspaceMenuState(twoPanes, 1440, true).splitTabRight,
       true
     )
 
     const onePane = ws(['A', 'B'], ['A'])
-    assert.strictEqual(getWorkspaceMenuState(onePane, 960).splitTabRight, true)
-    assert.strictEqual(getWorkspaceMenuState(onePane, 959).splitTabRight, false)
+    assert.strictEqual(
+      getWorkspaceMenuState(onePane, 960, true).splitTabRight,
+      true
+    )
+    assert.strictEqual(
+      getWorkspaceMenuState(onePane, 959, true).splitTabRight,
+      false
+    )
 
     // Not measured yet: the width never refuses.
     assert.strictEqual(
-      getWorkspaceMenuState(twoPanes, null).splitTabRight,
+      getWorkspaceMenuState(twoPanes, null, true).splitTabRight,
       true
     )
 
@@ -112,16 +132,59 @@ describe('getWorkspaceMenuState', () => {
   })
 
   it('next and previous need two tabs', () => {
-    const one = getWorkspaceMenuState(ws(['A'], ['A']), 1440)
+    const one = getWorkspaceMenuState(ws(['A'], ['A']), 1440, true)
     assert.strictEqual(one.showNextTab, false)
     assert.strictEqual(one.showPreviousTab, false)
 
-    const none = getWorkspaceMenuState(emptyWorkspace, 1440)
+    const none = getWorkspaceMenuState(emptyWorkspace, 1440, true)
     assert.strictEqual(none.showNextTab, false)
     assert.strictEqual(none.showPreviousTab, false)
 
-    const two = getWorkspaceMenuState(ws(['A', 'B'], ['A']), 1440)
+    const two = getWorkspaceMenuState(ws(['A', 'B'], ['A']), 1440, true)
     assert.strictEqual(two.showNextTab, true)
     assert.strictEqual(two.showPreviousTab, true)
+  })
+
+  it('move tab to new window needs two tabs and a movable active repository', () => {
+    assert.strictEqual(
+      getWorkspaceMenuState(ws(['A', 'B'], ['A']), 1440, true)
+        .moveTabToNewWindow,
+      true
+    )
+    assert.strictEqual(
+      getWorkspaceMenuState(ws(['A'], ['A']), 1440, true).moveTabToNewWindow,
+      false
+    )
+    assert.strictEqual(
+      getWorkspaceMenuState(ws(['A', 'B'], ['A']), 1440, false)
+        .moveTabToNewWindow,
+      false
+    )
+
+    // No tab at all, and tabs that are not movable either way.
+    assert.strictEqual(
+      getWorkspaceMenuState(emptyWorkspace, 1440, true).moveTabToNewWindow,
+      false
+    )
+    assert.strictEqual(
+      getWorkspaceMenuState(ws(['A'], ['A']), 1440, false).moveTabToNewWindow,
+      false
+    )
+  })
+})
+
+describe('isSelectionMovable', () => {
+  it('only a repository that is there can move', () => {
+    const repository = new Repository('/some/path', 1, null, false)
+    const missing = new Repository('/missing/path', 2, null, true)
+    const cloning = new CloningRepository(
+      '/cloning/path',
+      'https://example.test/owner/name.git'
+    )
+
+    assert.strictEqual(isSelectionMovable({ repository }), true)
+    assert.strictEqual(isSelectionMovable({ repository: missing }), false)
+    assert.strictEqual(isSelectionMovable({ repository: cloning }), false)
+    assert.strictEqual(isSelectionMovable(null), false)
   })
 })

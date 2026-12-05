@@ -3,20 +3,25 @@ import { describe, it, TestContext } from 'node:test'
 import { ipcRenderer } from 'electron'
 
 import { MockIPC } from '../../helpers/mock-ipc'
+import { TestStatsStore } from '../../helpers/test-stats-store'
 import { updateMenuState } from '../../../src/lib/menu-update'
-import { IAppState } from '../../../src/lib/app-state'
+import { IAppState, SelectionType } from '../../../src/lib/app-state'
+import { RepositoryStateCache } from '../../../src/lib/stores/repository-state-cache'
 import {
   IWorkspaceState,
   TabId,
   emptyWorkspace,
 } from '../../../src/lib/workspace/workspace-state'
+import { CloningRepository } from '../../../src/models/cloning-repository'
 import { PopupType } from '../../../src/models/popup'
+import { Repository } from '../../../src/models/repository'
 
 const workspaceMenuIds = [
   'close-tab',
   'split-tab-right',
   'show-next-tab',
   'show-previous-tab',
+  'move-tab-to-new-window',
 ] as const
 
 /** Tabs `tabIds`, one pane per entry of `shown` (the first active). */
@@ -30,6 +35,42 @@ function ws(
     panes,
     activePaneId: panes[0]?.id ?? null,
     paneWidths: panes.map(() => 1 / panes.length),
+  }
+}
+
+/** What the window shows for a repository that is there: the selected state. */
+function selectedRepository(): Partial<IAppState> {
+  const repository = new Repository('/some/path', 1, null, false)
+  return {
+    selectedState: {
+      type: SelectionType.Repository,
+      repository,
+      state: new RepositoryStateCache(new TestStatsStore()).get(repository),
+    },
+  }
+}
+
+/** What the window shows for a repository that is missing on disk. */
+function selectedMissingRepository(): Partial<IAppState> {
+  return {
+    selectedState: {
+      type: SelectionType.MissingRepository,
+      repository: new Repository('/missing/path', 1, null, true),
+    },
+  }
+}
+
+/** What the window shows for a repository that is still cloning. */
+function selectedCloningRepository(): Partial<IAppState> {
+  return {
+    selectedState: {
+      type: SelectionType.CloningRepository,
+      repository: new CloningRepository(
+        '/cloning/path',
+        'https://example.test/owner/name.git'
+      ),
+      progress: { kind: 'clone', title: 'Cloning', value: 0 },
+    },
   }
 }
 
@@ -91,18 +132,23 @@ function workspaceMenu(
 }
 
 describe('updateMenuState for the workspace items', () => {
-  it('enables all four with three tabs and one pane', t => {
-    assert.deepStrictEqual(workspaceMenu(t, ws(['A', 'B', 'C'], ['A']), 1440), {
-      'close-tab': true,
-      'split-tab-right': true,
-      'show-next-tab': true,
-      'show-previous-tab': true,
-    })
+  it('enables all five with three tabs, one pane and a repository', t => {
+    assert.deepStrictEqual(
+      workspaceMenu(t, ws(['A', 'B', 'C'], ['A']), 1440, selectedRepository()),
+      {
+        'close-tab': true,
+        'split-tab-right': true,
+        'show-next-tab': true,
+        'show-previous-tab': true,
+        'move-tab-to-new-window': true,
+      }
+    )
   })
 
-  it('a popup disables all four', t => {
+  it('a popup disables all five', t => {
     assert.deepStrictEqual(
       workspaceMenu(t, ws(['A', 'B', 'C'], ['A']), 1440, {
+        ...selectedRepository(),
         currentPopup: { type: PopupType.About, id: 'popup' },
       } as unknown as Partial<IAppState>),
       {
@@ -110,6 +156,7 @@ describe('updateMenuState for the workspace items', () => {
         'split-tab-right': false,
         'show-next-tab': false,
         'show-previous-tab': false,
+        'move-tab-to-new-window': false,
       }
     )
   })
@@ -120,6 +167,7 @@ describe('updateMenuState for the workspace items', () => {
       'split-tab-right': false,
       'show-next-tab': false,
       'show-previous-tab': false,
+      'move-tab-to-new-window': false,
     })
   })
 
@@ -134,6 +182,27 @@ describe('updateMenuState for the workspace items', () => {
     assert.strictEqual(
       workspaceMenu(t, twoPanes, 1440)['split-tab-right'],
       true
+    )
+  })
+
+  it('Move Tab to New Window needs two tabs and a movable selected repository', t => {
+    const move = (
+      workspace: IWorkspaceState,
+      overrides: Partial<IAppState> = {}
+    ) => workspaceMenu(t, workspace, 1440, overrides)['move-tab-to-new-window']
+
+    assert.strictEqual(move(ws(['A', 'B'], ['A']), selectedRepository()), true)
+    assert.strictEqual(move(ws(['A'], ['A']), selectedRepository()), false)
+
+    // Nothing selected, or a repository that cannot move.
+    assert.strictEqual(move(ws(['A', 'B'], ['A'])), false)
+    assert.strictEqual(
+      move(ws(['A', 'B'], ['A']), selectedMissingRepository()),
+      false
+    )
+    assert.strictEqual(
+      move(ws(['A', 'B'], ['A']), selectedCloningRepository()),
+      false
     )
   })
 })

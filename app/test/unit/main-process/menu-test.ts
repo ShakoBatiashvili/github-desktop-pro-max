@@ -279,6 +279,39 @@ describe('main-process menu', () => {
     })
 
     it(
+      'the Window menu has Move Tab to New Window without an accelerator',
+      macOnly,
+      () => {
+        const template = buildDefaultMenuTemplate(baseParams)
+        const windowMenu = submenuOf(template, item => item.role === 'window')
+        const move = windowMenu.find(
+          item => item.id === 'move-tab-to-new-window'
+        )
+
+        assert.ok(move !== undefined)
+        assert.strictEqual(move.label, 'Move Tab to New Window')
+        assert.strictEqual(move.accelerator, undefined)
+        assert.strictEqual(typeof move.click, 'function')
+
+        // After the close item, set off by a separator on each side.
+        assert.deepStrictEqual(
+          windowMenu.map(item =>
+            item.type === 'separator' ? 'separator' : item.role ?? item.id
+          ),
+          [
+            'minimize',
+            'zoom',
+            'close',
+            'separator',
+            'move-tab-to-new-window',
+            'separator',
+            'front',
+          ]
+        )
+      }
+    )
+
+    it(
       'the View menu has Split Tab Right, Show Next Tab and Show Previous Tab',
       macOnly,
       () => {

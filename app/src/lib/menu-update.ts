@@ -15,7 +15,10 @@ import { hasDefaultRemoteUrl } from './repository-remote-url'
 import { isAssistedCommitRepositoryLocked } from '../models/assisted-commit-run'
 import { isRepositoryAffectedByAssistedCommit } from './git/repository-operation'
 import { IWorkspaceState } from './workspace/workspace-state'
-import { getWorkspaceMenuState } from './workspace/workspace-menu-state'
+import {
+  getWorkspaceMenuState,
+  isSelectionMovable,
+} from './workspace/workspace-menu-state'
 
 export interface IMenuItemState {
   readonly enabled?: boolean
@@ -155,6 +158,7 @@ const allMenuIds: ReadonlyArray<MenuIDs> = [
   'split-tab-right',
   'show-next-tab',
   'show-previous-tab',
+  'move-tab-to-new-window',
 ]
 
 function getAllMenusDisabledBuilder(): MenuStateBuilder {
@@ -454,7 +458,13 @@ function getMenuState(state: IAppState): Map<MenuIDs, IMenuItemState> {
 
   return getAllMenusEnabledBuilder()
     .merge(getRepositoryMenuBuilder(state))
-    .merge(getWorkspaceMenuBuilder(state.workspace, windowWidth()))
+    .merge(
+      getWorkspaceMenuBuilder(
+        state.workspace,
+        windowWidth(),
+        isSelectionMovable(state.selectedState)
+      )
+    )
     .merge(getAppMenuBuilder(state))
     .merge(getInWelcomeFlowBuilder(state.showWelcomeFlow))
     .merge(getNoRepositoriesBuilder(state)).state
@@ -517,15 +527,21 @@ function windowWidth(): number | null {
 
 function getWorkspaceMenuBuilder(
   workspace: IWorkspaceState,
-  containerWidth: number | null
+  containerWidth: number | null,
+  activeTabMovable: boolean
 ): MenuStateBuilder {
-  const menuState = getWorkspaceMenuState(workspace, containerWidth)
+  const menuState = getWorkspaceMenuState(
+    workspace,
+    containerWidth,
+    activeTabMovable
+  )
 
   return new MenuStateBuilder()
     .setEnabled('close-tab', menuState.closeTab)
     .setEnabled('split-tab-right', menuState.splitTabRight)
     .setEnabled('show-next-tab', menuState.showNextTab)
     .setEnabled('show-previous-tab', menuState.showPreviousTab)
+    .setEnabled('move-tab-to-new-window', menuState.moveTabToNewWindow)
 }
 
 function getAppMenuBuilder(state: IAppState): MenuStateBuilder {

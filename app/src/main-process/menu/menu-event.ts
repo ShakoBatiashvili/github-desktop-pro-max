@@ -57,6 +57,7 @@ export type MenuEvent =
   | 'split-tab-right'
   | 'show-next-tab'
   | 'show-previous-tab'
+  | 'move-tab-to-new-window'
   | TestMenuEvent
 
 /**

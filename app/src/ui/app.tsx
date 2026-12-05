@@ -271,7 +271,10 @@ import {
   buildWindowWorkspaceSummary,
   isSameWindowWorkspaceSummary,
 } from '../lib/workspace/window-routing'
-import { getWorkspaceMenuState } from '../lib/workspace/workspace-menu-state'
+import {
+  getWorkspaceMenuState,
+  isSelectionMovable,
+} from '../lib/workspace/workspace-menu-state'
 import {
   MoveTabResult,
   MoveTabTarget,
@@ -652,6 +655,8 @@ export class App extends React.Component<IAppProps, IAppState> {
         return this.showAdjacentTab(1)
       case 'show-previous-tab':
         return this.showAdjacentTab(-1)
+      case 'move-tab-to-new-window':
+        return this.moveActiveTabToNewWindow()
       default:
         if (isTestMenuEvent(name)) {
           return showTestUI(
@@ -686,14 +691,33 @@ export class App extends React.Component<IAppProps, IAppState> {
    * with the current width; a stale item does nothing.
    */
   private splitTabRight() {
-    const { workspace } = this.state
-    if (!getWorkspaceMenuState(workspace, window.innerWidth).splitTabRight) {
+    const { workspace, selectedState } = this.state
+    if (
+      !getWorkspaceMenuState(
+        workspace,
+        window.innerWidth,
+        isSelectionMovable(selectedState)
+      ).splitTabRight
+    ) {
       return
     }
 
     const tabId = nextHiddenTabId(workspace)
     if (tabId !== null) {
       this.props.dispatcher.splitTab(tabId)
+    }
+  }
+
+  /**
+   * Window > Move Tab to New Window: the active tab, as the tab's context menu
+   * does. The menu item is enabled with two or more tabs and a movable
+   * repository (`getWorkspaceMenuState`); `moveTab` shows the error when the
+   * move fails.
+   */
+  private moveActiveTabToNewWindow() {
+    const tabId = activeTabId(this.state.workspace)
+    if (tabId !== null) {
+      this.moveTab(tabId, { kind: 'new-window', at: null })
     }
   }
 

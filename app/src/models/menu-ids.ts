@@ -52,3 +52,4 @@ export type MenuIDs =
   | 'split-tab-right'
   | 'show-next-tab'
   | 'show-previous-tab'
+  | 'move-tab-to-new-window'

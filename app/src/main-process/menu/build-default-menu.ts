@@ -623,6 +623,14 @@ export function buildDefaultMenuTemplate({
         // than two tabs.
         { role: 'close', accelerator: 'CmdOrCtrl+Alt+Shift+W' },
         separator,
+        // No accelerator: it moves the active tab, and the tab's context menu
+        // has the same action.
+        {
+          label: 'Move Tab to New Window',
+          id: 'move-tab-to-new-window',
+          click: emit('move-tab-to-new-window'),
+        },
+        separator,
         { role: 'front' },
       ],
     })
