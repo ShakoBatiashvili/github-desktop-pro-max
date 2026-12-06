@@ -1,8 +1,12 @@
 import * as React from 'react'
 import classNames from 'classnames'
 
-import { MinPaneWidth } from '../../lib/workspace/pane-layout'
+import {
+  MinPaneWidth,
+  computePaneLayout,
+} from '../../lib/workspace/pane-layout'
 import { splitFitsWindow } from '../../lib/workspace/workspace-menu-state'
+import { splitPaneWidths } from '../../lib/workspace/workspace-reducers'
 import { TabId } from '../../lib/workspace/workspace-state'
 import { Dispatcher } from '../dispatcher'
 import { Octicon } from '../octicons'
@@ -19,6 +23,9 @@ interface IWorkspaceProps {
 
   /** How many panes the window has (`panes.length`), for the split rule. */
   readonly paneCount: number
+  readonly paneWidths?: ReadonlyArray<number>
+  readonly isWorkspaceRestored?: boolean
+  readonly initialEnteringTabs?: ReadonlyArray<TabId>
 
   readonly dispatcher: Dispatcher
 
@@ -47,7 +54,10 @@ interface IWorkspaceProps {
    */
   readonly children:
     | React.ReactNode
-    | ((containerWidth: number | null) => React.ReactNode)
+    | ((
+        containerWidth: number | null,
+        onResizing: (resizing: boolean) => void
+      ) => React.ReactNode)
 }
 
 interface IWorkspaceState {
@@ -63,6 +73,8 @@ interface IWorkspaceState {
 
   /** A drag is over the split zone (and the zone accepts it). */
   readonly isOverSplitZone: boolean
+  readonly isDragOutside: boolean
+  readonly isResizing: boolean
 }
 
 /** Why the split zone refuses a drop (DESIGN 5.3). */
@@ -111,6 +123,8 @@ export class Workspace extends React.Component<
       containerWidth: null,
       draggedTabId: null,
       isOverSplitZone: false,
+      isDragOutside: false,
+      isResizing: false,
     }
   }
 
@@ -135,7 +149,7 @@ export class Workspace extends React.Component<
 
   /** The pane area lays out two or more panes in the exact width. */
   private get needsExactWidth() {
-    return this.props.paneCount >= 2
+    return this.props.paneCount >= 2 || this.state.draggedTabId !== null
   }
 
   private onBodyRef = (element: HTMLDivElement | null) => {
@@ -215,7 +229,11 @@ export class Workspace extends React.Component<
       this.dropHandledHere = false
     }
     this.splitZoneEnterCount = 0
-    this.setState({ draggedTabId, isOverSplitZone: false })
+    this.setState({
+      draggedTabId,
+      isOverSplitZone: false,
+      isDragOutside: false,
+    })
   }
 
   private onTabDragEnd = (tabId: TabId) => {
@@ -241,9 +259,25 @@ export class Workspace extends React.Component<
    * Other drags (files, text) are App's.
    */
   private onDragOver = (event: React.DragEvent<HTMLDivElement>) => {
+    if (this.state.isDragOutside) {
+      this.setState({ isDragOutside: false })
+    }
     if (this.isTabDragFromElsewhere(event)) {
       event.preventDefault()
       event.dataTransfer.dropEffect = 'move'
+    }
+  }
+
+  private onDragLeave = (event: React.DragEvent<HTMLDivElement>) => {
+    const { clientX, clientY } = event
+    if (
+      this.state.draggedTabId !== null &&
+      (clientX <= 0 ||
+        clientY <= 0 ||
+        clientX >= window.innerWidth ||
+        clientY >= window.innerHeight)
+    ) {
+      this.setState({ isDragOutside: true })
     }
   }
 
@@ -346,24 +380,73 @@ export class Workspace extends React.Component<
     )
   }
 
+  private renderSplitGhost() {
+    const { containerWidth, isOverSplitZone } = this.state
+    if (
+      !isOverSplitZone ||
+      containerWidth === null ||
+      this.splitRefusal !== null
+    ) {
+      return null
+    }
+
+    const count = this.props.paneCount
+    const fractions =
+      this.props.paneWidths ?? Array<number>(count).fill(1 / count)
+    const { widthsPx } = computePaneLayout(
+      containerWidth,
+      splitPaneWidths(fractions, count)
+    )
+    return (
+      <div
+        className="workspace__split-ghost"
+        aria-hidden="true"
+        style={{ left: containerWidth - widthsPx[count] }}
+      />
+    )
+  }
+
+  private onResizing = (isResizing: boolean) => this.setState({ isResizing })
+
   public render() {
     const { children } = this.props
     const body =
       typeof children === 'function'
-        ? children(this.state.containerWidth)
+        ? children(this.state.containerWidth, this.onResizing)
         : children
+    const visiblePaneCount =
+      this.state.containerWidth === null
+        ? this.props.paneCount
+        : computePaneLayout(
+            this.state.containerWidth,
+            this.props.paneWidths ?? []
+          ).visibleCount
+    const tabs =
+      this.props.paneWidths === undefined
+        ? this.props.tabs
+        : this.props.tabs.map(tab => ({
+            ...tab,
+            isOffscreen:
+              tab.paneIndex !== null && tab.paneIndex > visiblePaneCount,
+          }))
 
     return (
       <div
         className={classNames('workspace', {
           'workspace--dragging-tab': this.state.draggedTabId !== null,
+          'workspace--drag-outside': this.state.isDragOutside,
+          'workspace--resizing': this.state.isResizing,
         })}
         onDragOver={this.onDragOver}
+        onDragLeave={this.onDragLeave}
         onDrop={this.onDrop}
       >
         {this.props.showTabStrip ? (
           <WorkspaceTabStrip
-            tabs={this.props.tabs}
+            tabs={tabs}
+            paneCount={this.props.paneCount}
+            initialEnteringTabs={this.props.initialEnteringTabs}
+            isWorkspaceRestored={this.props.isWorkspaceRestored}
             canSplit={this.props.canSplit && this.splitFits}
             onActivate={this.onActivate}
             onSplit={this.onSplit}
@@ -376,6 +459,7 @@ export class Workspace extends React.Component<
         ) : null}
         <div className="workspace__body" ref={this.onBodyRef}>
           {body}
+          {this.renderSplitGhost()}
           {this.renderSplitZone()}
         </div>
       </div>

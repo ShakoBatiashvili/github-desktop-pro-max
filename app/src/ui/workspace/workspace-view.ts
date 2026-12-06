@@ -4,7 +4,11 @@ import { IConstrainedValue } from '../../lib/app-state'
 import { createCommitURL } from '../../lib/commit-url'
 import { LiveRefreshMode } from '../../lib/stores/helpers/repository-live-refresher'
 import { activeTabId } from '../../lib/workspace/workspace-selectors'
-import { IWorkspaceState, TabId } from '../../lib/workspace/workspace-state'
+import {
+  IWorkspaceState,
+  PaneId,
+  TabId,
+} from '../../lib/workspace/workspace-state'
 import { CloningRepository } from '../../models/cloning-repository'
 import { ILocalRepositoryState, Repository } from '../../models/repository'
 import { TutorialStep } from '../../models/tutorial-step'
@@ -19,6 +23,15 @@ export interface IWorkspaceTabView {
 
   /** The repository's alias when it has one, else its name. */
   readonly title: string
+  readonly name: string
+  readonly path: string
+  readonly branchName: string | null
+  readonly defaultBranchName: string | null
+  readonly disambiguation: string | null
+  readonly paneId: PaneId | null
+  readonly paneIndex: number | null
+  readonly isOffscreen?: boolean
+  readonly repository?: Repository | CloningRepository
 
   /** Shown in the active pane. */
   readonly isActive: boolean
@@ -54,7 +67,12 @@ export function buildTabViews(
 ): ReadonlyArray<IWorkspaceTabView> {
   const byId = new Map(repositories.map(r => [r.id, r]))
   const active = activeTabId(workspace)
-  const shown = new Set(workspace.panes.map(pane => pane.tabId))
+  const shown = new Map(
+    workspace.panes.map((pane, index) => [
+      pane.tabId,
+      { id: pane.id, index: index + 1 },
+    ])
+  )
   const views = new Array<IWorkspaceTabView>()
 
   for (const tab of workspace.tabs) {
@@ -65,6 +83,7 @@ export function buildTabViews(
 
     const local = lookup.get(tab.repositoryId)
     const isRepository = repository instanceof Repository
+    const pane = shown.get(tab.id)
 
     views.push({
       tabId: tab.id,
@@ -72,6 +91,14 @@ export function buildTabViews(
       title: isRepository
         ? repository.alias ?? repository.name
         : repository.name,
+      name: repository.name,
+      path: repository.path,
+      repository,
+      branchName: local?.branchName ?? null,
+      defaultBranchName: local?.defaultBranchName ?? null,
+      disambiguation: null,
+      paneId: pane?.id ?? null,
+      paneIndex: pane?.index ?? null,
       isActive: tab.id === active,
       isVisible: shown.has(tab.id),
       changedFiles: local?.changedFilesCount ?? 0,
@@ -83,7 +110,138 @@ export function buildTabViews(
     })
   }
 
-  return views
+  const byTitle = new Map<string, IWorkspaceTabView[]>()
+  for (const view of views) {
+    const group = byTitle.get(view.title)
+    if (group === undefined) {
+      byTitle.set(view.title, [view])
+    } else {
+      group.push(view)
+    }
+  }
+
+  return views.map(view => ({
+    ...view,
+    disambiguation: disambiguationFor(view, byTitle.get(view.title) ?? []),
+  }))
+}
+
+/** Display a distinguishing parent folder when two tab titles are identical. */
+function disambiguationFor(
+  view: IWorkspaceTabView,
+  peers: ReadonlyArray<IWorkspaceTabView>
+): string | null {
+  if (peers.length < 2) {
+    return null
+  }
+
+  const ancestors = (path: string) =>
+    Path.dirname(path).split(Path.sep).filter(Boolean).reverse()
+  const folders = ancestors(view.path)
+  const paths = peers.map(peer => ancestors(peer.path))
+  const single = folders.find((_, depth) => {
+    const names = paths.map(path => path[depth])
+    return names.every(Boolean) && new Set(names).size === names.length
+  })
+  if (single !== undefined) {
+    return single
+  }
+
+  for (let length = 1; length <= folders.length; length++) {
+    const prefix = folders.slice(0, length).reverse().join('/')
+    const sameDepth = paths.filter(
+      path => path.slice(0, length).reverse().join('/') === prefix
+    )
+    if (sameDepth.length === 1) {
+      return prefix
+    }
+  }
+  return view.path
+}
+
+/** The branch hint for a tab that has no disambiguation hint. */
+export function workspaceBranchHint(view: IWorkspaceTabView): string | null {
+  const { branchName, defaultBranchName, isMissing, isCloning } = view
+  if (branchName === null || isMissing || isCloning) {
+    return null
+  }
+  return (
+    defaultBranchName === null
+      ? branchName === 'main' || branchName === 'master'
+      : branchName === defaultBranchName
+  )
+    ? null
+    : branchName
+}
+
+export const workspaceCount = (count: number): string =>
+  count >= 100 ? '99+' : String(count)
+
+/** Accessible tab name and the two optional detail lines in its tooltip. */
+export function workspaceTabText(view: IWorkspaceTabView, paneCount: number) {
+  const changed =
+    view.changedFiles > 0
+      ? view.changedFiles +
+        (view.changedFiles === 1 ? ' changed file' : ' changed files')
+      : null
+  const ahead = view.ahead > 0 ? view.ahead + ' ahead' : null
+  const behind = view.behind > 0 ? view.behind + ' behind' : null
+  const pane = view.paneIndex === null ? null : 'pane ' + view.paneIndex
+  const label = [
+    view.title,
+    view.isMissing ? 'missing' : null,
+    view.isCloning ? 'cloning' : null,
+    changed,
+    ahead,
+    behind,
+    pane === null
+      ? null
+      : view.isOffscreen
+      ? 'in ' + pane + ', hidden'
+      : 'shown in ' + pane,
+  ]
+    .filter(part => part !== null)
+    .join(', ')
+
+  const detail = view.isMissing
+    ? "Can't find this repository on disk"
+    : view.isCloning
+    ? 'Cloning'
+    : [
+        view.branchName === null ? null : 'On ' + view.branchName,
+        ahead,
+        behind,
+        changed,
+      ]
+        .filter(part => part !== null)
+        .join(' · ')
+
+  if (pane === null) {
+    return {
+      label,
+      detail,
+      presence: 'In the background, checked about every minute',
+    }
+  }
+  if (view.isOffscreen) {
+    return {
+      label,
+      detail,
+      presence: 'In ' + pane + ', hidden because the window is too narrow',
+    }
+  }
+  if (view.isActive && paneCount < 2) {
+    return { label, detail, presence: null }
+  }
+
+  const mode =
+    view.liveMode === 'live'
+      ? ' · Live'
+      : view.liveMode === 'polling'
+      ? ' · Checking every 10 seconds'
+      : ''
+  const presence = (view.isActive ? 'Focused pane' : 'Shown in ' + pane) + mode
+  return { label, detail, presence }
 }
 
 /**

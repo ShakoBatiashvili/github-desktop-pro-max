@@ -1,5 +1,8 @@
 import * as React from 'react'
+import classNames from 'classnames'
 
+import { MinPaneWidth } from '../../lib/workspace/pane-layout'
+import { PaneId } from '../../lib/workspace/workspace-state'
 import { KeyboardResizeStepPx } from './pane-resize'
 
 interface IPaneDividerProps {
@@ -14,6 +17,12 @@ interface IPaneDividerProps {
    * of the window (DESIGN 9.5, 10.4 item 4).
    */
   readonly leftFraction: number
+  readonly combinedWidth?: number
+  readonly leftPaneId?: PaneId
+  readonly leftTitle?: string
+  readonly rightTitle?: string
+  readonly isDragging?: boolean
+  readonly onEqualize?: () => void
 
   /**
    * The divider is dragged `deltaPx` from where the drag started (not from the
@@ -81,22 +90,39 @@ export class PaneDivider extends React.Component<IPaneDividerProps> {
   }
 
   private onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) {
+    if (event.altKey || event.metaKey || event.ctrlKey) {
       return
     }
 
-    const deltaPx =
-      event.key === 'ArrowRight'
-        ? KeyboardResizeStepPx
-        : event.key === 'ArrowLeft'
-        ? -KeyboardResizeStepPx
-        : 0
-
-    if (deltaPx !== 0) {
-      event.preventDefault()
-      this.props.onKeyboardResize(this.props.index, deltaPx)
+    const step = KeyboardResizeStepPx * (event.shiftKey ? 4 : 1)
+    const { index, combinedWidth, onKeyboardResize, onEqualize } = this.props
+    switch (event.key) {
+      case 'ArrowLeft':
+        onKeyboardResize(index, -step)
+        break
+      case 'ArrowRight':
+        onKeyboardResize(index, step)
+        break
+      case 'Home':
+      case 'End':
+        if (combinedWidth === undefined || event.shiftKey) {
+          return
+        }
+        onKeyboardResize(index, combinedWidth * (event.key === 'Home' ? -1 : 1))
+        break
+      case 'Enter':
+        if (event.shiftKey) {
+          return
+        }
+        onEqualize?.()
+        break
+      default:
+        return
     }
+    event.preventDefault()
   }
+
+  private onDoubleClick = () => this.props.onEqualize?.()
 
   private onContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
     event.preventDefault()
@@ -104,19 +130,51 @@ export class PaneDivider extends React.Component<IPaneDividerProps> {
   }
 
   public render() {
+    const { combinedWidth, leftFraction, leftPaneId, leftTitle, rightTitle } =
+      this.props
+    const min =
+      combinedWidth === undefined
+        ? undefined
+        : Math.ceil((100 * MinPaneWidth) / combinedWidth)
+    const value = Math.round(100 * leftFraction)
     // A focusable separator is a widget (WAI-ARIA 1.2, "separator"): it takes
     // focus and arrow keys. jsx-a11y counts every separator as static.
     return (
       // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
       <div
-        className="workspace-pane-divider"
+        className={classNames('workspace-pane-divider', {
+          'workspace-pane-divider--dragging': this.props.isDragging,
+        })}
         role="separator"
         aria-orientation="vertical"
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
         tabIndex={0}
-        aria-valuenow={Math.round(100 * this.props.leftFraction)}
+        aria-label={
+          leftTitle === undefined
+            ? undefined
+            : 'Resize ' + leftTitle + ' and ' + rightTitle
+        }
+        aria-controls={
+          leftPaneId === undefined ? undefined : 'workspace-pane-' + leftPaneId
+        }
+        aria-valuenow={value}
+        aria-valuemin={min}
+        aria-valuemax={min === undefined ? undefined : 100 - min}
+        aria-valuetext={
+          leftTitle === undefined
+            ? undefined
+            : leftTitle +
+              ' ' +
+              value +
+              '%, ' +
+              rightTitle +
+              ' ' +
+              (100 - value) +
+              '%'
+        }
         style={{ left: `${Math.round(this.props.offsetPx)}px` }}
         onMouseDown={this.onMouseDown}
+        onDoubleClick={this.onDoubleClick}
         onKeyDown={this.onKeyDown}
         onContextMenu={this.onContextMenu}
       />

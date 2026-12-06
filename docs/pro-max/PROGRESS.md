@@ -349,3 +349,26 @@ resolve the main worktree path" (ENOENT): the test deletes that repository's fol
 - **9:** unsaved commit drafts do not move with a tab.
 - **10:** a repository open in two windows does double background work (two file watchers, two
   background fetches, two pull-request updaters).
+
+## Task 21 workspace design (2026-12-06)
+
+**Owner visual review pending.** The [workspace screenshots](screenshots/) contain
+18 states in light and dark. The capture spec uses an isolated unpackaged app,
+temporary repositories and a loopback clone fixture. It uses Chromium media
+emulation for increased contrast and reduced transparency. Screenshot 03 is
+1439 CSS px wide so it can include an actual width-hidden pane. Screenshot 07
+shows the hidden-pane chip. Playwright located its tooltip inside the viewport,
+but the tooltip did not appear in the exported PNG.
+
+| Check | Result |
+| --- | --- |
+| Type checks, source lint, preflight | Both TypeScript projects and lint pass. Preflight found 0 prohibited strings. |
+| Unit tests | 5248 total, 5246 passed, 2 pre-existing skips. |
+| Workspace design captures | 2 of 2 passed. Verified 18 PNGs per theme, the 640 px split preview, both refusal states, overflow, divider keys, and the branch foldout's right edge at 1432 px in a 1440 px window. |
+| Workspace, multiple windows, app launch | 11 of 11, 11 of 11, and 3 of 3 passed through the isolation wrapper. |
+| 480 px compact header | Worktree 52 of 52 px, branch 162 of 162 px, push/pull 71 of 71 px. The branch and push/pull assertions use viewport visibility. The full toolbar and compact header exposed the same accessible names. |
+
+The pane body stayed at the same vertical position during activation. The
+header measured 36 px in all tested states. This run exercised keyboard and
+pointer layout in Electron with test-generated drag events. The visual
+acceptance and Phase 4 tag still require the owner under R107.

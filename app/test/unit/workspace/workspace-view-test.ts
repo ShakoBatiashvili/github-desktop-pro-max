@@ -8,6 +8,8 @@ import {
   isMultiPane,
   paneRepositoryViewProps,
   shouldShowTabStrip,
+  workspaceBranchHint,
+  workspaceTabText,
 } from '../../../src/ui/workspace/workspace-view'
 import {
   IWorkspaceState,
@@ -60,6 +62,78 @@ const noLookup = new Map<number, ILocalRepositoryState>()
 const noModes = new Map<number, LiveRefreshMode>()
 
 describe('workspace-view', () => {
+  it('uses the nearest distinguishing folders for matching tab titles', () => {
+    const all = [
+      new Repository('/repos/a/x/api', 1, null, false),
+      new Repository('/repos/a/y/api', 2, null, false),
+      new Repository('/repos/b/x/api', 3, null, false),
+    ]
+    const hints = (repositories: ReadonlyArray<Repository>) =>
+      buildTabViews(threeTabs, repositories, noLookup, noModes).map(
+        view => view.disambiguation
+      )
+
+    assert.deepStrictEqual(hints(all), ['a/x', 'y', 'b/x'])
+    assert.deepStrictEqual(hints(all.slice(0, 2)), ['x', 'y'])
+  })
+
+  it('shows a fallback branch hint only for a non-default branch', () => {
+    const [view] = buildTabViews(threeTabs, [desktop], noLookup, noModes)
+    for (const branchName of [null, 'main', 'master']) {
+      assert.strictEqual(workspaceBranchHint({ ...view, branchName }), null)
+    }
+    assert.strictEqual(
+      workspaceBranchHint({ ...view, branchName: 'feature' }),
+      'feature'
+    )
+    assert.strictEqual(
+      workspaceBranchHint({
+        ...view,
+        branchName: 'feature',
+        defaultBranchName: 'feature',
+      }),
+      null
+    )
+  })
+
+  it('keeps exact counts and distinguishes drawn, hidden, and background panes', () => {
+    const [view] = buildTabViews(
+      threeTabs,
+      [desktop],
+      new Map([[1, localState(100, 2, 0)]]),
+      new Map([[1, 'polling']])
+    )
+    assert.deepStrictEqual(workspaceTabText(view, 2), {
+      label: 'desktop, 100 changed files, 2 ahead, shown in pane 1',
+      detail: 'On main · 2 ahead · 100 changed files',
+      presence: 'Shown in pane 1 · Checking every 10 seconds',
+    })
+    assert.deepStrictEqual(
+      workspaceTabText({ ...view, isOffscreen: true }, 2),
+      {
+        label: 'desktop, 100 changed files, 2 ahead, in pane 1, hidden',
+        detail: 'On main · 2 ahead · 100 changed files',
+        presence: 'In pane 1, hidden because the window is too narrow',
+      }
+    )
+    assert.strictEqual(
+      workspaceTabText({ ...view, isActive: true }, 1).presence,
+      null
+    )
+    assert.strictEqual(
+      workspaceTabText({ ...view, paneIndex: null }, 2).presence,
+      'In the background, checked about every minute'
+    )
+    assert.strictEqual(
+      workspaceTabText({ ...view, isMissing: true }, 2).detail,
+      "Can't find this repository on disk"
+    )
+    assert.strictEqual(
+      workspaceTabText({ ...view, isCloning: true }, 2).detail,
+      'Cloning'
+    )
+  })
+
   it('buildTabViews maps tabs in strip order with titles and flags', () => {
     const modes = new Map<number, LiveRefreshMode>([
       [1, 'live'],

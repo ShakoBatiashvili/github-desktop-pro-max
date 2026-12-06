@@ -2324,6 +2324,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       appIsFocused: this.appIsFocused,
       selectedState: this.getSelectedState(),
       workspace: this.workspace,
+      isWorkspaceRestored: this.workspaceRestored,
       workspacePaneSelections: this.getWorkspacePaneSelections(),
       workspaceLiveModes: this.getWorkspaceLiveModes(),
       isLaunchWindow: this.restoreMode === 'launch',

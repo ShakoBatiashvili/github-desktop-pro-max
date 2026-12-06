@@ -13,6 +13,10 @@ interface IPaneProps {
 
   /** Marks the root for lookups by repository (`data-repository-name`). */
   readonly repositoryName: string
+  readonly title?: string
+  readonly paneIndex?: number
+  readonly paneCount?: number
+  readonly isEntering?: boolean
 
   readonly isActive: boolean
 
@@ -43,7 +47,8 @@ export class Pane extends React.Component<IPaneProps> {
     const { paneId, repositoryName, isActive, widthPx } = this.props
     const className = classNames(
       PaneClassName,
-      isActive ? ActivePaneClassName : InactivePaneClassName
+      isActive ? ActivePaneClassName : InactivePaneClassName,
+      { 'workspace-pane--entering': this.props.isEntering }
     )
 
     // The mouse handler is the pointer twin of onFocus: a click on something
@@ -52,9 +57,21 @@ export class Pane extends React.Component<IPaneProps> {
     // in the bubble phase so that the header's close button can keep a click
     // on it from focusing the pane it closes.
     return (
-      // eslint-disable-next-line jsx-a11y/no-static-element-interactions
+      // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
       <div
         className={className}
+        id={'workspace-pane-' + paneId}
+        role="region"
+        aria-label={
+          this.props.paneIndex === undefined
+            ? this.props.title ?? repositoryName
+            : (this.props.title ?? repositoryName) +
+              ', pane ' +
+              this.props.paneIndex +
+              ' of ' +
+              this.props.paneCount
+        }
+        aria-current={isActive ? 'true' : undefined}
         data-pane-id={paneId}
         data-repository-name={repositoryName}
         style={{ width: `${widthPx}px` }}

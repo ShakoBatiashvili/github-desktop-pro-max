@@ -305,6 +305,17 @@ export function reorderTab(
   return { ...s, tabs }
 }
 
+/** The pane fractions after inserting a new pane of equal share at index. */
+export function splitPaneWidths(
+  paneWidths: ReadonlyArray<number>,
+  index: number
+): ReadonlyArray<number> {
+  const count = paneWidths.length
+  const widths = paneWidths.map(width => (width * count) / (count + 1))
+  widths.splice(index, 0, 1 / (count + 1))
+  return normalizePaneWidths(widths)
+}
+
 /**
  * Shows the tab in a new pane immediately to the right of the active pane
  * (`placement: 'active'`, the default) or after the last pane (`'end'`, a drop
@@ -339,14 +350,12 @@ export function splitTab(
   const active = activePaneIndex(s)
   const at = options?.placement === 'end' || active === -1 ? count : active + 1
   const pane: IWorkspacePane = { id: newId(), tabId }
-  const widths = s.paneWidths.map(width => (width * count) / (count + 1))
-  widths.splice(at, 0, 1 / (count + 1))
 
   return {
     ...s,
     panes: [...s.panes.slice(0, at), pane, ...s.panes.slice(at)],
     activePaneId: pane.id,
-    paneWidths: normalizePaneWidths(widths),
+    paneWidths: splitPaneWidths(s.paneWidths, at),
   }
 }
 

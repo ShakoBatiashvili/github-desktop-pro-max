@@ -536,6 +536,11 @@ How to read it:
   review (25a) sees the design as built. Cost if wrong: some restyle rework after the Phase 5 e2e specs exist (they
   assert behaviour and visibility, not pixels).
 
+- **R108 Phase 5 entry uses the last owner-approved phase tag.** R107 supersedes the
+  promax-p4 prerequisite in Task 22a while Phase 4 visual review is pending. The entry check
+  requires the existing p1 through p3 tags and verified Task 21 results in PROGRESS.md.
+  The owner keeps control of the Phase 4 tag. A missing earlier tag still stops the entry check.
+
 ## Phase 5: hardening and install (planning rulings)
 
 - **R96 Phase 5 decisions D1 to D10 accepted** (12 tasks in execution order 22a, 22b, 22c, 22d, 23a, 24a, 24b, 25a,

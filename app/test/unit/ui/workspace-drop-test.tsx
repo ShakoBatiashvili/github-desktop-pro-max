@@ -20,6 +20,13 @@ function tabView(
     tabId,
     repositoryId: Number(tabId.replace(/\D/g, '')),
     title,
+    name: title,
+    path: '/fixtures',
+    branchName: null,
+    defaultBranchName: null,
+    disambiguation: null,
+    paneId: null,
+    paneIndex: null,
     isActive: false,
     isVisible: false,
     changedFiles: 0,
@@ -100,6 +107,16 @@ class StubResizeObserver {
     )
     act(() => this.callback(entries, this as unknown as ResizeObserver))
   }
+}
+
+function bodyResizeObserver() {
+  const observer = StubResizeObserver.instances.find(instance =>
+    instance.observed.some(element =>
+      element.classList.contains('workspace__body')
+    )
+  )
+  assert.ok(observer !== undefined, 'Workspace observes the body')
+  return observer
 }
 
 function renderWorkspace(
@@ -273,7 +290,7 @@ describe('Workspace split zone', () => {
 
   it('the split zone is refused when the window has no room for another pane', () => {
     const { view, zones, splitTab } = renderWorkspace({ paneCount: 2 })
-    const [observer] = StubResizeObserver.instances
+    const observer = bodyResizeObserver()
     assert.ok(observer !== undefined)
     assert.ok(
       observer.observed.includes(
@@ -308,7 +325,7 @@ describe('Workspace split zone', () => {
   it('at three panes in a narrow window the zone gives the pane limit as the reason', () => {
     // Both reasons hold below 1920px with three panes; `panes` wins.
     const { zones } = renderWorkspace({ canSplit: false, paneCount: 3 })
-    const [observer] = StubResizeObserver.instances
+    const observer = bodyResizeObserver()
     observer.resize(1440)
     dragTab('docs')
 
@@ -323,7 +340,7 @@ describe('Workspace split zone', () => {
 
   it('Cmd+click on a tab splits only while the window has room for another pane', () => {
     const { splitTab, activateTab } = renderWorkspace({ paneCount: 2 })
-    const [observer] = StubResizeObserver.instances
+    const observer = bodyResizeObserver()
     const docs = () => screen.getAllByRole('tab')[2]
 
     // Not measured yet: the width never refuses.
@@ -531,7 +548,7 @@ describe('Workspace body width', () => {
       </Workspace>
     )
     const view = render(element(paneCount))
-    const [observer] = StubResizeObserver.instances
+    const observer = bodyResizeObserver()
     const widths = () => body.mock.calls.map(call => call.arguments[0])
     return { view, observer, widths, element }
   }

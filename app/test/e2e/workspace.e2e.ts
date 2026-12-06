@@ -611,10 +611,10 @@ test.describe.serial('Workspace: tabs and split panes', () => {
     expect(wide.branch).toContain('main')
     expect(wide.pushPull).toContain('Last fetched')
 
-    // repo-a in a split, then a window of about 1000 CSS px: two compact panes.
+    // repo-a in a split, then two panes at the 480 CSS px pane minimum.
     await tabFor(page, 'repo-a').click({ modifiers: ['Meta'] })
     await expect(page.locator('.workspace-pane')).toHaveCount(2)
-    const narrowWidth = await setWindowCssWidth(currentApp(), page, 1000)
+    const narrowWidth = await setWindowCssWidth(currentApp(), page, 960)
     log(`narrow window: ${narrowWidth} CSS px`)
     expect(narrowWidth).toBeGreaterThanOrEqual(960)
     expect(narrowWidth).toBeLessThan(1408)
@@ -626,13 +626,19 @@ test.describe.serial('Workspace: tabs and split panes', () => {
     await expect(paneFor(page, 'repo-e')).toHaveClass(ActivePane)
     const header = paneFor(page, 'repo-e').locator('.workspace-pane-header')
     await expect(header).toHaveClass(/workspace-pane-header--compact/)
-    await expect(header.locator('.push-pull-button > button')).toBeVisible()
+    await expect(header.locator('.push-pull-button > button')).toBeInViewport({
+      ratio: 0.95,
+    })
+    await expect(
+      header.locator('.branch-button button').first()
+    ).toBeInViewport({
+      ratio: 0.95,
+    })
 
     const narrow = await headerButtonNames(header)
     log(`header names at ${narrowWidth} CSS px: ${JSON.stringify(narrow)}`)
 
-    // Not asserted (the header's control sizing is Task 21's, DESIGN 4.2):
-    // how much of each button the header's overflow leaves on screen.
+    // Record the visible widths alongside the viewport assertions.
     const onScreen = await header.evaluate(element => {
       const box = element.getBoundingClientRect()
       const shown = (selector: string) => {

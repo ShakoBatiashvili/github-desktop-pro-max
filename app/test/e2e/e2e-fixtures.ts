@@ -24,7 +24,11 @@ import {
   type Page,
 } from '@playwright/test'
 import { _electron as electron } from 'playwright'
-import { ensureSmokeTestRepository, smokeRepoPath } from './test-helpers'
+import {
+  e2eProcessEnv,
+  ensureSmokeTestRepository,
+  smokeRepoPath,
+} from './test-helpers'
 import { getDistPath, getExecutableName } from '../../../script/dist-info'
 import { getProductName } from '../../package-info'
 
@@ -128,7 +132,7 @@ function getE2ELaunchOptions(userDataDir: string, cliOpen: string | undefined) {
 /** The environment of a launched app: a fake Git home and an empty import. */
 function getE2EEnv(): NodeJS.ProcessEnv {
   return {
-    ...process.env,
+    ...e2eProcessEnv,
     // After the spread, so that a PROMAX_IMPORT_SOURCE in the environment
     // that started the tests cannot point the app anywhere else.
     PROMAX_IMPORT_SOURCE: importSourceDir,

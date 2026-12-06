@@ -1069,6 +1069,14 @@ describe('AppStore workspace', () => {
     return saved
   }
 
+  it('exposes the workspace restore baseline to the renderer', async t => {
+    await restartAtStartup()
+    assert.strictEqual(appStore.getState().isWorkspaceRestored, false)
+    await h.addRepository(t, 'A')
+    appStore['restoreWorkspace'](appStore['repositories'])
+    assert.strictEqual(appStore.getState().isWorkspaceRestored, true)
+  })
+
   it('the workspace restores at startup and drops invalid entries', async t => {
     const a = await h.addRepository(t, 'A')
     const b = await h.addRepository(t, 'B')

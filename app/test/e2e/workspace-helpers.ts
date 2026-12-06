@@ -20,6 +20,7 @@ import {
   type Page,
 } from '@playwright/test'
 import { dismissMoveToApplicationsDialog } from './e2e-fixtures'
+import { e2eProcessEnv } from './test-helpers'
 
 /** The workspace spec's profile: not the shared fixture's directory. */
 export const WorkspaceUserDataDir = path.join(
@@ -37,30 +38,9 @@ const gitIdentity = [
   'commit.gpgsign=false',
 ]
 
-/**
- * Inherited variables that would point Git at another repository, index or
- * work tree, or give the helpers' commits another identity.
- */
-function isRepositoryOrIdentityVariable(name: string) {
-  return (
-    name === 'GIT_DIR' ||
-    name === 'GIT_WORK_TREE' ||
-    name === 'GIT_INDEX_FILE' ||
-    name.startsWith('GIT_AUTHOR_') ||
-    name.startsWith('GIT_COMMITTER_')
-  )
-}
-
-/**
- * Git without the user's global and system configuration, and without the
- * inherited variables above.
- */
+/** Git without the caller's repository environment or configuration. */
 const gitEnv: NodeJS.ProcessEnv = {
-  ...Object.fromEntries(
-    Object.entries(process.env).filter(
-      ([name]) => !isRepositoryOrIdentityVariable(name)
-    )
-  ),
+  ...e2eProcessEnv,
   GIT_CONFIG_GLOBAL: '/dev/null',
   GIT_CONFIG_NOSYSTEM: '1',
 }

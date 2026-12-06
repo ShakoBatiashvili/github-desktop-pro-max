@@ -149,13 +149,13 @@ value; reducers return it as is.
 
 | File | Role |
 | --- | --- |
-| `workspace.tsx` | `Workspace`: the tab strip plus the body; measures the body width once (ResizeObserver); the split drop zone at the right edge (`placement: 'end'`); calls `onTabDraggedOut` when a drag of this window's tab ends without a drop here; accepts a tab dragged in from another window as a no-op drop |
-| `workspace-tab-strip.tsx` | `WorkspaceTabStrip`, `TabDragMimeType = 'application/x-promax-workspace-tab'`; tabs, close button, drag reorder with slide or bar mode (reduced motion), roving focus, Alt+Left/Right moves a tab, Cmd+Enter splits |
-| `pane-area.tsx` | `PaneArea`: lays out the visible panes with `computePaneLayout`; previews a divider drag locally and writes the store once on release; reports a hidden active pane (`onActivePaneHidden`) |
-| `pane-divider.tsx` | `PaneDivider`: mouse drag and arrow keys (`KeyboardResizeStepPx = 16`), context menu |
+| `workspace.tsx` | `Workspace`: the tab strip plus the body; measures the body width once (ResizeObserver); the split drop zone and layout preview at the right edge (`placement: 'end'`); calls `onTabDraggedOut` when a drag of this window's tab ends without a drop here; accepts a tab dragged in from another window as a no-op drop |
+| `workspace-tab-strip.tsx` | `WorkspaceTabStrip`, `TabDragMimeType = 'application/x-promax-workspace-tab'`; tabs, close button, drag reorder with slide or bar mode (reduced motion), roving focus, keyboard close and reorder, overflow menu, wheel and drag scrolling |
+| `pane-area.tsx` | `PaneArea`: lays out the visible panes with `computePaneLayout`; previews a divider drag locally and writes the store once on release; announces width-hidden panes and reports a hidden active pane (`onActivePaneHidden`) |
+| `pane-divider.tsx` | `PaneDivider`: mouse drag, keyboard bounds and equalise, arrow keys (`KeyboardResizeStepPx = 16`), context menu |
 | `pane.tsx` | `Pane`: one column, header plus body; classes `workspace-pane`, `--active`, `--inactive`; focuses on mouse down |
-| `pane-header.tsx` | `PaneHeader`: title, branch, badge, live indicator, close; the active pane hosts the worktree, branch and push/pull controls |
-| `workspace-view.ts` | pure view models: `buildTabViews`, `shouldShowTabStrip(workspace, windowCount)`, `isMultiPane`, `paneRepositoryViewProps`, `bindPaneRepositoryActions` |
+| `pane-header.tsx` | `PaneHeader`: title, branch, badge, live indicator, hidden-pane menu and close; the active pane hosts the worktree, branch and push/pull controls |
+| `workspace-view.ts` | pure tab views, path and branch hints, accessible names and tooltip details: `buildTabViews`, `shouldShowTabStrip(workspace, windowCount)`, `isMultiPane`, `paneRepositoryViewProps`, `bindPaneRepositoryActions` |
 | `workspace-context-menu.ts` | pure native menus: `buildTabContextMenu` (Open in New Window, Move to New Window, Move to Window, Move Tab Left/Right, Close Tab), `buildDividerContextMenu`, `resizeForDividerMenu` |
 | `open-mode.ts` | `openModeFromClick` (Cmd+click = split), `canSplitNow`, `openRowInSplit` (re-checks the width at click time) |
 | `pane-activity.ts` | which pane an element is in: `isInsideInactivePane`, `getElementByIdInPane`, `queryInActivePane` (duplicate DOM ids across panes) |

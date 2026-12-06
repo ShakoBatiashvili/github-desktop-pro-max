@@ -217,7 +217,7 @@ describe('PaneHeader', () => {
     const glyph = header.querySelector('.workspace-pane-header__glyph')
     assert.ok(glyph !== null)
     assert.strictEqual(glyph.getAttribute('aria-hidden'), 'true')
-    assert.strictEqual(glyph.childElementCount, 0)
+    assert.ok(glyph.querySelector('svg') !== null)
 
     const badge = header.querySelector('.workspace-pane-header__badge')
     assert.ok(badge !== null)

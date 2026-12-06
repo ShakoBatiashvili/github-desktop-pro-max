@@ -25,9 +25,8 @@ once** on one Mac, next to the real, untouched GitHub Desktop.
 ## 2. Where the project stands
 
 Status is kept current in [`TASK-LOG.md`](TASK-LOG.md) (per task) and the table below (per phase). The
-completion percentage counts task units: **36 of 50 complete (72%)** in the plan's own numbering after Phase 3
-(about 39 of 53, 74%, if split tasks are counted separately). Task 21 and Phase 5 are the heaviest units, so the
-remaining effort is larger than the remaining share.
+completion percentage counts task units: **37 of 50 complete (74%)** after Task 21.
+The Phase 4 implementation is verified in isolated launches. The owner's visual review remains pending under R107.
 
 | Phase | What | State |
 | --- | --- | --- |
@@ -35,9 +34,9 @@ remaining effort is larger than the remaining share.
 | 1 Identity and isolation | own name, schemes, keychain, OAuth, icon, no update/telemetry, restricted importer, isolation tooling, coexistence checks | done; pushed; tag `promax-p1` |
 | 2 Workspace core | tabs, panes, dividers, live refresh, menus, popups, e2e 11 of 11 | done; pushed; tag `promax-p2` |
 | 3 Multiple windows | window lifecycle and restore, shared repository list and accounts, routing, tab moves, menu moves, drag-out, e2e (11 of 11, plus the Phase 2 and stock specs still green) | done (Tasks 19a to 19k, all reviewed); tag `promax-p3`; real cross-window dragging needs the owner's manual check |
-| 4 Design pass | Task 20 (design study) done; **Task 21 (implement and capture) not started** | owner visual review pending |
+| 4 Design pass | Task 20 design and Task 21 implementation and [captures](screenshots/) complete | owner visual review pending |
 | 5 Hardening and install | tasks 22a to 25c, 23a to 23c | not started |
-| Website | GitHub Pages demo site live; S3 (real screenshots) not started | live |
+| Website | GitHub Pages demo site live; S3 waits for Task 23 | live |
 
 Live demo site: <https://shakobatiashvili.github.io/github-desktop-pro-max/> (orphan `gh-pages` branch, kept in a
 separate git worktree next to the repository, `../github-desktop-pro-max-site`; plain HTML, CSS and JS).
@@ -190,13 +189,10 @@ saved workspace key; fix sketch: strip `keep=` from the hash after the first app
 wave (25b); the drag-out limits (Escape outside every window still moves the tab; no `canMoveTab` pre-check) are
 for the final review's triage.
 
-**Phase 4, Task 21: implement `design/DESIGN.md` and capture screenshots.** Includes the known defect that
-compact pane headers (480 to 704 px panes) clip the push/pull button to 0 px (its e2e must assert a nonzero visible
-width with `toBeInViewport`), the divider restyle, the split ghost, Home/End/Delete keys on tabs, drag
-auto-scroll, ARIA attributes. The **owner reviews the design visually**; do not declare Phase 4 accepted yourself.
-Ruling R107 (`RULINGS.md`): that review does not block Phase 5. Mark it pending in `PROGRESS.md`, tell the owner once
-where `docs/pro-max/screenshots/` is, do not cut tag `promax-p4` without the owner's word, and fold any design
-changes the owner asks for into the fix wave (25b).
+**Phase 4, Task 21 is implemented and verified.** See the [36 light and dark screenshots](screenshots/)
+and the measurements in [PROGRESS.md](PROGRESS.md). Ruling R107 allows Phase 5 to proceed while the
+owner reviews the screenshots. The Phase 4 tag awaits the owner's word. Owner design feedback
+goes into the Phase 5 fix wave (25b).
 
 **Phase 5 (controller-heavy), in this execution order:**
 

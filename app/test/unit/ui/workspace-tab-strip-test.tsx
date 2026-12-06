@@ -27,6 +27,13 @@ function tabView(
     tabId,
     repositoryId: Number(tabId.replace(/\D/g, '')),
     title,
+    name: title,
+    path: '/fixtures',
+    branchName: null,
+    defaultBranchName: null,
+    disambiguation: null,
+    paneId: null,
+    paneIndex: null,
     isActive: false,
     isVisible: false,
     changedFiles: 0,
@@ -131,6 +138,32 @@ function dispatchDrag(
 
 describe('WorkspaceTabStrip', () => {
   afterEach(() => resetTestTimers())
+
+  it('does not animate restored tabs and keeps a later tab entering for 160 ms', () => {
+    enableTestTimers(['setTimeout'])
+    const { view, ...callbacks } = renderStrip({
+      isWorkspaceRestored: false,
+      tabs: [],
+    })
+    const withTabs = (tabs: ReadonlyArray<IWorkspaceTabView>) => (
+      <WorkspaceTabStrip
+        tabs={tabs}
+        canSplit={true}
+        isWorkspaceRestored={true}
+        {...callbacks}
+      />
+    )
+    view.rerender(withTabs(views.slice(0, 2)))
+    const entering = () => countOf(view.container, '.workspace-tab--entering')
+    assert.strictEqual(entering(), 0)
+    view.rerender(withTabs(views))
+    assert.strictEqual(entering(), 1)
+    view.rerender(withTabs([...views]))
+    advanceTimersBy(159)
+    assert.strictEqual(entering(), 1)
+    advanceTimersBy(1)
+    assert.strictEqual(entering(), 0)
+  })
 
   it('renders one tab per view with role tab and aria-selected on the active one', () => {
     const { view } = renderStrip()
@@ -304,6 +337,20 @@ describe('WorkspaceTabStrip', () => {
     )
 
     assert.deepStrictEqual(badgeTexts(), ['5', null, '12'])
+  })
+
+  it('Home and End move focus and either Delete key closes immediately', () => {
+    const { onClose, onActivate } = renderStrip()
+    const tabs = screen.getAllByRole('tab')
+    tabs[1].focus()
+    fireEvent.keyDown(tabs[1], { key: 'Home' })
+    assert.strictEqual(focusedIndex(tabs), 0)
+    fireEvent.keyDown(tabs[0], { key: 'End' })
+    assert.strictEqual(focusedIndex(tabs), 2)
+    fireEvent.keyDown(tabs[2], { key: 'Delete' })
+    fireEvent.keyDown(tabs[2], { key: 'Backspace' })
+    assert.deepStrictEqual(callArgs(onClose), ['t3', 't3'])
+    assert.strictEqual(onActivate.mock.callCount(), 0)
   })
 
   it('arrow keys move focus between tabs and Enter activates', () => {

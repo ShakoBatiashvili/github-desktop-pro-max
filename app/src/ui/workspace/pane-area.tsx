@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { AriaLiveContainer } from '../accessibility/aria-live-container'
 
 import {
   MinPaneWidth,
@@ -10,6 +11,7 @@ import {
   PaneId,
 } from '../../lib/workspace/workspace-state'
 import { PaneDivider } from './pane-divider'
+import { resizeForDividerMenu } from './workspace-context-menu'
 import {
   dividerOffsetsPx,
   pixelsToFractions,
@@ -18,6 +20,10 @@ import {
 
 interface IPaneAreaProps {
   readonly workspace: IWorkspaceState
+  readonly paneTitle?: (pane: IWorkspacePane) => string
+  readonly isWorkspaceRestored?: boolean
+  readonly initialEnteringPanes?: ReadonlyArray<PaneId>
+  readonly onResizing?: (resizing: boolean) => void
 
   /**
    * The width of the pane area, in pixels: the width `Workspace` measured.
@@ -31,7 +37,9 @@ interface IPaneAreaProps {
   readonly renderPane: (
     pane: IWorkspacePane,
     widthPx: number,
-    isActive: boolean
+    isActive: boolean,
+    visibleCount: number,
+    isEntering: boolean
   ) => React.ReactNode
 
   /** The pane widths changed: fractions for every pane, hidden ones included. */
@@ -63,6 +71,9 @@ interface IPanePreview {
 
 interface IPaneAreaState {
   readonly preview: IPanePreview | null
+  readonly seenPanes: ReadonlyArray<IWorkspacePane> | null
+  readonly entering: ReadonlySet<PaneId>
+  readonly announcement: string | null
 }
 
 /** Where a divider drag started. */
@@ -82,21 +93,54 @@ interface IDragStart {
  * the store has them, so the panes do not jump back for a frame.
  */
 export class PaneArea extends React.Component<IPaneAreaProps, IPaneAreaState> {
+  public static getDerivedStateFromProps(
+    props: IPaneAreaProps,
+    state: IPaneAreaState
+  ): Partial<IPaneAreaState> | null {
+    const { panes } = props.workspace
+    if (!props.isWorkspaceRestored || state.seenPanes === panes) {
+      return null
+    }
+    const entering = new Set(state.entering)
+    if (state.seenPanes !== null) {
+      const known = new Set(state.seenPanes.map(pane => pane.id))
+      for (const pane of panes) {
+        if (!known.has(pane.id)) {
+          entering.add(pane.id)
+        }
+      }
+    }
+    return { seenPanes: panes, entering }
+  }
+
   private dragStart: IDragStart | null = null
+  private readonly enterTimers = new Map<
+    PaneId,
+    ReturnType<typeof setTimeout>
+  >()
+  private announceTimer: ReturnType<typeof setTimeout> | null = null
+  private announcedVisibleCount = 0
 
   /** The hidden active pane last reported, so that it is reported once. */
   private reportedHiddenPane: string | null = null
 
   public constructor(props: IPaneAreaProps) {
     super(props)
-    this.state = { preview: null }
+    this.state = {
+      preview: null,
+      seenPanes: null,
+      entering: new Set(props.initialEnteringPanes),
+      announcement: null,
+    }
   }
 
   public componentDidMount() {
+    this.announcedVisibleCount = this.layout.visibleCount
     this.reportHiddenActivePane()
+    this.startEnterTimers()
   }
 
-  public componentDidUpdate() {
+  public componentDidUpdate(prevProps: IPaneAreaProps) {
     const { preview } = this.state
     if (
       preview !== null &&
@@ -107,6 +151,72 @@ export class PaneArea extends React.Component<IPaneAreaProps, IPaneAreaState> {
     }
 
     this.reportHiddenActivePane()
+    this.announceVisiblePanes(prevProps)
+    this.startEnterTimers()
+  }
+
+  private startEnterTimers() {
+    for (const id of this.state.entering) {
+      if (!this.enterTimers.has(id)) {
+        this.enterTimers.set(
+          id,
+          setTimeout(() => {
+            this.enterTimers.delete(id)
+            this.setState(({ entering }) => ({
+              entering: new Set([...entering].filter(paneId => paneId !== id)),
+            }))
+          }, 200)
+        )
+      }
+    }
+  }
+
+  public componentWillUnmount() {
+    if (this.announceTimer !== null) {
+      clearTimeout(this.announceTimer)
+    }
+    for (const timer of this.enterTimers.values()) {
+      clearTimeout(timer)
+    }
+  }
+
+  private announceVisiblePanes(prevProps: IPaneAreaProps) {
+    const { workspace, containerWidth, paneTitle } = this.props
+    const panesChanged =
+      prevProps.workspace.panes.length !== workspace.panes.length
+    if (prevProps.containerWidth === containerWidth && !panesChanged) {
+      return
+    }
+    if (this.announceTimer !== null) {
+      clearTimeout(this.announceTimer)
+      this.announceTimer = null
+    }
+    const { visibleCount } = this.layout
+    const previous = this.announcedVisibleCount
+    if (
+      panesChanged ||
+      prevProps.containerWidth === null ||
+      paneTitle === undefined
+    ) {
+      this.announcedVisibleCount = visibleCount
+    } else if (previous !== visibleCount) {
+      this.announceTimer = setTimeout(() => {
+        this.announceTimer = null
+        this.announcedVisibleCount = visibleCount
+        const suffix =
+          visibleCount < previous
+            ? ' pane hidden, the window is too narrow'
+            : ' pane shown'
+        const announcement = workspace.panes
+          .slice(
+            Math.min(previous, visibleCount),
+            Math.max(previous, visibleCount)
+          )
+          .map(pane => paneTitle(pane) + suffix)
+          .join('. ')
+        this.setState({ announcement })
+      }, 1000)
+    }
   }
 
   /** The fractions on screen: the preview's while it is current. */
@@ -154,6 +264,7 @@ export class PaneArea extends React.Component<IPaneAreaProps, IPaneAreaState> {
 
   private onDrag = (index: number, deltaPx: number) => {
     if (this.dragStart === null || this.dragStart.index !== index) {
+      this.props.onResizing?.(true)
       this.dragStart = {
         index,
         widthsPx: this.layout.widthsPx,
@@ -181,6 +292,8 @@ export class PaneArea extends React.Component<IPaneAreaProps, IPaneAreaState> {
     }
 
     this.dragStart = null
+    this.props.onResizing?.(false)
+    this.forceUpdate()
     const { preview } = this.state
     if (
       preview !== null &&
@@ -193,7 +306,15 @@ export class PaneArea extends React.Component<IPaneAreaProps, IPaneAreaState> {
 
   private onKeyboardResize = (index: number, deltaPx: number) => {
     const { widthsPx } = this.layout
-    const resized = resizeAtDivider(widthsPx, index, deltaPx, MinPaneWidth)
+    this.commitWidths(resizeAtDivider(widthsPx, index, deltaPx, MinPaneWidth))
+  }
+
+  private onEqualize = () => {
+    this.commitWidths(resizeForDividerMenu(this.layout.widthsPx, 0, 'equal'))
+  }
+
+  private commitWidths(resized: ReadonlyArray<number>) {
+    const { widthsPx } = this.layout
     if (resized.every((width, i) => width === widthsPx[i])) {
       return
     }
@@ -222,7 +343,13 @@ export class PaneArea extends React.Component<IPaneAreaProps, IPaneAreaState> {
       const pane = panes[i]
       children.push(
         <React.Fragment key={pane.id}>
-          {this.props.renderPane(pane, widthsPx[i], pane.id === activePaneId)}
+          {this.props.renderPane(
+            pane,
+            widthsPx[i],
+            pane.id === activePaneId,
+            visibleCount,
+            this.state.entering.has(pane.id)
+          )}
         </React.Fragment>
       )
 
@@ -235,6 +362,12 @@ export class PaneArea extends React.Component<IPaneAreaProps, IPaneAreaState> {
             index={i}
             offsetPx={offsets[i]}
             leftFraction={left + right > 0 ? left / (left + right) : 0.5}
+            combinedWidth={left + right}
+            leftPaneId={pane.id}
+            leftTitle={this.props.paneTitle?.(pane)}
+            rightTitle={this.props.paneTitle?.(panes[i + 1])}
+            isDragging={this.dragStart?.index === i}
+            onEqualize={this.onEqualize}
             onDrag={this.onDrag}
             onDragEnd={this.onDragEnd}
             onKeyboardResize={this.onKeyboardResize}
@@ -244,6 +377,11 @@ export class PaneArea extends React.Component<IPaneAreaProps, IPaneAreaState> {
       }
     }
 
-    return <div className="workspace-pane-area">{children}</div>
+    return (
+      <>
+        <div className="workspace-pane-area">{children}</div>
+        <AriaLiveContainer message={this.state.announcement} />
+      </>
+    )
   }
 }

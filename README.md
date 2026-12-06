@@ -25,8 +25,8 @@ panes, live refresh) and multiple windows. They have run only as unpackaged, iso
 (Playwright, a temporary profile each time) next to a running GitHub Desktop; the coexistence
 checks passed, except the fingerprint of GitHub Desktop's profile, which was skipped because it was
 running. The measured results, and what was not verified, are in
-[`docs/pro-max/PROGRESS.md`](docs/pro-max/PROGRESS.md). The design pass (Phase 4) and hardening,
-installation and the final review (Phase 5) are **not done**. The packaged app has never been
+[`docs/pro-max/PROGRESS.md`](docs/pro-max/PROGRESS.md). The workspace design is implemented and [screenshots are available](docs/pro-max/screenshots/) for visual review.
+Hardening, installation and final review are Phase 5 work. The packaged app has never been
 launched, installed or signed in to GitHub.
 
 The detailed, always-current record is in `docs/pro-max/`: [`HANDOVER.md`](docs/pro-max/HANDOVER.md)
@@ -40,7 +40,7 @@ The detailed, always-current record is in `docs/pro-max/`: [`HANDOVER.md`](docs/
 | 1. Identity and isolation | Own name, bundle ID, URL schemes, keychain names, OAuth App, original icon, no auto-update or telemetry, restricted repository import, macOS only | Done; first build and isolated unpackaged launches checked (Task 11): GitHub Desktop's URL scheme registrations and keychain items unchanged, no request to its update host. GitHub Desktop's profile fingerprint was skipped (it was running) |
 | 2. Workspace | Tabs, one to three split panes, live refresh of visible repositories, background badges | Done; end-to-end 11 of 11 in isolated launches (`promax-p2`) |
 | 3. Multi-window | A repository open in several windows, session restore, shared repository list and accounts, moving tabs between windows (context menu, Window menu, drag out) | Done; end-to-end 11 of 11 in isolated launches. Real cross-window dragging is best-effort and needs the owner's manual check |
-| 4. Design pass | Visual design of the new surfaces (tab bar, pane header), checked against reference apps | Design study done; implementation (Task 21) not started; needs the owner's visual review |
+| 4. Design pass | Visual design of the new surfaces (tab bar, pane header), checked against reference apps | Implemented and captured in both themes. Owner visual review pending. |
 | 5. Verification and install | Hardening end-to-end tests, performance checks, final review, ad-hoc signed install in `/Applications` next to GitHub Desktop | Not started |
 
 ### What Pro Max adds

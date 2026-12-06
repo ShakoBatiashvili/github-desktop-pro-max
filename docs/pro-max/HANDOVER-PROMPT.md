@@ -26,8 +26,8 @@ once on a Mac (Apple Silicon only). It must coexist with the owner's real GitHub
  1. docs/pro-max/HANDOVER.md     MASTER FILE. 13 sections: state (2), owner decisions (3), safety rules (4), resume
                                  commands (5), method (6), document map (7), code map (8), WHAT IS LEFT (9), phase gate
                                  and push protocol (10), owner-only items (11), traps (12), when to ask (13).
- 2. docs/pro-max/TASK-LOG.md     One row per task: status, commits, review outcome. 36 of 50 units complete.
- 3. docs/pro-max/RULINGS.md      "Standing rules" (S1-S23) first, then every ruling by phase (R1-R107). Binding.
+ 2. docs/pro-max/TASK-LOG.md     One row per task: status, commits, review outcome. 37 of 50 units complete.
+ 3. docs/pro-max/RULINGS.md      "Standing rules" (S1-S23) first, then every ruling by phase (R1-R108). Binding.
  4. docs/pro-max/DEFERRED.md     Open minor findings, limits, unverified items (about 208 open). Read the rows tagged
                                  for the task you start; triage the rest only in Task 25a.
  5. docs/pro-max/ARCHITECTURE.md Code map of everything Pro Max added: files, IPC channels, test layout.
@@ -49,26 +49,20 @@ app/test/e2e/README.md, script/pro-max/README.md.
   (multiple windows, Tasks 19a-19k) passed its gate: both tsc configs, lint, preflight (0 hits), unit tests 5242 run /
   5240 pass / 0 fail / 2 skipped (pre-existing), and real isolated launches: windows.e2e 11/11, workspace.e2e 11/11,
   app-launch.e2e 3/3.
-- 36 of the plan's 50 task units are done (72%). The remaining 14 are the heaviest: the design implementation and all
-  of Phase 5, so the remaining effort is larger than 28%.
+- 37 of the plan's 50 task units are done (74%). Task 21 is implemented and verified. The 36 light and dark
+  screenshots are in docs/pro-max/screenshots/. Owner visual review and tag promax-p4 remain pending under R107.
 - Known open issue to fix in Task 25b: dev-only defect 19k-c1 (reloading the launch window re-applies its `keep=` list
   and deletes another open window's saved workspace key; fix: strip `keep=` from the hash after the first apply).
-- Known open issue for Task 21: in compact pane headers (480-704 px panes) the push/pull button is clipped to 0 px.
-  Its e2e must assert real visibility with `toBeInViewport` (`toBeVisible()` passes at 0 px).
+- The 480 px compact header shows the worktree, branch and push/pull buttons with their full accessible names.
+  Workspace e2e uses toBeInViewport for branch and push/pull.
 - NOT verified by any run yet: live GitHub sign-in; a packaged-app launch (user agent, Dock icon, dark/tinted icons,
   real app.relaunch()); the import from the real GitHub Desktop folder; real cross-window tab dragging (cannot be
   automated); the app's own background network traffic; check (f) of the coexistence script. Never claim these.
 
 # 3. NEXT, IN THIS ORDER (details: HANDOVER.md section 9; full text: TASKS.md)
 
- A. Task 21 (Phase 4): implement docs/pro-max/design/DESIGN.md in _workspace.scss and the workspace components, plus
-    the contract changes listed under "Task 21" in TASKS.md (theme-switch guard, isWorkspaceRestored, the 16a/18
-    deferred items: divider ARIA, compact header, divider restyle, split ghost, Home/End/Delete on tabs, drag
-    auto-scroll, focus restore after a context-menu move, e2e GIT_DIR cleanup). Capture light and dark screenshots into
-    docs/pro-max/screenshots/ (Playwright, isolated launches only). Mark "owner review pending" in PROGRESS.md.
-    Ruling R107: the owner's visual review does NOT block Phase 5. Tell the owner once, in one short message, where the
-    screenshots are, then continue. Do not cut tag promax-p4 without the owner's word. Design changes the owner asks
-    for go into the fix wave 25b.
+ A. Task 21 (Phase 4) is complete. Under R107 the owner review can proceed alongside Phase 5. Do not cut
+    promax-p4 without the owner's word. Design feedback goes into the fix wave 25b.
  B. Phase 5, in exactly this order: 22a entry check + push-protection bypass repo; 22b acceptance matrix + hardening
     e2e; 22c large repositories + polling fallback; 22d idle cost with ten repositories (hard limits); 23a pre-install
     hardening (URL-scheme gate, install script); 24a sync dry run; 24b SYNC.md + README "How to use"; 25a FINAL REVIEW
@@ -148,6 +142,6 @@ when blocked.
  1. Run the commands in HANDOVER.md section 5: clean tree, `git log --oneline -15`, node version, `npm ci`, both tsc
     configs, lint, unit tests, preflight. All green is the expected baseline.
  2. Reconcile TASK-LOG.md with `git log --oneline` before trusting either one. Tag promax-p3 is on 11648f532.
- 3. Read docs/pro-max/design/DESIGN.md and the "Task 21" section of TASKS.md, then start Task 21 (section 3 A).
+ 3. Resume with the first incomplete task in section 3. R108 records the Phase 5 entry rule while p4 awaits approval.
  4. Keep every status document current as you go, so the next handover costs nothing.
 ````

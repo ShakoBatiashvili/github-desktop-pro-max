@@ -14,6 +14,17 @@ export const smokeRepoFileName = 'smoke-change.txt'
 export const smokeRepoFileContents =
   'This file should appear in the changes list.'
 
+/** Start e2e Git processes without caller Git paths, config or identity. */
+export const e2eProcessEnv = Object.fromEntries(
+  Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))
+)
+
+const smokeGitEnv = {
+  ...e2eProcessEnv,
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_CONFIG_NOSYSTEM: '1',
+}
+
 export function ensureSmokeTestRepository() {
   fs.rmSync(smokeRepoPath, { recursive: true, force: true })
   fs.mkdirSync(smokeRepoPath, { recursive: true })
@@ -39,6 +50,7 @@ export function ensureSmokeTestRepository() {
 function runGit(args: ReadonlyArray<string>, cwd: string) {
   execFileSync('git', [...args], {
     cwd,
+    env: smokeGitEnv,
     stdio: 'ignore',
   })
 }
@@ -46,6 +58,7 @@ function runGit(args: ReadonlyArray<string>, cwd: string) {
 function readGitOutput(args: ReadonlyArray<string>, cwd: string) {
   return execFileSync('git', [...args], {
     cwd,
+    env: smokeGitEnv,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],
   }).trim()

@@ -37,3 +37,17 @@ There is no spec for several windows yet: `windows.e2e.ts` is planned in Task 19
 
 [`docs/pro-max/ARCHITECTURE.md`](../../../docs/pro-max/ARCHITECTURE.md) (section 8),
 [`docs/pro-max/HANDOVER.md`](../../../docs/pro-max/HANDOVER.md).
+
+## Workspace design captures
+
+Build the unpackaged app through preflight, then capture the two themes through
+the isolation wrapper. The capture spec uses temporary repositories, including
+a clone held in progress by a loopback fixture.
+
+```sh
+npm run test:e2e:build:unpackaged
+PROMAX_CAPTURE_WORKSPACE=1 script/pro-max/run-isolated.sh \
+  npm run test:e2e:run:unpackaged -- app/test/e2e/workspace-design.e2e.ts
+```
+
+The 36 PNGs go to `docs/pro-max/screenshots/`.

@@ -130,6 +130,8 @@ export interface IAppState {
 
   /** The tabs and split panes of this window. */
   readonly workspace: IWorkspaceState
+  /** Whether the initial workspace has been restored. */
+  readonly isWorkspaceRestored: boolean
 
   /** Per pane, what it shows; built like selectedState. The active pane's entry equals selectedState. */
   readonly workspacePaneSelections: ReadonlyMap<

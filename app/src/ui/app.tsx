@@ -365,6 +365,8 @@ export class App extends React.Component<IAppProps, IAppState> {
    */
   private lastSentWorkspaceSummary: IWindowWorkspaceSummary | null = null
 
+  private lastRenderedWorkspace: IAppState['workspace'] | null = null
+
   private repositoryViewRef = React.createRef<RepositoryView>()
 
   /** The callbacks of each pane's view, bound to its repository (stable per repository). */
@@ -395,6 +397,10 @@ export class App extends React.Component<IAppProps, IAppState> {
   private getOnPopupDismissedFn = memoizeOne((popupId: number) => {
     return () => this.onPopupDismissed(popupId)
   })
+
+  // AppStore creates a fresh repositories array on each emission. Reuse the
+  // view across panes in that emission while the repository status map mutates.
+  private readonly buildWorkspaceTabViews = memoizeOne(buildTabViews)
 
   private getLocalRepositories = memoizeOne(
     (repositories: ReadonlyArray<Repository | CloningRepository>) =>
@@ -1314,6 +1320,7 @@ export class App extends React.Component<IAppProps, IAppState> {
   }
 
   public componentDidMount() {
+    this.rememberRenderedWorkspace()
     document.ondragover = e => {
       // A workspace tab drag is the strip's and the split zone's: they accept
       // it where it can land. Accepting it everywhere here would let it drop
@@ -1381,6 +1388,7 @@ export class App extends React.Component<IAppProps, IAppState> {
     }
 
     this.updateWorkspaceSummary()
+    this.rememberRenderedWorkspace()
 
     // A header foldout opened for the previous pane closes when another pane
     // takes the focus: it belongs to that pane's repository.
@@ -4679,6 +4687,12 @@ export class App extends React.Component<IAppProps, IAppState> {
     )
   }
 
+  private rememberRenderedWorkspace() {
+    this.lastRenderedWorkspace = this.state.isWorkspaceRestored
+      ? this.state.workspace
+      : null
+  }
+
   private renderRepository() {
     const { accounts } = this.state
 
@@ -4712,6 +4726,20 @@ export class App extends React.Component<IAppProps, IAppState> {
         showTabStrip={shouldShowTabStrip(workspace, windowCount)}
         canSplit={workspace.panes.length < MaxPanes}
         paneCount={workspace.panes.length}
+        paneWidths={workspace.paneWidths}
+        initialEnteringTabs={
+          this.lastRenderedWorkspace === null
+            ? undefined
+            : workspace.tabs
+                .filter(
+                  tab =>
+                    !this.lastRenderedWorkspace?.tabs.some(
+                      previous => previous.id === tab.id
+                    )
+                )
+                .map(tab => tab.id)
+        }
+        isWorkspaceRestored={this.state.isWorkspaceRestored}
         dispatcher={this.props.dispatcher}
         onTabContextMenu={this.onTabContextMenu}
         onCloseTab={this.onCloseTab}
@@ -4725,11 +4753,29 @@ export class App extends React.Component<IAppProps, IAppState> {
   }
 
   /** The panes at the width Workspace measured, or the one repository view. */
-  private renderWorkspaceBody = (containerWidth: number | null) =>
+  private renderWorkspaceBody = (
+    containerWidth: number | null,
+    onResizing: (resizing: boolean) => void
+  ) =>
     isMultiPane(this.state.workspace) ? (
       <PaneArea
         workspace={this.state.workspace}
         containerWidth={containerWidth}
+        paneTitle={this.getPaneTitle}
+        onResizing={onResizing}
+        initialEnteringPanes={
+          this.lastRenderedWorkspace === null
+            ? undefined
+            : this.state.workspace.panes
+                .filter(
+                  pane =>
+                    !this.lastRenderedWorkspace?.panes.some(
+                      previous => previous.id === pane.id
+                    )
+                )
+                .map(pane => pane.id)
+        }
+        isWorkspaceRestored={this.state.isWorkspaceRestored}
         renderPane={this.renderPane}
         onResize={this.onResizePanes}
         onActivePaneHidden={this.onActivePaneHidden}
@@ -4741,7 +4787,7 @@ export class App extends React.Component<IAppProps, IAppState> {
 
   private getWorkspaceTabViews() {
     const state = this.state
-    return buildTabViews(
+    return this.buildWorkspaceTabViews(
       state.workspace,
       state.repositories,
       state.localRepositoryStateLookup,
@@ -4752,12 +4798,23 @@ export class App extends React.Component<IAppProps, IAppState> {
   private renderPane = (
     pane: IWorkspacePane,
     widthPx: number,
-    isActive: boolean
+    isActive: boolean,
+    visibleCount: number,
+    isEntering: boolean
   ) => {
     const { workspace, localRepositoryStateLookup } = this.state
-    const view = this.getWorkspaceTabViews().find(v => v.tabId === pane.tabId)
+    const views = this.getWorkspaceTabViews()
+    const view = views.find(v => v.tabId === pane.tabId)
     const selection = this.state.workspacePaneSelections.get(pane.id) ?? null
     const title = view?.title ?? selection?.repository.name ?? ''
+    const paneIndex = workspace.panes.indexOf(pane) + 1
+    const hiddenPanes =
+      paneIndex === visibleCount
+        ? workspace.panes.slice(visibleCount).map(hidden => ({
+            id: hidden.id,
+            title: views.find(tab => tab.tabId === hidden.tabId)?.title ?? '',
+          }))
+        : []
     const local =
       view === undefined
         ? undefined
@@ -4775,7 +4832,11 @@ export class App extends React.Component<IAppProps, IAppState> {
       <Pane
         key={pane.id}
         paneId={pane.id}
-        repositoryName={title}
+        repositoryName={view?.name ?? selection?.repository.name ?? ''}
+        title={title}
+        paneIndex={paneIndex}
+        paneCount={workspace.panes.length}
+        isEntering={isEntering}
         isActive={isActive}
         widthPx={widthPx}
         onFocus={this.onPaneFocus}
@@ -4783,6 +4844,8 @@ export class App extends React.Component<IAppProps, IAppState> {
           <PaneHeader
             paneId={pane.id}
             title={title}
+            repository={view?.repository}
+            hiddenPanes={hiddenPanes}
             branchName={local?.branchName ?? null}
             ahead={view?.ahead ?? 0}
             behind={view?.behind ?? 0}
@@ -4803,6 +4866,10 @@ export class App extends React.Component<IAppProps, IAppState> {
       </Pane>
     )
   }
+
+  private getPaneTitle = (pane: IWorkspacePane) =>
+    this.getWorkspaceTabViews().find(view => view.tabId === pane.tabId)
+      ?.title ?? ''
 
   private onPaneFocus = (paneId: PaneId) => {
     if (this.state.workspace.activePaneId !== paneId) {
@@ -4912,8 +4979,8 @@ export class App extends React.Component<IAppProps, IAppState> {
             this.moveTab(tabId, { kind: 'new-window', at: null }),
           moveToWindow: windowId =>
             this.moveTab(tabId, { kind: 'window', windowId }),
-          moveLeft: () => dispatcher.reorderTab(tabId, index - 1),
-          moveRight: () => dispatcher.reorderTab(tabId, index + 1),
+          moveLeft: () => this.reorderTabFromMenu(tabId, index - 1),
+          moveRight: () => this.reorderTabFromMenu(tabId, index + 1),
           // The strip's close button closes the window when this is the only
           // tab; the menu item is disabled then.
           close: () => dispatcher.closeTab(tabId),
@@ -4924,6 +4991,17 @@ export class App extends React.Component<IAppProps, IAppState> {
     } finally {
       this.isTabMenuOpen = false
     }
+  }
+
+  private reorderTabFromMenu(tabId: TabId, index: number) {
+    this.props.dispatcher
+      .reorderTab(tabId, index)
+      .then(() => {
+        requestAnimationFrame(() => {
+          document.getElementById('workspace-tab-' + tabId)?.focus()
+        })
+      })
+      .catch(e => log.error('Could not reorder the tab', e))
   }
 
   /**
