@@ -26,7 +26,7 @@ once on a Mac (Apple Silicon only). It must coexist with the owner's real GitHub
  1. docs/pro-max/HANDOVER.md     MASTER FILE. 13 sections: state (2), owner decisions (3), safety rules (4), resume
                                  commands (5), method (6), document map (7), code map (8), WHAT IS LEFT (9), phase gate
                                  and push protocol (10), owner-only items (11), traps (12), when to ask (13).
- 2. docs/pro-max/TASK-LOG.md     One row per task: status, commits, review outcome. 38 of 50 units complete.
+ 2. docs/pro-max/TASK-LOG.md     One row per task: status, commits, review outcome. 39 of 50 units complete.
  3. docs/pro-max/RULINGS.md      "Standing rules" (S1-S23) first, then every ruling by phase (R1-R108). Binding.
  4. docs/pro-max/DEFERRED.md     Open minor findings, limits, unverified items (about 208 open). Read the rows tagged
                                  for the task you start; triage the rest only in Task 25a.
@@ -49,8 +49,11 @@ app/test/e2e/README.md, script/pro-max/README.md.
   (multiple windows, Tasks 19a-19k) passed its gate: both tsc configs, lint, preflight (0 hits), unit tests 5242 run /
   5240 pass / 0 fail / 2 skipped (pre-existing), and real isolated launches: windows.e2e 11/11, workspace.e2e 11/11,
   app-launch.e2e 3/3.
-- 38 of the plan's 50 task units are done (76%). Task 21 is implemented and verified. The 36 light and dark
+- 39 of the plan's 50 task units are done (78%). Task 21 is implemented and verified. The 36 light and dark
   screenshots are in docs/pro-max/screenshots/. Owner visual review and tag promax-p4 remain pending under R107.
+- Task 22b is complete. Adding a repository through a symlink reuses the existing tab. All five hardening
+  scenarios and the full isolated suite passed (30 passed, two opt-in capture tests skipped). Unit tests passed
+  5,252 of 5,254 with two existing skips. PROGRESS.md contains the acceptance matrix and regression evidence.
 - Known open issue to fix in Task 25b: dev-only defect 19k-c1 (reloading the launch window re-applies its `keep=` list
   and deletes another open window's saved workspace key; fix: strip `keep=` from the hash after the first apply).
 - The 480 px compact header shows the worktree, branch and push/pull buttons with their full accessible names.
@@ -63,8 +66,8 @@ app/test/e2e/README.md, script/pro-max/README.md.
 
  A. Task 21 (Phase 4) is complete. Under R107 the owner review can proceed alongside Phase 5. Do not cut
     promax-p4 without the owner's word. Design feedback goes into the fix wave 25b.
- B. Phase 5 starts from the verified 22a entry check and failed-push repository fix. Next: 22b acceptance matrix + hardening
-    e2e; 22c large repositories + polling fallback; 22d idle cost with ten repositories (hard limits); 23a pre-install
+ B. Phase 5 Tasks 22a and 22b are verified. Next: 22c large repositories + polling fallback;
+    22d idle cost with ten repositories (hard limits); 23a pre-install
     hardening (URL-scheme gate, install script); 24a sync dry run; 24b SYNC.md + README "How to use"; 25a FINAL REVIEW
     (two parallel read-only reviewers on the most capable model: whole branch + triage of ALL deferred minors; and a
     security review covering account adoption across windows (Task 19e), keychain names, the restricted importer, the

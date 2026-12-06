@@ -386,3 +386,52 @@ action, even when workspace focus changes. The five regression tests use
 synthetic errors and mocked account lookup. Type checks, source lint and
 preflight passed. Unit tests ran 5253 cases with 5251 passing and two
 pre-existing skips.
+
+## Phase 5 acceptance matrix
+
+The full unpackaged suite ran in isolation on 2026-12-06. The hardening
+scenarios use a separate temporary profile.
+
+| Criterion | Test | Mode | Result |
+| --- | --- | --- | --- |
+| Three panes show terminal edits in the corresponding repository within about 1.5 s | workspace.e2e.ts › opens three repositories in three panes; shows terminal edits in the right pane within 1.5 s | Isolated Electron | Passed in Task 21. |
+| A commit in pane B leaves A and C untouched | workspace.e2e.ts › a commit in pane B leaves A and C untouched | Isolated Electron | Passed in Task 21. |
+| A background badge updates within about 70 s | workspace.e2e.ts › a background tab badge updates within 70 s | Isolated Electron | Passed in Task 21. |
+| Quitting and relaunching preserves tabs, panes and widths | workspace.e2e.ts › relaunch restores tabs, panes and widths | Isolated Electron | Passed in Task 21. |
+| One repository can appear in separate workspaces | windows.e2e.ts › Open in New Window opens a window with only that repository | Isolated Electron | Passed in Task 21. |
+| A tab can move in both directions between windows | windows.e2e.ts › Move Tab to New Window moves the tab; moving the only tab back closes the emptied window | Isolated Electron; manual (23c) for native dragging | Menu moves passed in Task 21. Native dragging awaits the owner. |
+| Repository list and account changes reach other windows | windows.e2e.ts › a repository added in one window appears in the other; removing a repository in one window closes its tab in the other; accounts-store-window-sync-test.ts › adopts an account another window signed in; an adopted account removed in this window disappears from the other | Isolated Electron and unit; manual (23c) for GitHub sign-in | Repository changes passed in Task 21 and account unit tests passed in Task 22a. Live sign-in awaits the owner. |
+| A missing repository shows its missing view and releases its services | workspace.e2e.ts › a deleted repository folder shows the missing-repository view; app-store-workspace-services-test.ts › a visible repository that turns missing in place loses its services | Isolated Electron and unit | Passed. The deletion fixture can log a worktree lookup error while the view transitions. |
+| Malformed or stale saved workspaces restore a valid layout | hardening.e2e.ts › an unreadable saved workspace starts with one pane; a saved workspace with unknown, duplicate and extra entries restores a valid layout | Isolated Electron | Both restored valid layouts in the Task 22b run. |
+| Narrow windows show fewer panes without overlap or width below 480 px | hardening.e2e.ts › a narrow window shows fewer panes, never overlapping or narrower than 480 px | Isolated Electron | Passed. Two panes at 1000 CSS px, one at 899 CSS px, and all three restored at 1600 CSS px with the saved widths preserved. |
+| Watcher failures fall back to polling and refresh storms coalesce | repository-live-refresher-test.ts › falls back to polling that repository when watch throws EMFILE; a refresh storm does not run two refreshFull for one repository concurrently | Unit; real OS limits and large fixtures in Task 22c | Unit tests passed in Task 22a. Real descriptor pressure and large-repository measurements remain in Task 22c. |
+| Symlinks use the same tab, a clone keeps its tab, and the tutorial stays scoped | hardening.e2e.ts › the same repository added through a symlink focuses its existing tab; a finished clone replaces its tab in place; workspace-view-test.ts › the tutorial step reaches only the active pane of the tutorial repository | Isolated Electron and unit | Both hardening scenarios passed on 2026-12-06 after the symlink fix. The clone kept tab index 3. The tutorial test passed in Task 22a. |
+
+### Task 22b hardening and symlink regression
+
+The first hardening run used an unpackaged build and passed three scenarios.
+It restored one pane from malformed JSON, recovered three unique panes from
+the invalid-entry fixture, and preserved saved widths across a transition from
+three panes to two, to one, and back to three.
+
+Scenario H3 failed. Adding the temporary symlink `link-a` to the already open
+`repo-a` retained the original tab and created a second `link-a` tab. The
+[reproduction](../../app/test/e2e/hardening.e2e.ts) expects zero alias tabs.
+The Add Existing Repository path uses lexical path resolution. The regular
+Git repository path in `app/src/lib/git/rev-parse.ts` retains that spelling,
+and matching in `app/src/lib/repository-matching.ts` compares normalized
+strings. The subsequent database lookup uses the supplied path as well.
+
+The first serial run reported three passes, one failure, and one scenario that
+did not run. On resumption, Add Existing Repository was updated to resolve
+symlinks before finding the repository root and to reuse the existing repository
+ID when an older database entry uses an alias. The regression test for the
+older entry failed before the fix and passed afterward.
+
+On 2026-12-06, both TypeScript projects, source lint, the unpackaged build and
+preflight passed. The full unit suite passed 5,252 of 5,254 tests with two
+existing skips. The isolated hardening run passed all five scenarios in 59.4 s.
+The full unpackaged suite passed 30 tests in 2.6 min, with the two opt-in design
+capture tests skipped. Terminal edits appeared in the matching panes in
+657–677 ms, the background badge updated in 60.0 s, and both windows restored
+in 2.1 s.

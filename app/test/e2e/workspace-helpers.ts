@@ -28,6 +28,12 @@ export const WorkspaceUserDataDir = path.join(
   'github-desktop-pw-e2e-workspace'
 )
 
+/** The profile reserved for the serial workspace hardening spec. */
+export const HardeningUserDataDir = path.join(
+  os.tmpdir(),
+  'github-desktop-pw-e2e-hardening'
+)
+
 /** The identity of every commit the helpers make (never a real address). */
 const gitIdentity = [
   '-c',
@@ -108,6 +114,14 @@ export function addLinkedWorktree(
 /** The number of commits on HEAD. */
 export function commitCount(repositoryPath: string): number {
   return Number(git(['rev-list', '--count', 'HEAD'], repositoryPath))
+}
+
+/** A local bare remote for the isolated clone scenarios. */
+export function cloneBareRepository(
+  repositoryPath: string,
+  remotePath: string
+) {
+  git(['clone', '--bare', '--', repositoryPath, remotePath], repositoryPath)
 }
 
 /**
@@ -289,6 +303,64 @@ export async function setWindowCssWidth(
     w.setSize(Math.round(width * zoomFactor), w.getSize()[1])
   }, cssPx)
   return waitForInnerWidth(app, page)
+}
+
+/** Sizes the window, then applies zoom to obtain the requested CSS width. */
+export async function setCssContainerWidth(
+  app: ElectronApplication,
+  page: Page,
+  cssPx: number
+): Promise<number> {
+  const window = await app.browserWindow(page)
+  await app.evaluate(({ screen }, w) => {
+    const { workArea } = screen.getDisplayMatching(w.getBounds())
+    w.webContents.setZoomFactor(1)
+    w.setBounds({
+      x: workArea.x,
+      y: workArea.y,
+      width: Math.min(workArea.width, 1600),
+      height: Math.min(workArea.height, 1000),
+    })
+  }, window)
+
+  const width = await waitForInnerWidth(app, page)
+  const zoom = Math.round((width / cssPx) * 100) / 100
+  await window.evaluate(
+    (w, factor) => w.webContents.setZoomFactor(factor),
+    zoom
+  )
+  await page.evaluate(
+    () =>
+      new Promise<void>(resolve => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      })
+  )
+  return waitForInnerWidth(app, page)
+}
+
+/** The visible panes in DOM order, measured relative to their common parent. */
+export async function visiblePaneBoxes(page: Page): Promise<{
+  readonly containerWidth: number
+  readonly panes: ReadonlyArray<{
+    readonly name: string
+    readonly x: number
+    readonly width: number
+  }>
+}> {
+  return page.locator('.workspace-pane-area').evaluate(area => {
+    const container = area.getBoundingClientRect()
+    return {
+      containerWidth: container.width,
+      panes: [...area.querySelectorAll('.workspace-pane')].map(pane => {
+        const rect = pane.getBoundingClientRect()
+        return {
+          name: pane.getAttribute('data-repository-name') ?? '',
+          x: rect.left - container.left,
+          width: rect.width,
+        }
+      }),
+    }
+  })
 }
 
 /** The pane that shows the repository named `name`. */

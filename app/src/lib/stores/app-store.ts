@@ -9,7 +9,7 @@ import {
   ICommitIdentityEdit,
 } from '../managed-commit-identity'
 import { writeFile } from 'fs/promises'
-import { stat } from 'fs/promises'
+import { realpath, stat } from 'fs/promises'
 import {
   defaultShowBranchNameInRepoListSetting,
   ShowBranchNameInRepoListSetting,
@@ -13110,7 +13110,10 @@ export class AppStore extends TypedBaseStore<IAppState> {
     for (const path of paths) {
       const clonedAssignment =
         this.cloningRepositoriesStore.takeCompletedAssignment(path)
-      const repositoryType = await getRepositoryType(path).catch(e => {
+      // Resolve before interpreting Git's relative path back to the root. A
+      // symlink can point to a nested directory at a different depth.
+      const physicalPath = await realpath(path).catch(() => path)
+      const repositoryType = await getRepositoryType(physicalPath).catch(e => {
         log.error('Could not determine repository type', e)
         return { kind: 'missing' } as RepositoryType
       })
@@ -13131,7 +13134,18 @@ export class AppStore extends TypedBaseStore<IAppState> {
         log.info(`[AppStore] adding repository at ${validatedPath} to store`)
 
         const repositories = await this.repositoriesStore.getAll()
-        const existing = matchExistingRepository(repositories, validatedPath)
+        let existing = matchExistingRepository(repositories, validatedPath)
+        if (existing === undefined) {
+          // Older records can still carry the spelling used when they were
+          // added. Preserve their repository IDs and open tabs.
+          for (const repository of repositories) {
+            const resolved = await realpath(repository.path).catch(() => null)
+            if (resolved === validatedPath) {
+              existing = repository
+              break
+            }
+          }
+        }
 
         // We don't have to worry about repositoryWithRefreshedGitHubRepository
         // and isUsingLFS if the repo already exists in the app.
@@ -13140,8 +13154,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
           continue
         }
 
+        // A clone's tab is keyed by its original destination until handoff.
+        const clonePath = normalizePath(path)
+        const hasFinishedClone = [...this.finishedClones.keys()].some(
+          id => this.cloneTabPaths.get(id) === clonePath
+        )
         const addedRepo = await this.repositoriesStore.addRepository(
-          validatedPath,
+          hasFinishedClone ? path : validatedPath,
           repositoryType.gitDir
         )
 

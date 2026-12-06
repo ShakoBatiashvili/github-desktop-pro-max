@@ -7,7 +7,7 @@ import {
   it,
   TestContext,
 } from 'node:test'
-import { realpath } from 'fs/promises'
+import { mkdir, realpath, symlink } from 'fs/promises'
 import { join } from 'path'
 import type { AppStore } from '../../../src/lib/stores/app-store'
 import type { Repository } from '../../../src/models/repository'
@@ -675,6 +675,31 @@ describe('AppStore workspace', () => {
     assert.strictEqual(paneOf(added.id, s)?.id, pane.id)
     assert.strictEqual(s.tabs.length, 2)
     assertNoCloneBookkeeping()
+  })
+
+  it('reuses repositories already saved through a symlink', async t => {
+    const folder = await m.setupEmptyRepository(t)
+    const subdirectory = join(folder.path, 'src')
+    await mkdir(subdirectory)
+    const parent = await m.createTempDirectory(t)
+    const legacyPath = join(parent, 'legacy')
+    await symlink(folder.path, legacyPath, 'junction')
+    const legacy = await h.repositoriesStore.addRepository(
+      legacyPath,
+      undefined
+    )
+    await h.waitForRepositories(repos =>
+      repos.some(repo => repo.id === legacy.id)
+    )
+
+    const nestedLink = join(parent, 'nested')
+    await symlink(subdirectory, nestedLink, 'junction')
+    const [added] = await appStore._addRepositories([nestedLink])
+    assert.strictEqual(added?.id, legacy.id)
+    assert.deepStrictEqual(
+      (await h.repositoriesStore.getAll()).map(repo => repo.id),
+      [legacy.id]
+    )
   })
 
   it('the clone flow hands the clone tab to the added repository in place', async t => {
