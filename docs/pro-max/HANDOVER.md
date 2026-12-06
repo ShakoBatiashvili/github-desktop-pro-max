@@ -91,7 +91,7 @@ These come from the fact that the machine runs the real GitHub Desktop and holds
    schemes and identifiers (and Desktop Plus's names) in tracked source outside `docs/`, `NOTICE.md`, `README.md`
    and `LICENSE*`.
 
-The full list (22 standing rules) is the first section of [`RULINGS.md`](RULINGS.md).
+The full list (23 standing rules) is the first section of [`RULINGS.md`](RULINGS.md).
 
 ## 5. Resume in ten minutes
 
