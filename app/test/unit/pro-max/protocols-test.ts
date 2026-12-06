@@ -6,6 +6,7 @@ import {
   AllProtocols,
   AuthProtocol,
   ClientProtocol,
+  shouldRegisterProtocols,
 } from '../../../src/lib/pro-max/protocols'
 import { parseAppURL } from '../../../src/lib/parse-app-url'
 
@@ -64,6 +65,20 @@ describe('pro-max protocols', () => {
   })
 
   describe('main process', () => {
+    it('a launch without --user-data-dir registers the URL schemes', () => {
+      assert.equal(
+        shouldRegisterProtocols({ hasUserDataDirSwitch: false }),
+        true
+      )
+    })
+
+    it('a launch with --user-data-dir does not register the URL schemes', () => {
+      assert.equal(
+        shouldRegisterProtocols({ hasUserDataDirSwitch: true }),
+        false
+      )
+    })
+
     it('registers its schemes from the shared module', async () => {
       const main = await readSource('app/src/main-process/main.ts')
       assert.ok(

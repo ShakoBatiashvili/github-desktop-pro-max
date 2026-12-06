@@ -555,6 +555,11 @@ How to read it:
   forget in 19e, keychain names, the restricted importer, the IPC relay, secrets and identity in tracked files, the
   push scan). Cost if wrong: extra review cost; benefit: dedicated attention for the security-sensitive surface.
 
+- **R109 The installer verifies a staged copy before replacing the existing app.** Task 23a checks the copied bundle
+  on the destination filesystem, then moves the existing Pro Max bundle to the planned backup path. It verifies the
+  placed bundle again and restores the backup if that check fails. This keeps the existing install available while
+  copying and signing checks run. The installer needs temporary space for the new bundle on the destination volume.
+
 ## Website track
 
 - **R98 Hosting and shape (grill decisions).** An orphan `gh-pages` branch in its own sibling git worktree, plain HTML,

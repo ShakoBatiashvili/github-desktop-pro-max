@@ -22,3 +22,10 @@ export const AllProtocols: ReadonlyArray<string> = [
   ClientProtocol,
   AuthProtocol,
 ]
+
+/** Preserve the current handler during an isolated `--user-data-dir` launch. */
+export function shouldRegisterProtocols(mode: {
+  readonly hasUserDataDirSwitch: boolean
+}): boolean {
+  return !mode.hasUserDataDirSwitch
+}

@@ -21,7 +21,7 @@ import { AppWindow } from './app-window'
 import { buildDefaultMenu, getAllMenuItems } from './menu'
 import { shellNeedsPatching, updateEnvironmentForProcess } from '../lib/shell'
 import { parseAppURL } from '../lib/parse-app-url'
-import { AllProtocols } from '../lib/pro-max/protocols'
+import { AllProtocols, shouldRegisterProtocols } from '../lib/pro-max/protocols'
 import { withProductToken } from '../lib/pro-max/user-agent'
 import { fatalError } from '../lib/fatal-error'
 
@@ -615,7 +615,15 @@ app.on('ready', () => {
 
   readyTime = now() - launchTime
 
-  possibleProtocols.forEach(protocol => setAsDefaultProtocolClient(protocol))
+  if (
+    shouldRegisterProtocols({
+      hasUserDataDirSwitch: app.commandLine.hasSwitch('user-data-dir'),
+    })
+  ) {
+    possibleProtocols.forEach(protocol => setAsDefaultProtocolClient(protocol))
+  } else {
+    log.info('Not registering the URL schemes in a --user-data-dir launch')
+  }
 
   // Open the windows of the last session: the launch window now, the others
   // once it has loaded. The plan is saved first, so that a crash before they

@@ -501,3 +501,26 @@ memory released as the app settled. The one-repository baseline was 0.14%
 idle CPU, 212.84 MB renderer memory and 1.227 s to restore its pane.
 Both TypeScript checks, source lint and preflight passed. The full unit run
 passed 5,267 of 5,269 tests with two existing skips.
+
+## Installer and scheme registration
+
+The main process leaves URL scheme handlers alone when launched with
+`--user-data-dir`. The two registration tests passed, covering launches with
+and without the switch.
+
+The install script checks the source bundle name, identity, URL schemes and
+signature. It also checks for a running Pro Max process and verifies the
+identity of a bundle already at the install path. Before replacing an existing
+install, it stages the copy on the destination filesystem and checks its
+signature, CDHash and quarantine state. It checks the placed bundle again and
+restores the backup if that verification fails.
+
+All eleven installer tests passed with temporary bundles. They cover a
+successful copy, backup of the previous bundle, refusal paths, dry-run
+behavior and rollback on an installed CDHash mismatch.
+
+Both TypeScript checks, source lint, all 40 script tests and preflight passed.
+The rebuilt unpackaged app passed all three isolated launch tests. Its log
+confirmed that the registration gate ran for `--user-data-dir`. Both opt-in
+suites stayed skipped in the default smoke run (11 tests).
+The full unit suite passed 5,280 of 5,282 tests with two existing skips.
