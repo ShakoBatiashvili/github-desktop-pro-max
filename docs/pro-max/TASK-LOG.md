@@ -12,10 +12,10 @@ rulings or incidents. Rulings are in `RULINGS.md`; open findings are in `DEFERRE
 | 1 Identity, isolation, de-Plus | 1 to 11 (11 ran as 11a and 11b) | 11 | complete; gate passed, `promax-p1` pushed |
 | 2 Workspace core | 12, 13, 14, 15a, 15b, 15c, 16a, 16b, 17, 18 | 10 | complete; gate passed, `promax-p2` pushed |
 | 3 Multiple windows | 19a to 19k | 11 | 11 of 11 complete; gate passed (tsc x2, lint, 5240 of 5242 unit tests with 2 pre-existing skips, preflight 0, e2e 11/11 + 11/11 + 3/3); tag `promax-p3` |
-| 4 Design pass | 20, 21 | 2 | 1 complete (20), 21 not started |
+| 4 Design pass | 20, 21 | 2 | 2 complete; owner visual review pending |
 | 5 Hardening and install | 22a to 25c | 12 | not started |
 | Website track | S1, S2, S3 | 3 | 2 complete (S1, S2), S3 not started |
-| **Total** | | **50** | **36 complete, 0 in progress, 14 not started** |
+| **Total** | | **50** | **37 complete, 0 in progress, 13 not started** |
 
 Unit-test counts are written as total / pass / skipped from the last full `npm run test:unit` run before the task
 was marked complete (0 failures wherever a full run is recorded). A full run is not recorded for Task 1; Tasks 19e and
@@ -85,7 +85,7 @@ Phase 3 is complete (19a to 19k). Gate: tsc (both configs), lint, the full unit 
 | Task | Title | Status | Commits | Review | Unit tests | Notable |
 | --- | --- | --- | --- | --- | --- | --- |
 | 20 | Design study and spec | complete | cd5e78b56 (spec and contrast checker in `docs/pro-max/design/`); folded into the plan by 65cf4c58f | changes required (2 Critical, 11 Important); fix round 1, re-review left 4 Important open; fix round 2 closed them, no re-review (docs only) | not applicable | Contrast checker verifies 203 colour pairs (only rejected rows fail); the owner's visual review is still pending. |
-| 21 | Implement and capture | not started | | | | Carries the deferred design items (see `DEFERRED.md`). |
+| 21 | Implement and capture | complete; owner visual review pending | cf6b75cf6 | self-reviewed against the design and Task 21 | 5248 / 5246 / 2 | 36 screenshots; isolated e2e design 2/2, workspace 11/11, windows 11/11, app launch 3/3. Compact buttons fully visible at 480 px. Phase 4 tag awaits the owner under R107. |
 
 ## Phase 5: Hardening and install
 
@@ -97,13 +97,12 @@ All twelve tasks are not started; they are listed under "Not started" below.
 | --- | --- | --- | --- | --- | --- | --- |
 | S1 | Design brief and the page (opus) | complete | `gh-pages` branch 2685176be..5a2bab3ed (2685176be; fixes 4ed635611, b9062806c, 8ec903028, 32b486f62, 5a2bab3ed) | needs fixes (0 Critical, 2 Important: an unverified sign-in claim, a broken 404 favicon); 1 round, 13 findings addressed, re-review clean | not applicable | Original interactive mock labelled illustrative; Lighthouse accessibility, best-practices and SEO at 100. |
 | S2 | Publish and verify (controller) | complete | `gh-pages` pushed; roadmap refreshed in 9371a86d3 | not applicable | not applicable | Controller scan clean; Pages auto-enabled by the push and the live page verified; adding the site link to the trunk README is still open. |
-| S3 | Refresh after the app exists (after Tasks 21 and 23) | not started | | | | The roadmap was refreshed by hand after Phase 2; real screenshots wait for Task 21. |
+| S3 | Refresh after the app exists (after Tasks 21 and 23) | not started | | | | The roadmap was refreshed by hand after Phase 2; Task 21 screenshots are available; the refresh waits for Task 23. |
 
 ## Not started
 
-Tasks 21, 22a to 25c and S3 have no work recorded. Titles are those of the `TASKS.md` headings.
+Tasks 22a to 25c and S3 have no work recorded. Titles are those of the `TASKS.md` headings.
 
-- 21: Implement and capture
 - 22a: Phase 5 entry check and the push-protection bypass repository (X03)
 - 22b: Acceptance matrix and the hardening e2e scenarios
 - 22c: Large repositories and the polling fallback
