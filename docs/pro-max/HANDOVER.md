@@ -25,7 +25,7 @@ once** on one Mac, next to the real, untouched GitHub Desktop.
 ## 2. Where the project stands
 
 Status is kept current in [`TASK-LOG.md`](TASK-LOG.md) (per task) and the table below (per phase). The
-completion percentage counts task units: **37 of 50 complete (74%)** after Task 21.
+completion percentage counts task units: **38 of 50 complete (76%)** after Task 22a.
 The Phase 4 implementation is verified in isolated launches. The owner's visual review remains pending under R107.
 
 | Phase | What | State |
@@ -35,7 +35,7 @@ The Phase 4 implementation is verified in isolated launches. The owner's visual 
 | 2 Workspace core | tabs, panes, dividers, live refresh, menus, popups, e2e 11 of 11 | done; pushed; tag `promax-p2` |
 | 3 Multiple windows | window lifecycle and restore, shared repository list and accounts, routing, tab moves, menu moves, drag-out, e2e (11 of 11, plus the Phase 2 and stock specs still green) | done (Tasks 19a to 19k, all reviewed); tag `promax-p3`; real cross-window dragging needs the owner's manual check |
 | 4 Design pass | Task 20 design and Task 21 implementation and [captures](screenshots/) complete | owner visual review pending |
-| 5 Hardening and install | tasks 22a to 25c, 23a to 23c | not started |
+| 5 Hardening and install | tasks 22a to 25c, 23a to 23c | 22a complete; next 22b |
 | Website | GitHub Pages demo site live; S3 waits for Task 23 | live |
 
 Live demo site: <https://shakobatiashvili.github.io/github-desktop-pro-max/> (orphan `gh-pages` branch, kept in a
@@ -198,7 +198,7 @@ goes into the Phase 5 fix wave (25b).
 
 | Task | What |
 | --- | --- |
-| 22a | Entry check; the push-protection bypass repository (X03) |
+| 22a | Complete. Phase 5 entry and failed-push repository routing (X03). |
 | 22b | Acceptance matrix and the hardening e2e scenarios |
 | 22c | Large repositories and the polling fallback |
 | 22d | Idle cost with ten repositories (hard limits on CPU, descriptors, memory) |

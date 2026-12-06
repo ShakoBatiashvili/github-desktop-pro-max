@@ -13,9 +13,9 @@ rulings or incidents. Rulings are in `RULINGS.md`; open findings are in `DEFERRE
 | 2 Workspace core | 12, 13, 14, 15a, 15b, 15c, 16a, 16b, 17, 18 | 10 | complete; gate passed, `promax-p2` pushed |
 | 3 Multiple windows | 19a to 19k | 11 | 11 of 11 complete; gate passed (tsc x2, lint, 5240 of 5242 unit tests with 2 pre-existing skips, preflight 0, e2e 11/11 + 11/11 + 3/3); tag `promax-p3` |
 | 4 Design pass | 20, 21 | 2 | 2 complete; owner visual review pending |
-| 5 Hardening and install | 22a to 25c | 12 | not started |
+| 5 Hardening and install | 22a to 25c | 12 | 1 complete (22a) |
 | Website track | S1, S2, S3 | 3 | 2 complete (S1, S2), S3 not started |
-| **Total** | | **50** | **37 complete, 0 in progress, 13 not started** |
+| **Total** | | **50** | **38 complete, 0 in progress, 12 not started** |
 
 Unit-test counts are written as total / pass / skipped from the last full `npm run test:unit` run before the task
 was marked complete (0 failures wherever a full run is recorded). A full run is not recorded for Task 1; Tasks 19e and
@@ -89,7 +89,9 @@ Phase 3 is complete (19a to 19k). Gate: tsc (both configs), lint, the full unit 
 
 ## Phase 5: Hardening and install
 
-All twelve tasks are not started; they are listed under "Not started" below.
+| Task | Title | Status | Commits | Review | Unit tests | Notable |
+| --- | --- | --- | --- | --- | --- | --- |
+| 22a | Entry check and failed-push repository (X03) | complete | b79ec06a0 | self-reviewed; failed push repository stays bound through the dialog | 5253 / 5251 / 2 | R31 and X03 closed. R108 covers the pending Phase 4 tag. |
 
 ## Website track
 
@@ -101,9 +103,8 @@ All twelve tasks are not started; they are listed under "Not started" below.
 
 ## Not started
 
-Tasks 22a to 25c and S3 have no work recorded. Titles are those of the `TASKS.md` headings.
+Tasks 22b to 25c and S3 have no work recorded. Titles are those of the `TASKS.md` headings.
 
-- 22a: Phase 5 entry check and the push-protection bypass repository (X03)
 - 22b: Acceptance matrix and the hardening e2e scenarios
 - 22c: Large repositories and the polling fallback
 - 22d: Idle cost with ten repositories

@@ -372,3 +372,17 @@ The pane body stayed at the same vertical position during activation. The
 header measured 36 px in all tested states. This run exercised keyboard and
 pointer layout in Electron with test-generated drag events. The visual
 acceptance and Phase 4 tag still require the owner under R107.
+
+## Task 22a Phase 5 entry and failed-push routing (2026-12-06)
+
+The tags promax-p1 through promax-p3, the live refresher APIs, the pane mode
+attribute, and all four named e2e helpers were present. Task 21 is verified and
+promax-p4 awaits the owner under R107 and R108.
+
+GitStore.performFailableOperation attaches the failed push repository to
+ErrorWithMetadata in app/src/lib/stores/git-store.ts at lines 1174–1177.
+The error dialog and store now carry that repository through the existing user
+action, even when workspace focus changes. The five regression tests use
+synthetic errors and mocked account lookup. Type checks, source lint and
+preflight passed. Unit tests ran 5253 cases with 5251 passing and two
+pre-existing skips.
