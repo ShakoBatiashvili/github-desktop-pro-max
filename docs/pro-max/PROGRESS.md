@@ -466,3 +466,38 @@ checkout was still running. All measurements were within their ceilings.
 The full unit suite passed 5,262 out of 5,264 tests with two existing skips.
 The opt-in watcher suite reported skipped in the default unit run. The
 [installed-app walkthrough](LARGE-REPO-TEST.md) lists the equivalent owner checks.
+
+## Performance (unpackaged)
+
+The first run on 2026-12-06 measured the one-repository baseline. A delayed
+Move to Applications dialog then intercepted tab clicks after relaunch. The
+benchmark now uses the shared relaunch helper to dismiss the dialog after
+recording the time to restored panes. The restarted run used the full sampling
+intervals and passed all seven scenarios in 16.3 min. Every measured threshold
+passed.
+
+Host: Apple M1 Pro, macOS 27.0. The rerun started at 14:54 local time after
+7 days and 14 hours of uptime, with load averages of 8.21, 22.04 and 29.39.
+CPU readings came from Electron's `cumulativeCPUUsage`.
+
+| Metric | Value | Target | Ceiling | Result |
+| --- | ---: | ---: | ---: | --- |
+| Ten repositories idle CPU, higher of two 120 s samples (0.34%, 0.21%) | 0.34% | 2% | 10% | Pass |
+| App descriptor entries, ten repositories minus one (260 vs. 262) | −2 | 30 | 200 | Pass |
+| Renderer memory difference, one to three panes (284.85 MB to 243.09 MB) | −41.76 MB | 200 MB | 400 MB | Pass |
+| Total app memory with ten repositories and three panes | 0.59 GB | 1 GB | 2 GB | Pass |
+| App descriptor drift over five minutes | 0 | 5 | 10 | Pass |
+| Pane focus median across 15 clicks | 38.13 ms | 200 ms | 2,000 ms | Pass |
+| Pane focus maximum across 15 clicks | 44.77 ms | 2,000 ms | 2,000 ms | Pass |
+| Relaunch to three panes | 1,230 ms | 2,841 ms | 8,681 ms | Pass |
+| Estimated CPU for seven background Git status calls a minute | 0% at `time -p` resolution | 0.5% | — | Recorded |
+| Idle CPU with the same repository open in two windows | 0.52% | 2% | 10% | Pass |
+| Two-window CPU difference from the ten-repository peak | +0.18 percentage points | — | — | Recorded |
+| Two-window app descriptor difference | +46 | — | — | Recorded |
+
+The renderer snapshot with one pane followed the repository adds. The
+three-pane snapshot followed a 60 s settle, so the difference also includes
+memory released as the app settled. The one-repository baseline was 0.14%
+idle CPU, 212.84 MB renderer memory and 1.227 s to restore its pane.
+Both TypeScript checks, source lint and preflight passed. The full unit run
+passed 5,267 of 5,269 tests with two existing skips.
