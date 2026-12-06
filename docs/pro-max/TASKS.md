@@ -1969,7 +1969,7 @@ README "How to use":
   1. [O] Quit GitHub Desktop (Cmd+Q); it is gone from the Dock.
   2. [C] `script/pro-max/verify-coexistence.sh snapshot "$PROMAX_T23_OUT/s1"` (the (f) fingerprint is taken because GitHub Desktop is not running).
   3. [O] Open Finder > Applications > GitHub Desktop Pro Max (double-click): the only non-isolated launch in Phase 5. Expected: it opens without a Gatekeeper dialog (a local build carries no quarantine). If macOS refuses: System Settings > Privacy & Security > "Open Anyway" for this app only; note the dialog text.
-  4. [O] Expected: the welcome flow; your GitHub Desktop repositories (and groups, pins) are listed; no account is signed in. Note anything missing. Leave Pro Max open.
+  4. [O] Expected: the welcome flow and your GitHub Desktop repositories with their group memberships. Settings starts with an empty account list. Note any missing repositories or group memberships. Leave Pro Max open.
   5. [C] While Pro Max runs: `script/pro-max/verify-coexistence.sh compare "$PROMAX_T23_OUT/s1"` (expect (b), (e) and (f) PASS, (d) skipped because GitHub Desktop is not running; (f) must not be skipped); the Pro Max scheme handlers now name the Pro Max bundle; read Pro Max's own import marker and the import lines of its log under the exact path `~/Library/Application Support/GitHub Desktop Pro Max/`.
   **Check:** compare exit 0 with (f) PASS; owner's notes recorded.
 - [ ] **Step 5: The owner's session, part 2: both apps running.**

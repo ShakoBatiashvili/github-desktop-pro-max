@@ -101,7 +101,7 @@ Each phase ends with a commit tagged `promax-pN`, a push, and its acceptance che
 
 - **T0.1** Create `pro-max/main`; add the `plus` remote; merge `plus/main` (expected fast-forward). Record base SHAs in `docs/pro-max/BASES.md`.
   *Accept*: history of both upstream and Plus is present; the tree equals Plus's tree at that commit.
-- **T0.2** `npm ci` (Node 24.22.2 per `.node-version`), TypeScript compile and lint, `npm run test:unit` (Jest, no Electron). Record the baseline (failing tests are listed, not "fixed" unless related to our work).
+- **T0.2** `npm ci` (Node 24.22.2 per `.node-version`), TypeScript compile and lint, `npm run test:unit` (Node test runner). Record baseline failures and fix regressions introduced by this work.
 - **T0.3** Push `pro-max/main` and make it the fork's default branch. (`.env*` is already git-ignored; see the first commit after this plan.)
 - Phase 0 never runs `npm start`, `build:dev`, `build:prod` or the e2e suite (see the hard safety rule in section 3).
 
@@ -164,7 +164,7 @@ Order matters: T1.1 to T1.8 are code changes only; T1.9 is the gate; only then d
 
 ## 6. Verification strategy
 
-- Unit tests (Jest, existing `script/test.mjs`) for reducers, persistence, refresher logic.
+- Unit tests (Node test runner, via `script/test.mjs`) for reducers, persistence and refresher logic.
 - End-to-end via Plus's Playwright harness: real Electron app, real temp git repos, screenshots.
 - Scripted coexistence proof (Phase 1) re-run at the end against the packaged app, plus the preflight gate before every build.
 - Every launch is isolated (temp user-data dir, fake HOME, fixture import source); the real GitHub Desktop profile is never read by tests.

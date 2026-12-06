@@ -25,7 +25,7 @@ once** on one Mac, next to the real, untouched GitHub Desktop.
 ## 2. Where the project stands
 
 Status is kept current in [`TASK-LOG.md`](TASK-LOG.md) (per task) and the table below (per phase). The
-completion percentage counts task units: **44 of 50 complete (88%)** after Task 24b.
+completion percentage counts task units: **45 of 50 complete (90%)** after Task 25a.
 The Phase 4 implementation is verified in isolated launches. The owner's visual review remains pending under R107.
 
 | Phase | What | State |
@@ -35,7 +35,7 @@ The Phase 4 implementation is verified in isolated launches. The owner's visual 
 | 2 Workspace core | tabs, panes, dividers, live refresh, menus, popups, e2e 11 of 11 | done; pushed; tag `promax-p2` |
 | 3 Multiple windows | window lifecycle and restore, shared repository list and accounts, routing, tab moves, menu moves, drag-out, e2e (11 of 11, plus the Phase 2 and stock specs still green) | done (Tasks 19a to 19k, all reviewed); tag `promax-p3`; real cross-window dragging needs the owner's manual check |
 | 4 Design pass | Task 20 design and Task 21 implementation and [captures](screenshots/) complete | owner visual review pending |
-| 5 Hardening and install | tasks 22a to 25c, 23a to 23c | Complete through 24b; final review next |
+| 5 Hardening and install | tasks 22a to 25c, 23a to 23c | Final review complete; fix wave in progress |
 | Website | GitHub Pages demo site live; S3 waits for Task 23 | live |
 
 Live demo site: <https://shakobatiashvili.github.io/github-desktop-pro-max/> (orphan `gh-pages` branch, kept in a
@@ -205,8 +205,8 @@ goes into the Phase 5 fix wave (25b).
 | 23a | Complete. Isolated scheme-registration gate, installer verification, staged replacement and rollback passed. |
 | 24a | Complete. Plus and upstream previews matched the two detached rehearsals. The trunk fingerprint stayed the same. |
 | 24b | Complete. Sync playbook and README "How to use". |
-| 25a | **Final review**: two parallel read-only reviewers (whole branch + all deferred minors triaged; a security review including account adoption across windows (Task 19e), keychain names, the restricted importer, the IPC relay, secrets and identity in tracked files) |
-| 25b | The fix wave |
+| 25a | Complete. Two local read-only reviewers, 36 ledger rulings, four Important findings assigned to 25b. |
+| 25b | Fix wave in progress. Finish validation and record the reviewed SHA for the production build. |
 | 23b | Production build and packaged checks (controller) |
 | 23c | Install and the owner's first launch: **one continuous owner session**, an owner checklist, never an agent step |
 | 25c | Scan, push, draft PR into the frozen `pro-max/review-base`, final report (controller) |

@@ -208,9 +208,8 @@ have not been observed yet.
   packaged **production** build does this (the installed app, or `npm run start:prod`), and only
   when it was not started with `--user-data-dir`. With an explicit `PROMAX_IMPORT_SOURCE`, any
   launch does it, `--user-data-dir` included. It
-  happens at most once per profile, before any window opens, and it fills an **empty** profile
-  only: if Pro Max already has a repository database, the import is skipped, the skip is recorded
-  and nothing is replaced.
+  completes once per profile, before any window opens, and fills an **empty** profile.
+  If Pro Max already has a repository database, it records the skip and keeps that database.
   - If GitHub Desktop is running at that first launch (or the app cannot tell), nothing is
     imported. The app shows a one-time notice pointing at the menu item below, and the import is
     not retried automatically.
@@ -221,8 +220,8 @@ have not been observed yet.
   after the first launch, and the only way an existing repository list is replaced. It asks for
   confirmation and needs GitHub Desktop to be closed (otherwise it says so and changes nothing),
   then relaunches Pro Max and imports at startup. An existing list is first moved to
-  `import-backup-<timestamp>/` inside Pro Max's own data folder; there is no restore command,
-  the backup is a raw copy of the database folder. If GitHub Desktop is running again when Pro Max
+  `import-backup-<timestamp>/` inside Pro Max's own data folder. The backup contains the original
+  database directory. If GitHub Desktop is running again when Pro Max
   relaunches, the import is cancelled with a notice and nothing changes; a failed import shows a
   notice. Outside a packaged production build, without `PROMAX_IMPORT_SOURCE`, the menu item
   reports that there is nothing to import from.

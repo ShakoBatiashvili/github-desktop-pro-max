@@ -580,3 +580,19 @@ the merged tree remain steps for an actual sync.
 - `changelog.json`
 - `docs/technical/e2e-smoke-tests.md`
 - `package-lock.json`
+
+## Final review
+
+On 2026-12-07, two read-only Codex reviewers examined `6cba9e984..53ac66ebe`
+separately for correctness and security. The plan named Opus; the available
+Codex reviewers were used. The controller recorded all 36 rulings in the
+local review ledger. Four Important findings entered the fix wave. They
+concerned cross-window credential replacement, renderer reloads, installer
+replacement and validation of isolated profile arguments.
+
+The targeted regressions failed before their fixes. The isolated window test
+now retains both workspaces through reloads. Two isolated renderers also
+proved they share the same exclusive Web Lock. Temporary-bundle tests verified
+safe rejection of competing installs and of a foreign destination that
+appeared during staging. Full verification and the scoped re-review are
+recorded when Task 25b closes.
