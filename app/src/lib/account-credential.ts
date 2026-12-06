@@ -117,7 +117,8 @@ export function deserializeAccountCredential(
   if (stored?.signInId === undefined) {
     return stored
   }
-  const { signInId: _signInId, ...credential } = stored
+  const credential = { ...stored }
+  delete credential.signInId
   return credential
 }
 

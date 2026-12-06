@@ -558,14 +558,14 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
     log.info(
       `[AccountsStore] signing out account ${retired.login} (${retired.name}) because its credentials can no longer be used`
     )
-    await this.deleteStoredAccount(retired)
+    const revokeOriginal = await this.deleteStoredAccount(retired)
     if (this.findAccount(retired) === undefined) {
       this.emitter.emit(
         'token-invalidated',
         this.credentials.inheritSession(account, account.withToken(''))
       )
     }
-    return retired
+    return revokeOriginal ? retired : null
   }
 
   private onTokenRenewed = (account: Account, accessToken: string) => {
@@ -768,7 +768,7 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
     revokeRenewal = false
   ): Promise<boolean> {
     let reread = false
-    let revokeOriginal = true
+    let revokeOriginal = false
     let renewedToken: string | undefined
     try {
       await this.credentials.delete(account, (keepPersisted, stored) => {
@@ -783,6 +783,7 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
           return
         }
         this.save()
+        revokeOriginal = true
         if (revokeRenewal && stored && stored.accessToken !== account.token) {
           renewedToken = stored.accessToken
         }

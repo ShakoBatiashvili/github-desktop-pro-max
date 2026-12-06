@@ -136,44 +136,76 @@ describe('AccountsStore across app windows', () => {
     assert.deepEqual(await window(data, secure).getAll(), [replacement])
   })
 
-  it('does not publish a renewal from an older sign-in over a newer generation', async () => {
-    const { store: first, data, secure } = setup()
-    await first.addAccount(account, {
-      ...renewed,
-      accessToken: account.token,
-      expiresAt: now,
-    })
-    const exchanging = deferred<void>()
-    const exchange = deferred<IOAuthToken>()
-    const second = new AccountsStore(
+  it('does not revoke a token reused by a newer sign-in during automatic invalidation', async () => {
+    const { data, secure } = setup()
+    const revoked = new Array<string>()
+    const first = new AccountsStore(
       data,
       secure,
-      () => {
-        exchanging.resolve()
-        return exchange.promise
-      },
+      async () => renewed,
       () => now,
-      async () => true
+      async credential => {
+        revoked.push(credential.token)
+        return true
+      }
     )
-    const [loaded] = await second.getAll()
-    const renewal = second.getAccountWithFreshToken(loaded)
-    const rejected = assert.rejects(
-      renewal,
-      /sign in again|save renewed credentials/i
-    )
-    await exchanging.promise
-    const replacement = account.withToken('fake-replacement-sign-in')
-    await first.addAccount(replacement)
-    exchange.resolve(renewed)
+    await first.addAccount(account)
+    const second = window(data, secure)
+    await second.addAccount(account)
 
-    await rejected
-    assert.equal(
-      deserializeAccountCredential(await storedValue(secure, account))
-        ?.accessToken,
-      replacement.token
-    )
-    assert.deepEqual(await window(data, secure).getAll(), [replacement])
+    await first.invalidateToken(account.endpoint, account.token)
+
+    assert.deepEqual(revoked, [])
+    assert.deepEqual(await window(data, secure).getAll(), [account])
   })
+
+  for (const reuseToken of [false, true]) {
+    it(`does not publish an older renewal over a newer sign-in (token reused: ${reuseToken})`, async () => {
+      const { store: first, data, secure } = setup()
+      await first.addAccount(account, {
+        ...renewed,
+        accessToken: account.token,
+        expiresAt: now,
+      })
+      const exchanging = deferred<void>()
+      const exchange = deferred<IOAuthToken>()
+      const revoked = new Array<string>()
+      const second = new AccountsStore(
+        data,
+        secure,
+        () => {
+          exchanging.resolve()
+          return exchange.promise
+        },
+        () => now,
+        async credential => {
+          revoked.push(credential.token)
+          return true
+        }
+      )
+      const [loaded] = await second.getAll()
+      const renewal = second.getAccountWithFreshToken(loaded)
+      const rejected = assert.rejects(
+        renewal,
+        /sign in again|save renewed credentials/i
+      )
+      await exchanging.promise
+      const replacement = account.withToken(
+        reuseToken ? renewed.accessToken : 'fake-replacement-sign-in'
+      )
+      await first.addAccount(replacement)
+      exchange.resolve(renewed)
+
+      await rejected
+      assert.deepEqual(revoked, reuseToken ? [] : [renewed.accessToken])
+      assert.equal(
+        deserializeAccountCredential(await storedValue(secure, account))
+          ?.accessToken,
+        replacement.token
+      )
+      assert.deepEqual(await window(data, secure).getAll(), [replacement])
+    })
+  }
 
   it('adopts an account another window signed in', async () => {
     const { store: first, data, secure } = setup()

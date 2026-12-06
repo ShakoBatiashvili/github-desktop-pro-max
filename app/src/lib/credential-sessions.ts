@@ -1031,6 +1031,7 @@ export class CredentialSessions {
       throw new AccountRequiresSignInError()
     }
     const renewedCredential = { ...renewed, signInId: credential.signInId }
+    let revokeRenewal = true
     try {
       await this.withStorageLock(account, async () => {
         if (session.retired) {
@@ -1043,6 +1044,8 @@ export class CredentialSessions {
             ? session.expectedInStorage
             : !isSameSignIn(credential, stored))
         ) {
+          revokeRenewal =
+            stored !== undefined && stored?.accessToken !== renewed.accessToken
           throw new AccountRequiresSignInError()
         }
         await this.secureStore.setItem(
@@ -1065,7 +1068,9 @@ export class CredentialSessions {
     } catch (error) {
       if (error instanceof AccountRequiresSignInError) {
         notifyRefreshEvent({ kind: 'abandoned' })
-        void this.revokeUnusedToken(account.withToken(renewed.accessToken))
+        if (revokeRenewal) {
+          void this.revokeUnusedToken(account.withToken(renewed.accessToken))
+        }
         throw error
       }
       if (!session.retired) {

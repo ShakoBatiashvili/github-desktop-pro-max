@@ -71,6 +71,30 @@ function setup(
 }
 
 describe('OAuth credential persistence', () => {
+  it('keeps a newer access-only sign-in when legacy account metadata remains', async () => {
+    const { store, data, secure } = setup()
+    const signedIn = new Account(
+      'managed',
+      BitbucketCloudAPIEndpoint,
+      'bitbucket',
+      'fake-access-only',
+      [],
+      '',
+      31,
+      'Managed'
+    )
+    await store.addAccount(signedIn)
+    const key = getKeyForAccount(signedIn)
+    const before = await secure.getItem(key, signedIn.login)
+    const staleUsers = JSON.parse(data.getItem('users') ?? '[]')
+    staleUsers[0].refreshToken = 'fake-stale-refresh'
+    data.setItem('users', JSON.stringify(staleUsers))
+
+    assert.deepEqual(await new AccountsStore(data, secure).getAll(), [signedIn])
+    assert.equal(await secure.getItem(key, signedIn.login), before)
+    assert.ok(!data.getItem('users')?.includes('fake-stale-refresh'))
+  })
+
   it('reads existing access-token entries', () => {
     assert.deepEqual(deserializeAccountCredential('legacy'), {
       accessToken: 'legacy',
