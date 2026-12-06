@@ -95,12 +95,12 @@
       <div class="hero-copy">
         <p class="chip chip-status"><span class="chip-dot" aria-hidden="true"></span>In development - unofficial fork</p>
         <h1 id="hero-title">Several repositories, one window.</h1>
-        <p class="lead">A personal fork of GitHub Desktop for macOS on Apple Silicon. It adds repository tabs and one to three resizable split panes, with multiple windows next, so the repositories you work in can sit side by side.</p>
+        <p class="lead">A personal fork of GitHub Desktop for macOS on Apple Silicon. It adds repository tabs and one to three resizable split panes, with several windows too, so the repositories you work in can sit side by side.</p>
         <div class="cta-row">
           <a class="btn btn-primary" href="#demo">Try the demo</a>
           <a class="btn btn-secondary" href="#build">Build from source</a>
         </div>
-        <p class="hero-note">Nothing to install yet: tabs and split panes now work in development builds, windows and the design pass are still ahead. The <a href="#roadmap">roadmap</a> shows where things stand.</p>
+        <p class="hero-note">Nothing to install yet: tabs, split panes and multiple windows now work in development builds; the design pass is still ahead. The <a href="#roadmap">roadmap</a> shows where things stand.</p>
       </div>
       <div class="hero-art" aria-hidden="true">
         <div class="art-window">
@@ -145,9 +145,9 @@
           <p>Visible panes watch their working tree and refresh shortly after you save. Background tabs check about once a minute and refresh fully when you open them.</p>
         </li>
         <li class="feature">
-          <div class="feature-top"><svg class="glyph" aria-hidden="true"><use href="#g-windows"/></svg><p class="feature-status"><span class="status status-planned">Planned</span><span class="phase">Phase 3</span></p></div>
+          <div class="feature-top"><svg class="glyph" aria-hidden="true"><use href="#g-windows"/></svg><p class="feature-status"><span class="status status-done"><svg class="icon" aria-hidden="true"><use href="#g-check"/></svg>Built</span><span class="phase">Phase 3</span></p></div>
           <h3>Multiple windows</h3>
-          <p>Open a repository in another window, or move a tab to a new one. Desktop Plus's multi-window code is already merged; working with tabs across windows is the Phase 3 work.</p>
+          <p>Open a repository in another window, or move a tab to a new one from its menu, from the Window menu or by dragging it out. Every window comes back at the next launch. Checked in isolated test launches; dragging between real windows still needs a manual check.</p>
         </li>
         <li class="feature">
           <div class="feature-top"><svg class="glyph" aria-hidden="true"><use href="#g-merge"/></svg><p class="feature-status"><span class="status status-done"><svg class="icon" aria-hidden="true"><use href="#g-check"/></svg>Done</span><span class="phase">Base</span></p></div>
@@ -260,7 +260,7 @@
     <div class="container">
       <div class="section-head">
         <h2 id="roadmap-title">Where it stands</h2>
-        <p class="lead">Status on 5 December 2026, from the project's <a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max/blob/HEAD/docs/pro-max/PROGRESS.md" rel="noopener noreferrer">progress log</a>. The base is in place: Desktop Plus merged onto GitHub Desktop 3.7.1.</p>
+        <p class="lead">Status on 6 December 2026, from the project's <a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max/blob/HEAD/docs/pro-max/PROGRESS.md" rel="noopener noreferrer">progress log</a>. The base is in place: Desktop Plus merged onto GitHub Desktop 3.7.1.</p>
       </div>
       <ol class="roadmap">
         <li class="phase-step is-done">
@@ -277,18 +277,18 @@
           <p class="phase-state"><span class="status status-done">Done</span></p>
           <p>Tabs, one to three split panes, live refresh of visible panes and background badges. Checked end to end in isolated test launches; the look is still the plain first pass until Phase 4.</p>
         </li>
-        <li class="phase-step is-next">
-          <span class="phase-node" aria-hidden="true">3</span>
+        <li class="phase-step is-done">
+          <span class="phase-node" aria-hidden="true"><svg class="icon"><use href="#g-check"/></svg></span>
           <p class="phase-num">Phase 3</p>
           <h3>Multiple windows</h3>
-          <p class="phase-state"><span class="status status-planned">Planned</span><span class="phase-next">Up next</span></p>
-          <p>A repository open in several windows, and moving tabs between windows.</p>
+          <p class="phase-state"><span class="status status-done">Done</span></p>
+          <p>A repository open in several windows, every window restored at the next launch, and tabs moved between windows from the tab menu, the Window menu or by dragging. Checked end to end in isolated test launches; real cross-window dragging is best effort and still needs a manual check.</p>
         </li>
-        <li class="phase-step">
+        <li class="phase-step is-next">
           <span class="phase-node" aria-hidden="true">4</span>
           <p class="phase-num">Phase 4</p>
           <h3>Design pass</h3>
-          <p class="phase-state"><span class="status status-planned">Planned</span></p>
+          <p class="phase-state"><span class="status status-planned">Planned</span><span class="phase-next">Up next</span></p>
           <p>The tab bar and pane headers, designed after Fork and Arc and Safari tabs.</p>
         </li>
         <li class="phase-step">
