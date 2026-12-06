@@ -27,12 +27,12 @@ the Pro Max fork, compiled from the SDD ledger. A new engineer or agent can pick
 | Group | Rows | Open | Done | By type |
 | --- | --- | --- | --- | --- |
 | Phase 0 | 1 | 1 | 0 | minor 1 |
-| Phase 1 | 78 | 65 | 13 | carried 1, limitation 9, minor 62, not-verified 4, owner 2 |
+| Phase 1 | 78 | 63 | 15 | carried 1, limitation 9, minor 62, not-verified 4, owner 2 |
 | Phase 2 | 78 | 69 | 9 | carried 16, limitation 15, minor 45, not-verified 2 |
-| Phase 3 | 69 | 62 | 7 | carried 5, limitation 7, minor 49, not-verified 8 |
+| Phase 3 | 69 | 59 | 10 | carried 5, limitation 7, minor 49, not-verified 8 |
 | Phase 4 | 5 | 5 | 0 | limitation 3, minor 1, owner 1 |
 | Website track | 6 | 6 | 0 | carried 2, limitation 1, minor 3 |
-| **Total** | **237** | **208** | **29** | |
+| **Total** | **237** | **203** | **34** | |
 
 ## Phase 0 (Task 0)
 
@@ -60,7 +60,7 @@ the Pro Max fork, compiled from the SDD ledger. A new engineer or agent can pick
 | 4-1 | Task 4 | minor | `chunked-secure-store.ts` repeats the prefix in a constant and in a regex; the SSH credential files compute service names at module load (fine, `__DEV__` is build-time). | Build the regex from `pointerPrefix`. | S | final review triage | open |
 | 4-2 | Task 4 | minor | `keychain.ts` comment and `keychain-test.ts` hold the old names, so the `legacy-keychain-name` rule must not trip on them. | Rule matches service-name literals only, or allowlist `app/test/unit/pro-max/**`. | S | Task 11a | done (Task 11a, 691391dd6 and c6abe5a52) |
 | 4-3 | Task 4 | minor | No test for an endpoint containing special characters. | Add a test. | S | final review triage | open |
-| 5-1 | Task 5 | minor | No UI gate for GitHub sign-in when `.env.local` is absent: an empty client id opens a broken authorize URL. | Disable or explain the sign-in button. | M | final review triage | open |
+| 5-1 | Task 5 | minor | No UI gate for GitHub sign-in when `.env.local` is absent: an empty client id opens a broken authorize URL. | Disable or explain the sign-in button. | M | final review triage | done (Task 25b) |
 | 5-2 | Task 5 | minor | `showAccountSignInDialog` for a registered self-hosted GitLab, Forgejo or Gitea endpoint shows the cloud-URL message (not a regression). | Route to `showSelfHostedSignInDialog` as `invalidated-token.tsx` does. | S | final review triage | open |
 | 5-3 | Task 5 | minor | `loadOAuthEnv` is unused in production (`getOAuthReplacements` re-reads the file). | Remove or reuse. | S | final review triage | open |
 | 5-4 | Task 5 | minor | The oauth-config test "wires through oauth-env" is a source regex; the third-party-unavailable config cases pass trivially under `TEST_ENV`. | Behavioural tests. | S | final review triage | open |
@@ -110,7 +110,7 @@ the Pro Max fork, compiled from the SDD ledger. A new engineer or agent can pick
 | 11a-7 | Task 11a | limitation | The bare-literal rule is a text scan and cannot see template literals (`GitHub Desktop ${x}`), concatenation (`'GitHub Desktop ' + host`), `const svc = 'GitHub Desktop SSH'`, `\x20` or pieces, or exempt constants passed to a keychain call. | Accept; the keychain prefix helper is the guard. | S | final review triage | open |
 | 11a-8 | Task 11a | not-verified | The lsregister and keychain parsers had only seen fabricated output. | First live snapshot must parse real output. | S | Task 11b | done (Task 11b: checks (b) and (e) PASS with parsed items) |
 | 11a-9 | Task 11a | minor | Check (f), the real-profile fingerprint, could print PASS "identical" for an empty listing. | Empty listing is INCONCLUSIVE (exit 3). | S | Task 11b | done (Task 11b, 270f1c6df) |
-| 11b-1 | Task 11b | minor | `enforce-isolation.ts` accepts the app if any `--user-data-dir=<non-empty>` appears, but Chromium takes the last occurrence (`--user-data-dir=/x --user-data-dir=` is accepted though the effective value is empty). | Take the last occurrence. | S | final review triage | open |
+| 11b-1 | Task 11b | minor | `enforce-isolation.ts` accepts the app if any `--user-data-dir=<non-empty>` appears, but Chromium takes the last occurrence (`--user-data-dir=/x --user-data-dir=` is accepted though the effective value is empty). | Take the last occurrence. | S | final review triage | done (Task 25b) |
 | 11b-2 | Task 11b | minor | README ~l.105 "exits before it touches anything" is slightly absolute (the default-profile no-switch case is unit-tested and scratch-probed, not observed live); four reflowed comment blocks in `profile-import.ts` have over-long lines. | Reword; rewrap. | S | Task 24b (README) | open |
 | 11b-3 | Task 11b | minor | `.github/skills/testing/SKILL.md` ~l.594 still says the `.webm` files are recorded automatically (stale since recording became opt-in). | Fix the sentence. | S | final review triage | open |
 | 11b-4 | Task 11b | limitation | `app.setAppLogsPath()` (`main.ts` ~l.68) writes the real `~/Library/Logs/Electron` even under the wrapper (Pro Max's own file, disclosed). | Accept or set a logs path. | S | final review triage | open |
@@ -238,7 +238,7 @@ the Pro Max fork, compiled from the SDD ledger. A new engineer or agent can pick
 | 19e-C2 | Task 19e | minor | Unreadable keychain entries are re-read on every accounts notification (a locked keychain may re-prompt; a prompt left open stalls the queue). | Back off per key. | M | final review triage | open |
 | 19e-C3 | Task 19e | minor | `did-persist` is not emitted if an `onDidUpdate` listener throws inside `save()`. | Emit right after the users write. | S | final review triage | open |
 | 19e-p1 | Task 19e | minor | Pre-existing: the constructor's `migrateForkAccountIds` parses the users value unguarded. | Guard the parse. | S | final review triage | open |
-| 19e-p2 | Task 19e | minor | Pre-existing: `removeAccount` racing another window that signs the same account in again (`revokeNewerStoredCredential`). | Review in the security pass. | M | Task 25a (security review) | open |
+| 19e-p2 | Task 19e | minor | Pre-existing: `removeAccount` racing another window that signs the same account in again (`revokeNewerStoredCredential`). | Review in the security pass. | M | Task 25a (security review) | done (Task 25b) |
 | 19e-sec | Task 19e | carried | Security-sensitive: accounts adopted or forgotten across windows, keychain reads under the Pro Max prefix. The final review must give it an explicit security pass. | Dedicated security reviewer (Phase 5 D5). | M | Task 25a | open |
 | 19f-m1 | Task 19f | minor | The window-summary parser's `Array.isArray` guard is not pinned (mutant M17). | Add an `Object.assign([], {...})` to null case. | S | final review triage | open |
 | 19f-m2 | Task 19f | minor | No per-string length bound on summary names and paths; a window with more than 200 tabs has its summary rejected and the old one stays. | Clamp strings to about 4096. | S | final review triage | open |
@@ -265,7 +265,7 @@ the Pro Max fork, compiled from the SDD ledger. A new engineer or agent can pick
 | 19i-m1 | Task 19i | minor | The tab-movability derivation is duplicated in `app-store.ts` (~l.3936) and `workspace-menu-state.ts` (~l.205). | Share one helper (`isSelectionMovable`). | S | final review triage | open |
 | 19i-m2 | Task 19i | minor | The darwin-only Move Tab to New Window id sits in `allMenuIds`: a non-darwin build would throw "Unknown menu id" (macOS-only target). | Guard by platform or accept. | S | final review triage | open |
 | 19i-m3 | Task 19i | minor | `splitTabRight` computes `isSelectionMovable` and never uses it. | Remove. | S | final review triage | open |
-| 19j-m1 | Task 19j | minor | `onTabDraggedOut` has no `canMoveTab` pre-check: dragging a cloning or missing tab out, or pressing Escape outside every window, shows the 19h "could not be moved" dialog. | Return silently when `!canMoveTab(view)`. | S | Phase 5 fix wave (Task 25b) | open |
+| 19j-m1 | Task 19j | minor | `onTabDraggedOut` has no `canMoveTab` pre-check: dragging a cloning or missing tab out, or pressing Escape outside every window, shows the 19h "could not be moved" dialog. | Return silently when `!canMoveTab(view)`. | S | Phase 5 fix wave (Task 25b) | done (Task 25b) |
 | 19j-m2 | Task 19j | minor | The cursor is sampled when the IPC arrives, not at release (a macOS slide-back may delay `dragend`). | Make the interface carry a point. | M | final review triage | open |
 | 19j-m3 | Task 19j | limitation | The hit test knows only this app's windows: a release over another app's window that overlaps empty space opens a new window, and over one that overlaps one of ours moves the tab to ours. | Accept or ask the OS for the window under the pointer. | M | final review triage | open |
 | 19j-m4 | Task 19j | minor | Only `.workspace` accepts a foreign drag: a no-drop cursor shows over the toolbar, title bar and windows without a `Workspace`, although a release still moves the tab. | Accept drops at window level. | S | final review triage | open |
@@ -276,7 +276,7 @@ the Pro Max fork, compiled from the SDD ledger. A new engineer or agent can pick
 | 19k-m6 | Task 19k | minor | In `windows.e2e.ts` (~l.73) `let root` typing and a stale `w3`. | Tidy. | S | final review triage | open |
 | 19k-m7 | Task 19k | minor | Fixed sleeps in the windows spec (about 13 s in scenario 10); `waitForSlotPage` hand-rolls a poll. | Use polling waits. | S | final review triage | open |
 | 19k-m8 | Task 19k | minor | The slot regex is copied three times in the e2e helpers. | Comment that it mirrors `parseWorkspaceSlot`, or import it. | S | final review triage | open |
-| 19k-c1 | Task 19k | carried | Development-only app defect: reloading the launch window re-applies its `keep=` list (`ui/index.tsx` removes stale workspace keys at every load of a window whose hash carries one) and deletes another open window's saved workspace key (`promax.workspace.1` while slot 1 was still open, both runs). Slot 1 writes its key again at its next workspace change; by code reading, a quit before that would reopen slot 1 empty, and reloading a window opened for a repository removes its own saved workspace. Reload is in the View menu of development builds only; whether its accelerator fires in a production build was not checked. | Strip `keep=` from the hash after the first apply. | S | Phase 5 fix wave (Task 25b) | open |
+| 19k-c1 | Task 19k | carried | Development-only app defect: reloading the launch window re-applies its `keep=` list (`ui/index.tsx` removes stale workspace keys at every load of a window whose hash carries one) and deletes another open window's saved workspace key (`promax.workspace.1` while slot 1 was still open, both runs). Slot 1 writes its key again at its next workspace change; by code reading, a quit before that would reopen slot 1 empty, and reloading a window opened for a repository removes its own saved workspace. Reload is in the View menu of development builds only; whether its accelerator fires in a production build was not checked. | Strip `keep=` from the hash after the first apply. | S | Phase 5 fix wave (Task 25b) | done (Task 25b) |
 | 19k-c2 | Task 19k | limitation | The webpack build type-checks `app/test/**`, so a spec with unused imports fails the build (the first Phase 3 e2e build exited 1 on TS6133). | Keep helper imports used when building e2e. | S | final review triage | open |
 | 19k-nv | Task 19k | not-verified | Not verified by the Phase 3 acceptance run: (a) the native drawing of the tab context menu and the Window menu, and real mouse clicks (the spec calls the items' `click()` or emits the menu event); (b) restore of windows with split panes (each window had one pane in scenario 7) and asserted bounds and focus; (c) restore after a crash or forced exit, and after an import relaunch; (d) a real cross-window drag (19j-k); (e) the app's own network traffic during the runs. | Owner checks and the Task 22b matrix. | M | Task 22b, Task 23c | open |
 

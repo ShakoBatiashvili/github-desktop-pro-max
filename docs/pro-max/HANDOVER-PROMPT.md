@@ -26,7 +26,7 @@ once on a Mac (Apple Silicon only). It must coexist with the owner's real GitHub
  1. docs/pro-max/HANDOVER.md     MASTER FILE. 13 sections: state (2), owner decisions (3), safety rules (4), resume
                                  commands (5), method (6), document map (7), code map (8), WHAT IS LEFT (9), phase gate
                                  and push protocol (10), owner-only items (11), traps (12), when to ask (13).
- 2. docs/pro-max/TASK-LOG.md     One row per task: status, commits, review outcome. 45 of 50 units complete.
+ 2. docs/pro-max/TASK-LOG.md     One row per task: status, commits, review outcome. 46 of 50 units complete.
  3. docs/pro-max/RULINGS.md      "Standing rules" (S1-S23) first, then every ruling by phase (R1-R108). Binding.
  4. docs/pro-max/DEFERRED.md     Open minor findings, limits, unverified items (about 208 open). Read the rows tagged
                                  for the task you start; triage the rest only in Task 25a.
@@ -49,7 +49,7 @@ app/test/e2e/README.md, script/pro-max/README.md.
   (multiple windows, Tasks 19a-19k) passed its gate: both tsc configs, lint, preflight (0 hits), unit tests 5242 run /
   5240 pass / 0 fail / 2 skipped (pre-existing), and real isolated launches: windows.e2e 11/11, workspace.e2e 11/11,
   app-launch.e2e 3/3.
-- 45 of the plan's 50 task units are done (90%). Task 21 is implemented and verified. The 36 light and dark
+- 46 of the plan's 50 task units are done (92%). Task 21 is implemented and verified. The 36 light and dark
   screenshots are in docs/pro-max/screenshots/. Owner visual review and tag promax-p4 remain pending under R107.
 - Task 22b is complete. Adding a repository through a symlink reuses the existing tab. All five hardening
   scenarios and the full isolated suite passed (30 passed, two opt-in capture tests skipped). Unit tests passed
@@ -62,20 +62,20 @@ app/test/e2e/README.md, script/pro-max/README.md.
   installer checks, backup and rollback. The full unit run passed 5,280 tests with two existing skips.
 - Tasks 24a and 24b are complete. The Plus and upstream merge rehearsals reproduced their preview conflict lists.
   The trunk fingerprint stayed the same. SYNC.md and the README document the sync process and app use.
-- Task 25a reviewed the complete branch and recorded all 36 ledger rulings. Task 25b is applying and verifying
-  the findings. The renderer reload regression 19k-c1 now passes in the isolated windows suite.
+- Task 25a reviewed the complete branch and recorded all 36 ledger rulings. Task 25b closed the findings and the
+  scoped re-review passed at `44a58229d`. Task 23b is checking the production bundle from that reviewed head.
 - The 480 px compact header shows the worktree, branch and push/pull buttons with their full accessible names.
   Workspace e2e uses toBeInViewport for branch and push/pull.
-- NOT verified by any run yet: live GitHub sign-in; a packaged-app launch (user agent, Dock icon, dark/tinted icons,
-  real app.relaunch()); the import from the real GitHub Desktop folder; real cross-window tab dragging (cannot be
-  automated); the app's own background network traffic; check (f) of the coexistence script. Never claim these.
+- The first packaged smoke launch verified the network token and coexistence while GitHub Desktop ran. The owner
+  session still covers live GitHub sign-in, Dock and Finder appearance, the real-profile import and coexistence
+  fingerprint, and native cross-window dragging. A real import relaunch is optional during the owner session.
 
 # 3. NEXT, IN THIS ORDER (details: HANDOVER.md section 9; full text: TASKS.md)
 
  A. Task 21 (Phase 4) is complete. Under R107 the owner review can proceed alongside Phase 5. Do not cut
     promax-p4 without the owner's word. Design feedback goes into the fix wave 25b.
- B. The final review (25a) is complete. Next: finish the 25b fix wave and scoped re-review;
-    23b production build + packaged checks; 23c install + the owner's first launch (ONE continuous OWNER session,
+ B. The final review (25a) and fix wave (25b) are complete. Next: finish Task 23b packaged checks;
+    23c install + the owner's first launch (ONE continuous OWNER session,
     never an agent step); 25c scan, push, tag promax-p5, draft PR, final report.
  C. Task S3 (website refresh with real screenshots) after Tasks 21 and 23. Site pushes are controller-only after review
     and a secret + identity scan.

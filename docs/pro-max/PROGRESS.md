@@ -584,8 +584,8 @@ the merged tree remain steps for an actual sync.
 ## Final review
 
 On 2026-12-07, two read-only Codex reviewers examined `6cba9e984..53ac66ebe`
-separately for correctness and security. The plan named Opus; the available
-Codex reviewers were used. The controller recorded all 36 rulings in the
+separately for correctness and security. The plan named Opus. The review used
+the available Codex reviewers. The controller recorded all 36 rulings in the
 local review ledger. Four Important findings entered the fix wave. They
 concerned cross-window credential replacement, renderer reloads, installer
 replacement and validation of isolated profile arguments.
@@ -594,5 +594,12 @@ The targeted regressions failed before their fixes. The isolated window test
 now retains both workspaces through reloads. Two isolated renderers also
 proved they share the same exclusive Web Lock. Temporary-bundle tests verified
 safe rejection of competing installs and of a foreign destination that
-appeared during staging. Full verification and the scoped re-review are
-recorded when Task 25b closes.
+appeared during staging.
+
+The scoped follow-up review cleared the logic that preserves a newer sign-in
+during automatic invalidation and legacy metadata migration. All 153 focused
+credential tests passed. The final reviewed source head was
+`44a58229d84797edd09b773d50ae83993c9b27ee`. Both TypeScript projects, lint and
+preflight passed. Full verification passed 5,294 unit tests with two existing
+skips, 40 script tests, and 31 isolated unpackaged end-to-end tests with 13
+opt-in skips.

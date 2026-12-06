@@ -13,9 +13,9 @@ rulings or incidents. Rulings are in `RULINGS.md`; open findings are in `DEFERRE
 | 2 Workspace core | 12, 13, 14, 15a, 15b, 15c, 16a, 16b, 17, 18 | 10 | complete; gate passed, `promax-p2` pushed |
 | 3 Multiple windows | 19a to 19k | 11 | 11 of 11 complete; gate passed (tsc x2, lint, 5240 of 5242 unit tests with 2 pre-existing skips, preflight 0, e2e 11/11 + 11/11 + 3/3); tag `promax-p3` |
 | 4 Design pass | 20, 21 | 2 | 2 complete; owner visual review pending |
-| 5 Hardening and install | 22a to 25c | 12 | 8 complete through 25a |
+| 5 Hardening and install | 22a to 25c | 12 | 9 complete through 25b |
 | Website track | S1, S2, S3 | 3 | 2 complete (S1, S2), S3 not started |
-| **Total** | | **50** | **45 complete, 1 in progress, 4 not started** |
+| **Total** | | **50** | **46 complete, 1 in progress, 3 not started** |
 
 Unit-test counts are written as total / pass / skipped from the last full `npm run test:unit` run before the task
 was marked complete (0 failures wherever a full run is recorded). A full run is not recorded for Task 1; Tasks 19e and
@@ -99,7 +99,8 @@ Phase 3 is complete (19a to 19k). Gate: tsc (both configs), lint, the full unit 
 | 24a | Sync dry run | complete | 776cb92db | Matched preview and rehearsal paths for both source refs. | Docs only | 17 conflicts with Plus, 16 with upstream. The trunk fingerprint stayed the same. |
 | 24b | Sync playbook and README instructions | complete | 53ac66ebe | Checked commands and menu shortcuts against source. | Docs only | Lint and preflight passed. |
 | 25a | Final review and deferred triage | complete | Reviewed `53ac66ebe` | Two independent read-only reviews found four Important issues and zero Critical issues. | Static review | 36 controller rulings in the local ledger. |
-| 25b | Fix wave | in progress | Pending | Scoped re-review follows the full gate. | Pending | Separate commits for review findings. |
+| 25b | Fix wave | complete | `53ac66ebe..44a58229d` | One follow-up closed the remaining Important findings. Scoped re-review passed. | 5296 / 5294 / 2; 40 script tests | 31 isolated e2e tests passed, 13 opt-in skips. Reviewed source head `44a58229d`. |
+| 23b | Production build and packaged checks | in progress | Built `44a58229d` | Signature and first isolated launch verified. | See 25b | Full packaged suite and performance benchmark pending. |
 
 ## Website track
 
@@ -111,9 +112,8 @@ Phase 3 is complete (19a to 19k). Gate: tsc (both configs), lint, the full unit 
 
 ## Not started
 
-Tasks 23b, 23c, 25c and S3 have no work recorded. Titles are those of the `TASKS.md` headings.
+Tasks 23c, 25c and S3 have no work recorded. Titles are those of the `TASKS.md` headings.
 
-- 23b: Production build and packaged checks (controller)
 - 23c: Install and the owner's first launch
 - 25c: Scan, push, draft PR and the final report (controller)
 - S3: Refresh after the app exists (after Tasks 21 and 23)
