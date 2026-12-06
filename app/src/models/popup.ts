@@ -573,6 +573,7 @@ export type PopupDetail =
     }
   | {
       type: PopupType.PushProtectionError
+      repository: Repository | null
       secrets: ReadonlyArray<ISecretScanResult>
     }
   | {

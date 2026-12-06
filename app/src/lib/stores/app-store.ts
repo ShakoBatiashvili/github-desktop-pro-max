@@ -16441,17 +16441,15 @@ export class AppStore extends TypedBaseStore<IAppState> {
   }
 
   public async _createPushProtectionBypass(
+    repository: Repository | null,
     reason: BypassReasonType,
     placeholderId: string,
     bypassURL: string
   ): Promise<IAPICreatePushProtectionBypassResponse | null> {
-    const repository = this.selectedRepository
-    if (
-      repository === null ||
-      repository instanceof CloningRepository ||
-      isRepositoryWithGitHubRepository(repository) === false
-    ) {
-      log.error('[_createPushProtectionBypass] - No GitHub repository selected')
+    if (repository === null || !isRepositoryWithGitHubRepository(repository)) {
+      log.error(
+        '[_createPushProtectionBypass] - No GitHub repository for the failed push'
+      )
       return null
     }
 

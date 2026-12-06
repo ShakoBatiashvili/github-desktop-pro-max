@@ -3373,6 +3373,7 @@ export class App extends React.Component<IAppProps, IAppState> {
           <PushProtectionErrorDialog
             key="push-protection-error"
             secrets={popup.secrets}
+            repository={popup.repository}
             onDelegatedBypassLinkClick={this.onSecretDelegatedBypassLinkClick}
             onRemediationInstructionsLinkClick={
               this.onSecretRemediationInstructionsLinkClick
@@ -3685,7 +3686,10 @@ export class App extends React.Component<IAppProps, IAppState> {
     return this.props.repositoryStateManager.get(repository).pullRequestState
   }
 
-  private openBypassPushProtection = (secret: ISecretScanResult) => {
+  private openBypassPushProtection = (
+    repository: Repository | null,
+    secret: ISecretScanResult
+  ) => {
     return new Promise<IAPICreatePushProtectionBypassResponse | null>(
       resolve => {
         this.props.dispatcher.showPopup({
@@ -3695,7 +3699,7 @@ export class App extends React.Component<IAppProps, IAppState> {
             secret: ISecretScanResult,
             reason: BypassReasonType
           ) => {
-            this.bypassPushProtection(secret, reason)
+            this.bypassPushProtection(repository, secret, reason)
               .then(response => {
                 this.recordSecretBypassStats(reason)
                 resolve(response)
@@ -3740,10 +3744,12 @@ export class App extends React.Component<IAppProps, IAppState> {
   }
 
   private bypassPushProtection = (
+    repository: Repository | null,
     secret: ISecretScanResult,
     reason: BypassReasonType
   ): Promise<IAPICreatePushProtectionBypassResponse | null> => {
     return this.props.dispatcher.createPushProtectionBypass(
+      repository,
       reason,
       secret.id,
       secret.bypassURL

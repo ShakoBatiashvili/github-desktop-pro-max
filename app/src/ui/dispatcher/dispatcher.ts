@@ -5310,11 +5310,13 @@ export class Dispatcher {
   }
 
   public async createPushProtectionBypass(
+    repository: Repository | null,
     reason: BypassReasonType,
     placeholderId: string,
     bypassURL: string
   ): Promise<IAPICreatePushProtectionBypassResponse | null> {
     return this.appStore._createPushProtectionBypass(
+      repository,
       reason,
       placeholderId,
       bypassURL

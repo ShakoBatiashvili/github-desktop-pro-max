@@ -6,6 +6,7 @@ import { PushProtectionErrorLocation } from './push-protection-error-location'
 import { IAPICreatePushProtectionBypassResponse } from '../../lib/api'
 import { Octicon } from '../octicons'
 import * as octicons from '../octicons/octicons.generated'
+import { Repository } from '../../models/repository'
 
 /** Represents the location of a detected secret detected on push  */
 export interface ISecretLocation {
@@ -32,11 +33,15 @@ export interface ISecretScanResult {
 }
 
 interface IPushProtectionErrorDialogProps {
+  /** The repository whose push raised the error, if the error identified it. */
+  readonly repository: Repository | null
+
   /** The secrets that were detected on push */
   readonly secrets: ReadonlyArray<ISecretScanResult>
 
   /** The function to call when the user clicks the bypass button */
   readonly bypassPushProtection: (
+    repository: Repository | null,
     secret: ISecretScanResult
   ) => Promise<IAPICreatePushProtectionBypassResponse | null>
 
@@ -125,7 +130,10 @@ export class PushProtectionErrorDialog extends React.Component<
 
   private bypassSecret = (secret: ISecretScanResult) => {
     return async () => {
-      const bypassed = await this.props.bypassPushProtection(secret)
+      const bypassed = await this.props.bypassPushProtection(
+        this.props.repository,
+        secret
+      )
       if (bypassed) {
         this.setState(prevState => ({
           secretsBypassed: new Map(prevState.secretsBypassed).set(
