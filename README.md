@@ -20,24 +20,30 @@ touching the other's links, sign-ins or data.
 
 ## Status
 
-Phases 2 to 4 are **planned and not built**. The workspace features below do not exist in the
-code yet. Phase 1 has been built and started, unpackaged, in isolated test launches next to a
-running GitHub Desktop; the coexistence checks passed, except the fingerprint of GitHub Desktop's
-profile, which was skipped because it was running. The results, and what was not verified, are in [`docs/pro-max/PROGRESS.md`](docs/pro-max/PROGRESS.md). The packaged app has never
-been launched, installed or signed in to GitHub.
+Phases 1 to 3 are **built and tested**: the identity and isolation work, the workspace (tabs, split
+panes, live refresh) and multiple windows. They have run only as unpackaged, isolated test launches
+(Playwright, a temporary profile each time) next to a running GitHub Desktop; the coexistence
+checks passed, except the fingerprint of GitHub Desktop's profile, which was skipped because it was
+running. The measured results, and what was not verified, are in
+[`docs/pro-max/PROGRESS.md`](docs/pro-max/PROGRESS.md). The design pass (Phase 4) and hardening,
+installation and the final review (Phase 5) are **not done**. The packaged app has never been
+launched, installed or signed in to GitHub.
+
+The detailed, always-current record is in `docs/pro-max/`: [`HANDOVER.md`](docs/pro-max/HANDOVER.md)
+(start here), [`TASK-LOG.md`](docs/pro-max/TASK-LOG.md) (status of every task),
+[`ARCHITECTURE.md`](docs/pro-max/ARCHITECTURE.md) (code map), [`RULINGS.md`](docs/pro-max/RULINGS.md)
+(decisions) and [`DEFERRED.md`](docs/pro-max/DEFERRED.md) (open findings).
 
 | Phase | What | Status |
 | --- | --- | --- |
 | 0. Base | Desktop Plus merged onto GitHub Desktop 3.7.1; type checks, lint and unit tests recorded in [`docs/pro-max/BASES.md`](docs/pro-max/BASES.md) | Merged and baseline recorded |
 | 1. Identity and isolation | Own name, bundle ID, URL schemes, keychain names, OAuth App, original icon, no auto-update or telemetry, restricted repository import, macOS only | Done; first build and isolated unpackaged launches checked (Task 11): GitHub Desktop's URL scheme registrations and keychain items unchanged, no request to its update host. GitHub Desktop's profile fingerprint was skipped (it was running) |
-| 2. Workspace | Tabs, one to three split panes, live refresh of visible repositories, background badges | Planned |
-| 3. Multi-window | A repository open in several windows, moving tabs between windows | Planned |
-| 4. Design pass | Visual design of the new surfaces (tab bar, pane header), checked against reference apps | Planned |
-| 5. Verification and install | End-to-end tests, performance check, ad-hoc signed install in `/Applications` next to GitHub Desktop | Planned |
+| 2. Workspace | Tabs, one to three split panes, live refresh of visible repositories, background badges | Done; end-to-end 11 of 11 in isolated launches (`promax-p2`) |
+| 3. Multi-window | A repository open in several windows, session restore, shared repository list and accounts, moving tabs between windows (context menu, Window menu, drag out) | Done; end-to-end 11 of 11 in isolated launches. Real cross-window dragging is best-effort and needs the owner's manual check |
+| 4. Design pass | Visual design of the new surfaces (tab bar, pane header), checked against reference apps | Design study done; implementation (Task 21) not started; needs the owner's visual review |
+| 5. Verification and install | Hardening end-to-end tests, performance checks, final review, ad-hoc signed install in `/Applications` next to GitHub Desktop | Not started |
 
-### Planned: what Pro Max will add
-
-These are the goals, not features you can use today.
+### What Pro Max adds
 
 - **Tabs.** One tab per repository, per window. A repository is open in at most one tab of a
   window; opening it again focuses the existing tab.
@@ -45,10 +51,12 @@ These are the goals, not features you can use today.
   minimum pane width of 480 px and the layout remembered across launches.
 - **Live panes.** Visible panes watch their working tree (debounced by 600 ms); background
   tabs refresh their badges about every 60 seconds and fully refresh when activated.
-- **Multiple windows.** A repository may be open in different windows. Tabs can be moved to a
-  new window.
-- **Design.** New surfaces are designed after Fork and Arc / Safari tabs; everything else keeps
-  GitHub Desktop's look.
+- **Multiple windows.** A repository may be open in different windows. Every window restores
+  with its tabs and panes at the next launch. A tab can be moved to another or a new window from
+  its context menu, from Window > Move Tab to New Window, or by dragging it out of the strip. The
+  repository list and the signed-in accounts follow along between windows.
+- **Design (not yet implemented).** New surfaces are to be designed after Fork and Arc / Safari
+  tabs; everything else keeps GitHub Desktop's look.
 
 The full decision table, architecture and phase list are in
 [`docs/pro-max/PLAN.md`](docs/pro-max/PLAN.md), which is the original plan: where it differs from
@@ -70,6 +78,11 @@ it, Phase 1 changed:
 - the one-time repository import from GitHub Desktop;
 - an original application icon, drawn for this project (`docs/pro-max/ICON.svg`, regenerated
   with `node script/pro-max/make-icons.mjs`).
+
+Phases 2 and 3 then added the workspace and multi-window code: pure logic in
+`app/src/lib/workspace/`, the React surfaces in `app/src/ui/workspace/`, window lifecycle,
+restore, routing and tab moves in `app/src/main-process/`, and the end-to-end specs in
+`app/test/e2e/`. [`docs/pro-max/ARCHITECTURE.md`](docs/pro-max/ARCHITECTURE.md) maps all of it.
 
 ## Requirements
 
@@ -301,6 +314,14 @@ Phase 5).
 
 ## Documentation
 
+- [`docs/pro-max/HANDOVER.md`](docs/pro-max/HANDOVER.md): **start here** to continue the project
+  (state, safety rules, how to resume, what is left); [`HANDOVER-PROMPT.md`](docs/pro-max/HANDOVER-PROMPT.md)
+  is a prompt that starts a new agent on it.
+- [`docs/pro-max/ARCHITECTURE.md`](docs/pro-max/ARCHITECTURE.md): a code map of everything Pro Max added.
+- [`docs/pro-max/TASK-LOG.md`](docs/pro-max/TASK-LOG.md): status, commits and review outcome of every task.
+- [`docs/pro-max/RULINGS.md`](docs/pro-max/RULINGS.md): standing rules and every decision made.
+- [`docs/pro-max/DEFERRED.md`](docs/pro-max/DEFERRED.md): open findings, limits and unverified items.
+- [`docs/pro-max/PROGRESS.md`](docs/pro-max/PROGRESS.md): measured results of the real launches.
 - [`docs/pro-max/PLAN.md`](docs/pro-max/PLAN.md): decisions, findings, strategy, phases, risks.
 - [`docs/pro-max/TASKS.md`](docs/pro-max/TASKS.md): the implementation task list.
 - [`docs/pro-max/BASES.md`](docs/pro-max/BASES.md): base commits and the test baseline.

@@ -244,7 +244,8 @@ narrow column in a 500px pane. All are DESIGN 4.2 / 4.8 work that Task 21 implem
 ## Task 19k: Phase 3 end-to-end acceptance (2026-12-06)
 
 Machine: macOS 27.0 (Darwin 27.0.0) on Apple Silicon; primary display work area 2056x1290 points
-(scale 2). The real GitHub Desktop was not started, quit or opened by these runs.
+(scale 2). Nothing in these specs or their helpers starts, quits or opens the real GitHub Desktop (checked by
+reading the code); the runs did not take a process list of it.
 
 **Build.** `npm run test:e2e:build:unpackaged`, outside the wrapper, behind the preflight. The app
 source is that of `122bae837` (Task 19j); this task changed only test files. The first build exited
@@ -277,7 +278,7 @@ Windows are told apart by their workspace slot (`ws=` in the URL hash). Slot 0 i
 | 4 | a repository added in one window appears in the other | pass x2 | `repo-d`, added in slot 1, listed in slot 0's repository list 117 / 112 ms after the add returned |
 | 5 | removing a repository in one window closes its tab in the other | pass x2 | `repo-c`'s tab gone from slot 0 290 / 256 ms after Remove in slot 1; its folder stayed |
 | 6 | a repository open in another window is routed there | pass x2 | slot 1 had the focus (macOS let it take it); a `second-instance` event with `--cli-open=<repo-b>` selected `repo-b` in slot 0 after 44 / 64 ms; slot 1's tabs did not change; the focus moved to slot 0 |
-| 7 | relaunch restores every window with its tabs, panes and widths | pass x2 | session at quit: open slots 0 and 1, focused slot 0. **R8:** slot 0 showed its tabs 1189 / 1176 ms after the launch call, slot 1 2051 / 1981 ms. Saved workspaces deep-equal and tab names equal per slot; bounds unchanged (logged); slot 0 focused |
+| 7 | relaunch restores every window with its tabs, panes and widths | pass x2 | session at quit: open slots 0 and 1, focused slot 0. **R8:** slot 0 showed its tabs 1189 / 1176 ms after the launch call, slot 1 2051 / 1981 ms. Saved workspaces deep-equal and tab names equal per slot; bounds and focus logged, not asserted |
 | 8 | a window closed before quitting is not restored and its saved workspace is removed | pass x2 | session at quit: open slot 0 only; one window, slot 0, after 3 s more; workspace keys `promax.workspace.0` only (both slots before the close) |
 | 9 | (extra) a reloaded window keeps its one-tab strip while another window is open | pass x2 | slot 0 with one tab, slot 1 open: after `webContents.reload()` the app mounted in 875 / 880 ms and the strip showed its tab at 903 / 898 ms, still there 1 s later (the 19h re-send of the window count) |
 | 10 | (extra) idle windows send nothing to each other; an added repository reaches the other window | pass x2 | 0 `shared-state-changed` messages in 4 s idle; after Add Repository in slot 0, the first message (`repositories`) reached slot 1 after 588 / 571 ms; 2 / 1 messages to slot 1 in all, none to slot 0 (no echo), none in the following 4 s (R6) |
@@ -299,8 +300,8 @@ How the spec reaches what it cannot click (test code only, all in `windows-helpe
 launch window's `keep=` list again: `ui/index.tsx` removes stale workspace keys at every load of a
 window whose hash carries one. With slot 1 opened after the launch, reloading slot 0 removed
 `promax.workspace.1` while slot 1 was still open (both runs: keys 0 and 1 before, 0 after). Slot 1
-writes its key again at its next workspace change (scenario 11's move did). By code reading, not
-run: the store saves the workspace only when it changes (`applyWorkspace`) or is restored, never at
+writes its key again at its next workspace change (by code reading; no scenario checks the keys after
+the reload). By code reading, not run: the store saves the workspace only when it changes (`applyWorkspace`) or is restored, never at
 unload or quit, so a quit before that change would reopen slot 1 empty, since `restore` mode never
 falls back. By the same code (not run),
 reloading a window opened for a repository (`wsmode=empty`) removes its own saved workspace and
