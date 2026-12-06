@@ -35,6 +35,26 @@ cdhash() {
   printf '%s\n' "$output" | /usr/bin/awk -F= '$1 == "CDHash" {print $2}'
 }
 
+check_target() {
+  local target="$1" identifier="$2"
+  if [ -L "$target" ] || { [ -e "$target" ] && [ "$(bundle_id "$target")" != "$identifier" ]; }; then
+    fail "The existing path is not a Pro Max bundle: $target"
+    return 1
+  fi
+}
+
+check_quarantine() {
+  local attributes
+  if ! attributes=$(xattr "$1"); then
+    fail 'Could not read the bundle quarantine attributes.'
+    return 1
+  fi
+  if printf '%s\n' "$attributes" | /usr/bin/grep -Fqx 'com.apple.quarantine'; then
+    fail 'The bundle copy has a quarantine attribute.'
+    return 1
+  fi
+}
+
 install_main() (
   set -u
 
@@ -89,10 +109,7 @@ install_main() (
     1) ;;
     *) fail 'Could not check whether GitHub Desktop Pro Max is running.'; return 1 ;;
   esac
-  if [ -L "$target" ] || { [ -e "$target" ] && [ "$(bundle_id "$target")" != "$identifier" ]; }; then
-    fail "The existing path is not a Pro Max bundle: $target"
-    return 1
-  fi
+  check_target "$target" "$identifier" || return 1
   if [ "$target" -ef "$source" ]; then
     fail 'The source bundle is already at the install path.'
     return 1
@@ -103,14 +120,19 @@ install_main() (
     return 0
   fi
 
-  local expected backup='' stage
+  local expected backup='' stage=''
   expected=$(cdhash "$source") || return 1
   if [ -z "$expected" ]; then
     fail 'Could not read the source bundle CDHash.'
     return 1
   fi
+  local lock="$target_dir/.promax-install.lock"
+  if ! mkdir -- "$lock"; then
+    fail 'A Pro Max install is already in progress, or the destination could not be locked.'
+    return 1
+  fi
+  trap '[ -z "$stage" ] || rm -rf -- "$stage"; rmdir -- "$lock"' EXIT
   stage=$(mktemp -d "$target_dir/.promax-install.XXXXXX") || return 1
-  trap 'rm -rf -- "$stage"' EXIT
 
   if ! ditto "$source" "$stage/$bundle" ||
      ! codesign --verify --deep --strict "$stage/$bundle" ||
@@ -118,11 +140,9 @@ install_main() (
     fail 'The bundle copy did not match the verified source.'
     return 1
   fi
-  if xattr -p com.apple.quarantine "$stage/$bundle" >/dev/null 2>&1; then
-    fail 'The bundle copy has a quarantine attribute.'
-    return 1
-  fi
+  check_quarantine "$stage/$bundle" || return 1
 
+  check_target "$target" "$identifier" || return 1
   if [ -e "$target" ]; then
     backup="${TMPDIR:-/tmp}/promax-previous-install.$(date +%Y%m%d%H%M%S).app"
     if [ -e "$backup" ] || [ -L "$backup" ]; then
@@ -131,7 +151,7 @@ install_main() (
     fi
     mv -- "$target" "$backup" || return 1
   fi
-  if ! mv -- "$stage/$bundle" "$target"; then
+  if ! mv -- "$stage/$bundle" "$target_dir/"; then
     if [ -n "$backup" ] && [ ! -e "$target" ]; then
       mv -- "$backup" "$target" || fail "The previous app is saved at $backup"
     fi
@@ -140,7 +160,7 @@ install_main() (
 
   if ! codesign --verify --deep --strict "$target" ||
      [ "$(cdhash "$target")" != "$expected" ] ||
-     xattr -p com.apple.quarantine "$target" >/dev/null 2>&1; then
+     ! check_quarantine "$target"; then
     fail 'The installed bundle failed signature, CDHash or quarantine verification.'
     if mv -- "$target" "$stage/$bundle" && [ -n "$backup" ]; then
       mv -- "$backup" "$target" || fail "The previous app is saved at $backup"

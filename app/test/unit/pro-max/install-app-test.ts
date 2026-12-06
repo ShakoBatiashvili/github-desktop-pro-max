@@ -69,9 +69,33 @@ esac
     writeFile(join(bin, 'pgrep'), '#!/bin/sh\nexit "${FAKE_PGREP:-1}"\n', {
       mode: 0o755,
     }),
-    writeFile(join(bin, 'xattr'), '#!/bin/sh\nexit "${FAKE_QUARANTINE:-1}"\n', {
-      mode: 0o755,
-    }),
+    writeFile(
+      join(bin, 'xattr'),
+      `#!/bin/sh
+if [ "$1" = -p ]; then exit "\${FAKE_QUARANTINE:-1}"; fi
+case "\${FAKE_QUARANTINE:-1}" in
+  0) printf '%s\n' com.apple.quarantine ;;
+  1) exit 0 ;;
+  *) exit 2 ;;
+esac
+`,
+      { mode: 0o755 }
+    ),
+    writeFile(
+      join(bin, 'ditto'),
+      `#!/bin/sh
+target="$PROMAX_INSTALL_DIR/${bundleName}"
+if [ "\${FAKE_TARGET_APPEARS:-0}" = 1 ]; then
+  mkdir "$target" && printf 'another application\n' > "$target/foreign"
+fi
+if [ "\${FAKE_COMPETING_INSTALL:-0}" = 1 ]; then
+  FAKE_COMPETING_INSTALL=0 /bin/bash "$PROMAX_INSTALL_SCRIPT" "$1" > "$TMPDIR/competing.out" 2>&1
+  printf '%s\n' "$?" > "$TMPDIR/competing.status"
+fi
+exec /usr/bin/ditto "$@"
+`,
+      { mode: 0o755 }
+    ),
     bundle(source),
   ])
 
@@ -83,6 +107,7 @@ esac
       env: {
         PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`,
         PROMAX_INSTALL_DIR: apps,
+        PROMAX_INSTALL_SCRIPT: script,
         TMPDIR: temp,
         ...overrides,
       },
@@ -198,6 +223,50 @@ describe('Pro Max installer', { skip: process.platform !== 'darwin' }, () => {
     )
     assert.deepEqual(await readdir(apps), [bundleName])
     assert.deepEqual(await readdir(temp), [])
+  })
+
+  it('preserves a different app that appears while the new bundle is copied', async t => {
+    const { run, apps, target, temp } = await fixture(t)
+    const result = run([], { FAKE_TARGET_APPEARS: '1' })
+    assert.equal(result.status, 1, result.stderr)
+    assert.match(result.stderr, /existing path/)
+    assert.equal(
+      await readFile(join(target, 'foreign'), 'utf8'),
+      'another application\n'
+    )
+    assert.deepEqual(await readdir(apps), [bundleName])
+    assert.deepEqual(await readdir(temp), [])
+  })
+
+  it('serializes replacements at a shared destination', async t => {
+    const { run, apps, target, temp } = await fixture(t)
+    await bundle(target, { executable: '#!/bin/sh\nexit 42\n' })
+    const result = run([], { FAKE_COMPETING_INSTALL: '1' })
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(await readFile(join(temp, 'competing.status'), 'utf8'), '1\n')
+    assert.match(
+      await readFile(join(temp, 'competing.out'), 'utf8'),
+      /install is already in progress/
+    )
+    assert.deepEqual(await readdir(apps), [bundleName])
+    assert.deepEqual(await readdir(target), ['Contents'])
+    const backups = (await readdir(temp)).filter(name => name.endsWith('.app'))
+    assert.equal(backups.length, 1)
+    assert.match(
+      await readFile(
+        join(temp, backups[0], 'Contents', 'MacOS', 'ProMax'),
+        'utf8'
+      ),
+      /exit 42/
+    )
+  })
+
+  it('refuses a copy whose quarantine attributes cannot be read', async t => {
+    const { run, apps } = await fixture(t)
+    const result = run([], { FAKE_QUARANTINE: '2' })
+    assert.equal(result.status, 1, result.stderr)
+    assert.match(result.stderr, /could not read.*quarantine/i)
+    assert.deepEqual(await readdir(apps), [])
   })
 
   it('a dry run checks everything and changes nothing', async t => {
