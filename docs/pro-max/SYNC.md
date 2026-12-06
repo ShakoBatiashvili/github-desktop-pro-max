@@ -11,8 +11,7 @@ mirror from `upstream/development` with `git switch development` and
 `git merge --ff-only upstream/development`. `gh-pages` is the site's independent
 worktree and branch. Task 25c creates `pro-max/review-base` as the frozen base for
 the draft review. Lightweight tags mark the reviewed phases on the trunk.
-`promax-p1` through `promax-p3` are present. `promax-p4` awaits the owner's visual
-review, and Task 25c creates `promax-p5`. Use a short-lived `sync/<yyyy-mm-dd>`
+`promax-p1` through `promax-p4` are present. Task 25c creates `promax-p5`. Use a short-lived `sync/<yyyy-mm-dd>`
 branch for each sync.
 
 You can disable push URLs for the source remotes.

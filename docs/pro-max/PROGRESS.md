@@ -371,7 +371,11 @@ but the tooltip did not appear in the exported PNG.
 The pane body stayed at the same vertical position during activation. The
 header measured 36 px in all tested states. This run exercised keyboard and
 pointer layout in Electron with test-generated drag events. The visual
-acceptance and Phase 4 tag still require the owner under R107.
+acceptance and Phase 4 tag were pending at that checkpoint.
+
+On 2026-12-07 the owner approved the light and dark captures. The annotated
+`promax-p4` tag was scanned, pushed and verified at `ee503ffce`, which includes
+the design implementation and its verification record.
 
 ## Task 22a Phase 5 entry and failed-push routing (2026-12-06)
 
@@ -603,3 +607,56 @@ credential tests passed. The final reviewed source head was
 preflight passed. Full verification passed 5,294 unit tests with two existing
 skips, 40 script tests, and 31 isolated unpackaged end-to-end tests with 13
 opt-in skips.
+
+## Production build
+
+On 2026-12-07 the signed production build used the reviewed arm64 source
+commit `44a58229d84797edd09b773d50ae83993c9b27ee` and Node 24.22.2. The
+631 MB bundle was named **GitHub Desktop Pro Max**, version 3.7.1, and had
+identifier `com.shakobatiashvili.GitHubDesktopProMax`. Its minimum system
+version was 13.0. The copyright field preserved `Copyright © 2026 GitHub,
+Inc.` The bundle declared only `x-github-desktop-pro-max-client` and
+`x-github-desktop-pro-max-auth`. Preflight passed with nine built plists.
+
+macOS verified the bundle and its designated requirement. The signature
+was ad-hoc with the runtime flag, TeamIdentifier was unset, the entitlement
+keys matched the development entitlement file, and the binary was arm64.
+The CDHash was `4b6087c8b3e01e594e11c355f3aa7cf35c9a5777`. The bundle had
+no quarantine attribute. The packager reported that it skipped its `.icon`
+lookup. The owner's session covers the icon's Dock and Finder appearance.
+
+The first packaged launch passed all three smoke tests. The isolated profile
+log recorded the fixture's `nothing-to-import` status and the guarded URL
+registration branch. A nonempty log contained zero missing-OAuth warnings and
+no original profile path. The full packaged suite passed 31 tests with 13
+opt-in skips. Both Pro Max handlers and both legacy handlers were unchanged.
+The original GitHub Desktop process and its keychain attributes were unchanged.
+The metadata fingerprint was skipped while GitHub Desktop was running and
+remains part of the owner session. The net-log recorded eight requests to
+`avatars.githubusercontent.com` and `github.com`. The user agent included
+`GitHubDesktopProMax/3.7.1`. Neither forbidden update host appeared.
+
+The packaged benchmark passed all seven scenarios in 16.3 minutes. It ran on an
+Apple M1 Pro with macOS 27.0, about eight days of uptime and load averages of
+4.61, 9.47 and 10.43 at startup. CPU came from Electron's `cumulativeCPUUsage`.
+
+| Metric | Value | Target | Ceiling | Result |
+| --- | ---: | ---: | ---: | --- |
+| Idle CPU, one repository | 0.14% | — | — | Recorded |
+| Idle CPU, ten repositories | 0.25% | 2% | 10% | Pass |
+| Descriptor difference, one to ten repositories | −1 | 30 | 200 | Pass |
+| Descriptor drift over five minutes | 0 | 5 | 10 | Pass |
+| Renderer memory difference, one to three panes | −35.14 MB | 200 MB | 400 MB | Pass |
+| Total app memory, ten repositories and three panes | 0.58 GB | 1 GB | 2 GB | Pass |
+| Three-pane relaunch against a 1,235 ms baseline | 1,275 ms | 2,853 ms | 8,705 ms | Pass |
+| Pane focus median | 50.07 ms | 200 ms | — | Pass |
+| Pane focus maximum | 59.56 ms | — | 2,000 ms | Pass |
+| Estimated background Git CPU | 0% at `time -p` resolution | 0.5% | — | Recorded |
+| Idle CPU with the same repository in two windows | 0.34% | 2% | 10% | Pass |
+| Two-window CPU difference | +0.09 percentage points | — | — | Recorded |
+| Two-window descriptor growth | +46 | — | — | Recorded |
+
+The installer dry run verified the source bundle and approved destination.
+It reported that it would copy the build to
+`/Applications/GitHub Desktop Pro Max.app` and verify the installed signature,
+CDHash and quarantine state.

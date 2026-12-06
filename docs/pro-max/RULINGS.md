@@ -560,6 +560,11 @@ How to read it:
   placed bundle again and restores the backup if that check fails. This keeps the existing install available while
   copying and signing checks run. The installer needs temporary space for the new bundle on the destination volume.
 
+- **R110 Post-build status records are documentation.** Task 25c's docs-only check includes the README, the
+  production and owner records in PROGRESS.md, and the handover, sync, deferred, rulings and task-status Markdown
+  files. The production bundle comes from reviewed commit `44a58229d`. The release scan must confirm that every
+  path changed after that commit is one of those documentation files.
+
 ## Website track
 
 - **R98 Hosting and shape (grill decisions).** An orphan `gh-pages` branch in its own sibling git worktree, plain HTML,

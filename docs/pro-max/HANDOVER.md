@@ -25,8 +25,8 @@ once** on one Mac, next to the real, untouched GitHub Desktop.
 ## 2. Where the project stands
 
 Status is kept current in [`TASK-LOG.md`](TASK-LOG.md) (per task) and the table below (per phase). The
-completion percentage counts task units: **46 of 50 complete (92%)** after Task 25b.
-The Phase 4 implementation is verified in isolated launches. The owner's visual review remains pending under R107.
+completion percentage counts task units: **47 of 50 complete (94%)** after Task 23b.
+The owner approved the Phase 4 visual review. Tag `promax-p4` was pushed and verified.
 
 | Phase | What | State |
 | --- | --- | --- |
@@ -34,8 +34,8 @@ The Phase 4 implementation is verified in isolated launches. The owner's visual 
 | 1 Identity and isolation | own name, schemes, keychain, OAuth, icon, no update/telemetry, restricted importer, isolation tooling, coexistence checks | done; pushed; tag `promax-p1` |
 | 2 Workspace core | tabs, panes, dividers, live refresh, menus, popups, e2e 11 of 11 | done; pushed; tag `promax-p2` |
 | 3 Multiple windows | window lifecycle and restore, shared repository list and accounts, routing, tab moves, menu moves, drag-out, e2e (11 of 11, plus the Phase 2 and stock specs still green) | done (Tasks 19a to 19k, all reviewed); tag `promax-p3`; real cross-window dragging needs the owner's manual check |
-| 4 Design pass | Task 20 design and Task 21 implementation and [captures](screenshots/) complete | owner visual review pending |
-| 5 Hardening and install | tasks 22a to 25c, 23a to 23c | Final review and fix wave complete; packaged checks in progress |
+| 4 Design pass | Task 20 design and Task 21 implementation and [captures](screenshots/) complete | Owner approved visuals and `promax-p4` was published. |
+| 5 Hardening and install | tasks 22a to 25c, 23a to 23c | Packaged checks complete. Installer dry run passed and awaits approval. |
 | Website | GitHub Pages demo site live; S3 waits for Task 23 | live |
 
 Live demo site: <https://shakobatiashvili.github.io/github-desktop-pro-max/> (orphan `gh-pages` branch, kept in a
@@ -189,10 +189,8 @@ saved workspace key; fix sketch: strip `keep=` from the hash after the first app
 wave (25b); the drag-out limits (Escape outside every window still moves the tab; no `canMoveTab` pre-check) are
 for the final review's triage.
 
-**Phase 4, Task 21 is implemented and verified.** See the [36 light and dark screenshots](screenshots/)
-and the measurements in [PROGRESS.md](PROGRESS.md). Ruling R107 allows Phase 5 to proceed while the
-owner reviews the screenshots. The Phase 4 tag awaits the owner's word. Owner design feedback
-goes into the Phase 5 fix wave (25b).
+**Phase 4 is approved and tagged.** The owner reviewed the [36 light and dark screenshots](screenshots/).
+The measurements and the published `promax-p4` tag are recorded in [PROGRESS.md](PROGRESS.md).
 
 **Phase 5 (controller-heavy), in this execution order:**
 
@@ -207,7 +205,7 @@ goes into the Phase 5 fix wave (25b).
 | 24b | Complete. Sync playbook and README "How to use". |
 | 25a | Complete. Two local read-only reviewers, 36 ledger rulings, four Important findings assigned to 25b. |
 | 25b | Complete. Scoped re-review and full verification passed at `44a58229d`. |
-| 23b | Production build and packaged checks in progress, from the reviewed head. |
+| 23b | Complete. Signed production build and isolated packaged checks passed from `44a58229d`. |
 | 23c | Install and the owner's first launch: **one continuous owner session**, an owner checklist, never an agent step |
 | 25c | Scan, push, draft PR into the frozen `pro-max/review-base`, final report (controller) |
 | S3 | Refresh the website with real screenshots (after Tasks 21 and 23) |

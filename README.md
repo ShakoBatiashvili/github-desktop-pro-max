@@ -20,14 +20,12 @@ touching the other's links, sign-ins or data.
 
 ## Status
 
-Phases 1 to 3 are **built and tested**: the identity and isolation work, the workspace (tabs, split
-panes, live refresh) and multiple windows. They have run only as unpackaged, isolated test launches
-(Playwright, a temporary profile each time) next to a running GitHub Desktop; the coexistence
-checks passed, except the fingerprint of GitHub Desktop's profile, which was skipped because it was
-running. The measured results, and what was not verified, are in
-[`docs/pro-max/PROGRESS.md`](docs/pro-max/PROGRESS.md). The workspace design is implemented and [screenshots are available](docs/pro-max/screenshots/) for visual review.
-The hardening, performance and installer tests passed in Phase 5. Final review,
-packaged checks and the first installed launch are still ahead.
+The workspace, multiple windows, hardening and performance checks passed in isolated
+unpackaged and packaged launches. The packaged version preserved the running GitHub
+Desktop process, its keychain attributes and URL scheme handlers. The profile
+fingerprint and live sign-in are part of the owner's first installed launch.
+The [approved workspace captures](docs/pro-max/screenshots/) and
+[verification record](docs/pro-max/PROGRESS.md) show what was checked.
 
 The detailed, always-current record is in `docs/pro-max/`: [`HANDOVER.md`](docs/pro-max/HANDOVER.md)
 (start here), [`TASK-LOG.md`](docs/pro-max/TASK-LOG.md) (status of every task),
@@ -40,8 +38,8 @@ The detailed, always-current record is in `docs/pro-max/`: [`HANDOVER.md`](docs/
 | 1. Identity and isolation | Own name, bundle ID, URL schemes, keychain names, OAuth App, original icon, no auto-update or telemetry, restricted repository import, macOS only | Done; first build and isolated unpackaged launches checked (Task 11): GitHub Desktop's URL scheme registrations and keychain items unchanged, no request to its update host. GitHub Desktop's profile fingerprint was skipped (it was running) |
 | 2. Workspace | Tabs, one to three split panes, live refresh of visible repositories, background badges | Done; end-to-end 11 of 11 in isolated launches (`promax-p2`) |
 | 3. Multi-window | A repository open in several windows, session restore, shared repository list and accounts, moving tabs between windows (context menu, Window menu, drag out) | Done; end-to-end 11 of 11 in isolated launches. Real cross-window dragging is best-effort and needs the owner's manual check |
-| 4. Design pass | Visual design of the new surfaces (tab bar, pane header), checked against reference apps | Implemented and captured in both themes. Owner visual review pending. |
-| 5. Verification and install | Hardening end-to-end tests, performance checks, final review, ad-hoc signed install in `/Applications` next to GitHub Desktop | Unpackaged hardening and performance checks passed. The installer passed tests with temporary bundles. Final review and installed-app checks are pending. |
+| 4. Design pass | Visual design of the new surfaces (tab bar, pane header), checked against reference apps | Captured in both themes, reviewed by the owner and tagged `promax-p4`. |
+| 5. Verification and install | Hardening end-to-end tests, performance checks, final review, ad-hoc signed install in `/Applications` next to GitHub Desktop | Final review and packaged checks passed. The installer dry run passed. The owner session is next. |
 
 ### What Pro Max adds
 
@@ -97,11 +95,10 @@ restore, routing and tab moves in `app/src/main-process/`, and the end-to-end sp
 ## Build and run on macOS
 
 > [!WARNING]
-> **Only isolated, unpackaged test launches have been made.** A stock Desktop Plus build registers
-> GitHub Desktop's own URL schemes and would take over its links. Pro Max does not: the first
-> build's `Info.plist` claims only Pro Max's two schemes, and GitHub Desktop's registrations were
-> unchanged after the launches (see [`docs/pro-max/PROGRESS.md`](docs/pro-max/PROGRESS.md)). The
-> packaged app has not been launched.
+> **Both packaged and unpackaged checks used isolated profiles.** The packaged
+> app declares its own two URL schemes and preserves registered handlers when
+> launched with `--user-data-dir`. The owner session covers the first installed
+> launch. See the [production verification record](docs/pro-max/PROGRESS.md#production-build).
 >
 > - `start`, `start:prod`, `build:dev`, `build:prod`, `package` and every `test:e2e*` script in
 >   `package.json` run `npm run preflight` first and stop if it fails.

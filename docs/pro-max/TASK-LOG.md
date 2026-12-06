@@ -12,10 +12,10 @@ rulings or incidents. Rulings are in `RULINGS.md`; open findings are in `DEFERRE
 | 1 Identity, isolation, de-Plus | 1 to 11 (11 ran as 11a and 11b) | 11 | complete; gate passed, `promax-p1` pushed |
 | 2 Workspace core | 12, 13, 14, 15a, 15b, 15c, 16a, 16b, 17, 18 | 10 | complete; gate passed, `promax-p2` pushed |
 | 3 Multiple windows | 19a to 19k | 11 | 11 of 11 complete; gate passed (tsc x2, lint, 5240 of 5242 unit tests with 2 pre-existing skips, preflight 0, e2e 11/11 + 11/11 + 3/3); tag `promax-p3` |
-| 4 Design pass | 20, 21 | 2 | 2 complete; owner visual review pending |
-| 5 Hardening and install | 22a to 25c | 12 | 9 complete through 25b |
+| 4 Design pass | 20, 21 | 2 | 2 complete. Owner approved the visuals and `promax-p4` is published. |
+| 5 Hardening and install | 22a to 25c | 12 | 10 complete. Packaged checks passed. |
 | Website track | S1, S2, S3 | 3 | 2 complete (S1, S2), S3 not started |
-| **Total** | | **50** | **46 complete, 1 in progress, 3 not started** |
+| **Total** | | **50** | **47 complete, 1 in progress, 2 not started** |
 
 Unit-test counts are written as total / pass / skipped from the last full `npm run test:unit` run before the task
 was marked complete (0 failures wherever a full run is recorded). A full run is not recorded for Task 1; Tasks 19e and
@@ -85,7 +85,7 @@ Phase 3 is complete (19a to 19k). Gate: tsc (both configs), lint, the full unit 
 | Task | Title | Status | Commits | Review | Unit tests | Notable |
 | --- | --- | --- | --- | --- | --- | --- |
 | 20 | Design study and spec | complete | cd5e78b56 (spec and contrast checker in `docs/pro-max/design/`); folded into the plan by 65cf4c58f | changes required (2 Critical, 11 Important); fix round 1, re-review left 4 Important open; fix round 2 closed them, no re-review (docs only) | not applicable | Contrast checker verifies 203 colour pairs (only rejected rows fail); the owner's visual review is still pending. |
-| 21 | Implement and capture | complete; owner visual review pending | cf6b75cf6 | self-reviewed against the design and Task 21 | 5248 / 5246 / 2 | 36 screenshots; isolated e2e design 2/2, workspace 11/11, windows 11/11, app launch 3/3. Compact buttons fully visible at 480 px. Phase 4 tag awaits the owner under R107. |
+| 21 | Implement and capture | complete | cf6b75cf6; `promax-p4` at ee503ffce | Owner approved visuals and tag on 2026-12-07. | 5248 / 5246 / 2 | 36 screenshots. Isolated e2e design 2/2, workspace 11/11, windows 11/11, app launch 3/3. Compact buttons fully visible at 480 px. |
 
 ## Phase 5: Hardening and install
 
@@ -100,7 +100,8 @@ Phase 3 is complete (19a to 19k). Gate: tsc (both configs), lint, the full unit 
 | 24b | Sync playbook and README instructions | complete | 53ac66ebe | Checked commands and menu shortcuts against source. | Docs only | Lint and preflight passed. |
 | 25a | Final review and deferred triage | complete | Reviewed `53ac66ebe` | Two independent read-only reviews found four Important issues and zero Critical issues. | Static review | 36 controller rulings in the local ledger. |
 | 25b | Fix wave | complete | `53ac66ebe..44a58229d` | One follow-up closed the remaining Important findings. Scoped re-review passed. | 5296 / 5294 / 2; 40 script tests | 31 isolated e2e tests passed, 13 opt-in skips. Reviewed source head `44a58229d`. |
-| 23b | Production build and packaged checks | in progress | Built `44a58229d` | Signature and first isolated launch verified. | See 25b | Full packaged suite and performance benchmark pending. |
+| 23b | Production build and packaged checks | complete | Built `44a58229d`; Task record | Signature, bundle identity, process coexistence and scheme handlers verified. | See 25b | 31 packaged tests passed with 13 opt-in skips. All seven performance scenarios passed. |
+| 23c | Install and the owner's first launch | in progress | Pending | Installer dry run passed. | Owner session | Awaiting the owner's approval to write the app in Applications. |
 
 ## Website track
 
@@ -112,9 +113,8 @@ Phase 3 is complete (19a to 19k). Gate: tsc (both configs), lint, the full unit 
 
 ## Not started
 
-Tasks 23c, 25c and S3 have no work recorded. Titles are those of the `TASKS.md` headings.
+Tasks 25c and S3 have no work recorded. Titles are those of the `TASKS.md` headings.
 
-- 23c: Install and the owner's first launch
 - 25c: Scan, push, draft PR and the final report (controller)
 - S3: Refresh after the app exists (after Tasks 21 and 23)
 
