@@ -321,12 +321,18 @@ export function tabFor(page: Page, name: string): Locator {
   return page.locator(`.workspace-tab[data-repository-name="${name}"]`)
 }
 
-/** The workspace that window slot 0 saved, parsed (`null` without one). */
-export async function savedWorkspace(page: Page): Promise<unknown> {
-  return page.evaluate(() => {
-    const saved = localStorage.getItem('promax.workspace.0')
+/**
+ * The workspace that window `slot` saved, parsed (`null` without one). Local
+ * Storage is shared by every window, so any window's page can read any slot.
+ */
+export async function savedWorkspace(
+  page: Page,
+  slot: number = 0
+): Promise<unknown> {
+  return page.evaluate(key => {
+    const saved = localStorage.getItem(key)
     return saved === null ? null : JSON.parse(saved)
-  })
+  }, `promax.workspace.${slot}`)
 }
 
 /**

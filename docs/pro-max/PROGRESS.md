@@ -240,3 +240,111 @@ narrow column in a 500px pane. All are DESIGN 4.2 / 4.8 work that Task 21 implem
 - (e) The drag measurement shows dropped frames, not the work done per frame: one machine (Apple
   Silicon, 120 Hz), small repositories, synthetic Playwright moves about 13 ms apart. A real drag on
   a large diff, or on a 60 Hz display, was not measured.
+
+## Task 19k: Phase 3 end-to-end acceptance (2026-12-06)
+
+Machine: macOS 27.0 (Darwin 27.0.0) on Apple Silicon; primary display work area 2056x1290 points
+(scale 2). The real GitHub Desktop was not started, quit or opened by these runs.
+
+**Build.** `npm run test:e2e:build:unpackaged`, outside the wrapper, behind the preflight. The app
+source is that of `122bae837` (Task 19j); this task changed only test files. The first build exited
+1: the build's type check also covers `app/test/**`, and it ran while the new spec still imported
+three helpers it did not use yet (TS6133). Rebuilt with the spec finished: exit 0, with the four
+upstream webpack warnings (`@github/copilot-sdk`, `koffi`) and the bundle analyzer's non-fatal note
+that it could not parse one chunk (`import.meta`).
+
+**Runs.** Every launch went through `script/pro-max/run-isolated.sh` and the e2e launcher, with a
+temporary `--user-data-dir` (`$TMPDIR/github-desktop-pw-e2e-windows` for the windows spec), an empty
+import source and a fake Git home. Nothing signed in; the repositories were temporary local ones with
+a fake identity, and nothing was pushed. The app's own background traffic was not measured (no
+net-log). After every run `pgrep` found no Electron process of the runs left.
+
+- Windows spec (`app/test/e2e/windows.e2e.ts`, new): **11 of 11, twice** (43.9 s and 42.5 s): the
+  plan's eight scenarios and three more (9-11). Between the two runs only two log lines changed.
+- Workspace spec (`workspace.e2e.ts`): **11 of 11**. Its numbers match Task 18's: pane focus
+  3.6-12.5 ms, terminal edits shown after 647-656 ms, background badge after 60 356 ms, pane widths
+  [587, 480, 533] px before and after the relaunch, missing-repository view after 1543 ms, divider
+  drag median 8.3 ms and worst 9.2 ms per frame.
+- Stock spec (`app-launch.e2e.ts`): **3 of 3**.
+
+Windows are told apart by their workspace slot (`ws=` in the URL hash). Slot 0 is the launch window.
+
+| # | Scenario | Result (runs 1, 2) | Measured |
+| --- | --- | --- | --- |
+| 1 | Open in New Window opens a window with only that repository | pass x2 | slot 1 showed only `repo-a` 980 / 998 ms after the menu event; its strip showed the one tab (two windows open); no "Not Now" in slot 1 within 3 s; slot 0 kept its 3 tabs |
+| 2 | Move Tab to New Window moves the tab | pass x2 | slot 2 showed only `repo-b` and slot 0 `repo-a`, `repo-c` after 980 / 1027 ms |
+| 3 | moving the only tab back closes the emptied window | pass x2 | the patched popup reached `MenuItem.click`; the submenu offered `Window 1: repo-c and 1 more`, `Window 2: repo-a`; slot 2 closed 82 / 92 ms after the right-click; slot 0 had `repo-a`, `repo-c`, `repo-b`; 2 windows |
+| 4 | a repository added in one window appears in the other | pass x2 | `repo-d`, added in slot 1, listed in slot 0's repository list 117 / 112 ms after the add returned |
+| 5 | removing a repository in one window closes its tab in the other | pass x2 | `repo-c`'s tab gone from slot 0 290 / 256 ms after Remove in slot 1; its folder stayed |
+| 6 | a repository open in another window is routed there | pass x2 | slot 1 had the focus (macOS let it take it); a `second-instance` event with `--cli-open=<repo-b>` selected `repo-b` in slot 0 after 44 / 64 ms; slot 1's tabs did not change; the focus moved to slot 0 |
+| 7 | relaunch restores every window with its tabs, panes and widths | pass x2 | session at quit: open slots 0 and 1, focused slot 0. **R8:** slot 0 showed its tabs 1189 / 1176 ms after the launch call, slot 1 2051 / 1981 ms. Saved workspaces deep-equal and tab names equal per slot; bounds unchanged (logged); slot 0 focused |
+| 8 | a window closed before quitting is not restored and its saved workspace is removed | pass x2 | session at quit: open slot 0 only; one window, slot 0, after 3 s more; workspace keys `promax.workspace.0` only (both slots before the close) |
+| 9 | (extra) a reloaded window keeps its one-tab strip while another window is open | pass x2 | slot 0 with one tab, slot 1 open: after `webContents.reload()` the app mounted in 875 / 880 ms and the strip showed its tab at 903 / 898 ms, still there 1 s later (the 19h re-send of the window count) |
+| 10 | (extra) idle windows send nothing to each other; an added repository reaches the other window | pass x2 | 0 `shared-state-changed` messages in 4 s idle; after Add Repository in slot 0, the first message (`repositories`) reached slot 1 after 588 / 571 ms; 2 / 1 messages to slot 1 in all, none to slot 0 (no echo), none in the following 4 s (R6) |
+| 11 | (extra) a tab moved into a minimized window reveals it | pass x2 | Move to Window > Window 2 with slot 1 minimized: slot 1 restored 614 / 584 ms after the right-click, with the tab; no error dialog |
+
+How the spec reaches what it cannot click (test code only, all in `windows-helpers.ts`):
+
+- **Native menus.** Menu events go straight to the renderer, as in Task 18. For the tab's context
+  menu, the spec patches `Menu.prototype.popup` once in the main process: the next popup calls
+  `click()` on the item reached through the given labels, refuses a disabled one, and restores the
+  original. The menus' contents and wiring are proven; their native drawing and a real mouse click are
+  not.
+- **Routing.** `second-instance` is emitted on `app` in the main process, so the app's own handler
+  runs; no second process is started.
+- **Relay.** Scenario 10 wraps each window's `webContents.send` in the main process to record the
+  `shared-state-changed` messages with their slot and time, and puts it back afterwards.
+
+**Finding (development path only, not fixed; for the controller).** A renderer reload applies the
+launch window's `keep=` list again: `ui/index.tsx` removes stale workspace keys at every load of a
+window whose hash carries one. With slot 1 opened after the launch, reloading slot 0 removed
+`promax.workspace.1` while slot 1 was still open (both runs: keys 0 and 1 before, 0 after). Slot 1
+writes its key again at its next workspace change (scenario 11's move did). By code reading, not
+run: the store saves the workspace only when it changes (`applyWorkspace`) or is restored, never at
+unload or quit, so a quit before that change would reopen slot 1 empty, since `restore` mode never
+falls back. By the same code (not run),
+reloading a window opened for a repository (`wsmode=empty`) removes its own saved workspace and
+starts empty. Reload is in the View menu of development builds only; whether its Cmd+Alt+R
+accelerator still fires in a production build was not checked.
+
+**Seen, expected:** in the workspace spec's deleted-folder scenario the renderer logged "Could not
+resolve the main worktree path" (ENOENT): the test deletes that repository's folder.
+
+**Not verified:**
+
+- (a) The native drawing of the tab context menu and the Window menu, and real mouse clicks on them
+  (the spec calls the items' `click()` or emits the menu event).
+- (b) Restore of windows with split panes: in scenario 7 each window had one pane (`paneWidths`
+  [1]); Task 18 covered a three-pane restore of one window. Bounds were logged, not asserted, and no
+  window had been moved or resized by hand.
+- (c) Restore after a crash or a forced exit (Decision 2), and after an import relaunch (slot 0
+  only).
+- (d) Real cross-window tab drag (19j), which cannot be automated, and the items below.
+- (e) The app's own network traffic during these runs (no net-log).
+
+**For the owner (manual checks):**
+
+1. Drag a tab onto another window of the app: it joins that window and leaves the first one.
+2. Drag a tab onto the empty desktop: a new window opens with its tab strip under the pointer.
+3. Drag a tab within its own window: reordering and splitting work as before, and nothing else
+   happens.
+4. Drag a window's only tab onto the empty desktop: nothing moves.
+5. Drop a tab on Finder, Terminal or an editor: the drop is refused.
+6. Press Escape during a drag with the pointer inside the window: the drag is cancelled. With the
+   pointer outside the window, Escape moves the tab (known limit, Decision 7).
+7. Drag a tab between two displays with different scale factors.
+8. Cmd+` cycles through the app's windows, and the Window menu lists each of them.
+9. Sign in to GitHub in one window: the other window shows the account without a relaunch; sign out
+   likewise (Task 19e is unit-tested only).
+10. Use the tab context menu (Move to Window, Move to New Window) and Window > Move Tab to New Window
+    with the mouse.
+
+**Known limits (Phase 3 Decisions 7-10):**
+
+- **7:** dragging a tab out is best-effort: the main process reads the pointer position after the
+  drag has ended, and Escape outside the window cannot be told apart from a drop.
+- **8:** the repository list and the accounts sync between windows through a 250 ms main-process
+  relay that carries only the kind of change, never data; preferences do not sync between windows.
+- **9:** unsaved commit drafts do not move with a tab.
+- **10:** a repository open in two windows does double background work (two file watchers, two
+  background fetches, two pull-request updaters).
