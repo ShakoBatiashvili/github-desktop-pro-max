@@ -31,6 +31,7 @@ import {
 } from './test-helpers'
 import { getDistPath, getExecutableName } from '../../../script/dist-info'
 import { getProductName } from '../../package-info'
+import { getTemporaryProfileViolation } from '../../src/lib/pro-max/isolation'
 
 const projectRoot = path.resolve(__dirname, '..', '..', '..')
 const userDataDir = path.join(os.tmpdir(), 'github-desktop-pw-e2e')
@@ -172,29 +173,9 @@ const recordVideoOptions = recordVideo
  * is not itself a symbolic link (which could lead the profile anywhere).
  */
 function assertInsideTempDir(directory: string) {
-  const leaf = fs.lstatSync(directory, { throwIfNoEntry: false })
-  if (leaf?.isSymbolicLink() === true) {
-    throw new Error(
-      `The e2e user data directory (${directory}) must not be a symbolic link.`
-    )
-  }
-
-  const relative = path.relative(
-    fs.realpathSync(os.tmpdir()),
-    path.resolve(
-      fs.realpathSync(path.dirname(directory)),
-      path.basename(directory)
-    )
-  )
-  if (
-    relative === '' ||
-    relative === '..' ||
-    relative.startsWith(`..${path.sep}`) ||
-    path.isAbsolute(relative)
-  ) {
-    throw new Error(
-      `The e2e user data directory (${directory}) must be inside ${os.tmpdir()}.`
-    )
+  const violation = getTemporaryProfileViolation(directory)
+  if (violation !== null) {
+    throw new Error(violation)
   }
 }
 
