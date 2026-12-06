@@ -194,6 +194,9 @@ for the final review's triage.
 compact pane headers (480 to 704 px panes) clip the push/pull button to 0 px (its e2e must assert a nonzero visible
 width with `toBeInViewport`), the divider restyle, the split ghost, Home/End/Delete keys on tabs, drag
 auto-scroll, ARIA attributes. The **owner reviews the design visually**; do not declare Phase 4 accepted yourself.
+Ruling R107 (`RULINGS.md`): that review does not block Phase 5. Mark it pending in `PROGRESS.md`, tell the owner once
+where `docs/pro-max/screenshots/` is, do not cut tag `promax-p4` without the owner's word, and fold any design
+changes the owner asks for into the fix wave (25b).
 
 **Phase 5 (controller-heavy), in this execution order:**
 

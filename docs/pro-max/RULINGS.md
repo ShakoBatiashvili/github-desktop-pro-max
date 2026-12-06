@@ -527,6 +527,14 @@ How to read it:
   reads `window.innerWidth` and the split handler re-checks; one DESIGN 4.7 sentence fixed;
   `isCompact`, `isMissing`, `isCloning` and `changedFiles` belong to 16a (10.4 wins over 10.3); the Task 20 path text
   corrected.
+- **R107 The owner's visual review of Phase 4 does not block Phase 5** (handover ruling, 6 December 2026; the plan only
+  says the review is pending, Task 21 and `HANDOVER.md` section 9). Why: the owner asked to be contacted only when all
+  phases are done or on a real blocker, and Tasks 22a to 22d harden behaviour, not looks. How: when Task 21 is done and
+  reviewed, mark the review as pending in `PROGRESS.md`, tell the owner once where the screenshots are
+  (`docs/pro-max/screenshots/`), and continue with Task 22a. Do not cut tag `promax-p4` without the owner's word. Design
+  changes the owner asks for go into the fix wave (25b), which runs before the production build (23b), and the final
+  review (25a) sees the design as built. Cost if wrong: some restyle rework after the Phase 5 e2e specs exist (they
+  assert behaviour and visibility, not pixels).
 
 ## Phase 5: hardening and install (planning rulings)
 
