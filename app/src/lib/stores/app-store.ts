@@ -3999,7 +3999,9 @@ export class AppStore extends TypedBaseStore<IAppState> {
     // A tab adopted meanwhile keeps the window open.
     if (emptied && this.workspace.tabs.length === 0) {
       await this._selectRepository(null)
-      this.closeWindowProxy()
+      if (this.workspace.tabs.length === 0) {
+        this.closeWindowProxy()
+      }
     }
   }
 

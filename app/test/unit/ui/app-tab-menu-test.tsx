@@ -529,6 +529,23 @@ describe('App tab menu and close button', () => {
       assert.strictEqual(dispatcher.postError.mock.callCount(), 0)
     })
 
+    it('ignores a drag out when its repository becomes missing', async () => {
+      const state = windowState(2, 2)
+      const { app, dispatcher } = createApp(state)
+      handlers.set('resolve-tab-drop', async () => {
+        app.state = {
+          ...state,
+          repositories: [a, new Repository(b.path, b.id, null, true)],
+        }
+        return { kind: 'window', windowId: 7 }
+      })
+
+      await dragOut(app, 't2')
+
+      assert.equal(dispatcher.moveTabToWindow.mock.callCount(), 0)
+      assert.equal(dispatcher.postError.mock.callCount(), 0)
+    })
+
     it('logs a drop that cannot be resolved, without a dialog and without throwing', async t => {
       const logged = t.mock.method(log, 'error')
       handlers.set('resolve-tab-drop', async () => {

@@ -277,6 +277,7 @@ import {
   isSelectionMovable,
 } from '../lib/workspace/workspace-menu-state'
 import {
+  canMoveTab,
   MoveTabResult,
   MoveTabTarget,
   moveTabFailureMessage,
@@ -5063,7 +5064,8 @@ export class App extends React.Component<IAppProps, IAppState> {
     try {
       const drop = await resolveTabDrop()
       const { tabs } = this.state.workspace
-      if (!tabs.some(tab => tab.id === tabId)) {
+      const view = this.getWorkspaceTabViews().find(tab => tab.tabId === tabId)
+      if (view === undefined || !canMoveTab(view)) {
         return
       }
 

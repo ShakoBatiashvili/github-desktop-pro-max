@@ -345,6 +345,41 @@ describe('AppStore tab move', () => {
     assert.strictEqual(closeCount, 1)
   })
 
+  it('keeps a window that adopts a tab during cleanup of its last move', async t => {
+    const a = await h.addRepository(t, 'A')
+    const b = await h.addRepository(t, 'B')
+    await appStore._selectRepository(a)
+    answer = async () => 'opened'
+    let startCleanup!: () => void
+    let finishCleanup!: () => void
+    const started = new Promise<void>(resolve => (startCleanup = resolve))
+    const blocked = new Promise<void>(resolve => (finishCleanup = resolve))
+    const select = appStore._selectRepository.bind(appStore)
+    t.mock.method(
+      appStore,
+      '_selectRepository',
+      async (...args: Parameters<typeof select>) => {
+        await select(...args)
+        if (args[0] === null) {
+          startCleanup()
+          await blocked
+        }
+      }
+    )
+
+    const move = appStore._moveWorkspaceTab(tabIdOf(a.id), toWindow3)
+    await started
+    try {
+      assert.equal(await appStore._adoptWorkspaceTab(b.id, b.path), 'opened')
+    } finally {
+      finishCleanup()
+    }
+
+    assert.equal(await move, 'opened')
+    assert.deepEqual(tabRepositoryIds(), [b.id])
+    assert.equal(closeCount, 0)
+  })
+
   it('a second move of the same tab while one runs fails', async t => {
     const { a, b } = await tabsAB(t)
     let finishFirst!: (result: MoveTabResult) => void
