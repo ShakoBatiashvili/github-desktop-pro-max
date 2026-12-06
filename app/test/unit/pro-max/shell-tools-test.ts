@@ -873,11 +873,17 @@ describe('the shell tools', () => {
         take_keychain_extract() {
           if [ -f "$DIR/snap/keychain.after.txt" ]; then
             normalize_keychain_dump "$1" < "$DIR/after.dump"
+            if [ "\${INVALID_AFTER_COUNT:-0}" = 1 ]; then
+              : > "$1"
+            fi
           else
             normalize_keychain_dump "$1" < "$DIR/before.dump"
           fi
         }
         cmd_keychain_snapshot "$DIR/snap"
+        if [ "\${INVALID_BEFORE_COUNT:-0}" = 1 ]; then
+          printf '%s\n' invalid > "$DIR/snap/keychain.before.count"
+        fi
         ${after === undefined ? '' : 'cmd_keychain_compare "$DIR/snap"'}
         finish
       `,
@@ -901,6 +907,18 @@ describe('the shell tools', () => {
 
       assert.strictEqual(result.status, 3, result.stdout)
       assert.ok(!/PASS/.test(result.stdout), result.stdout)
+    })
+
+    it('is inconclusive when either keychain count is invalid', () => {
+      const listing = keychainDump([realAppItem])
+      for (const env of [
+        { INVALID_BEFORE_COUNT: '1' },
+        { INVALID_AFTER_COUNT: '1' },
+      ]) {
+        const result = keychainRun(listing, listing, env)
+        assert.strictEqual(result.status, 3, result.stdout)
+        assert.ok(!/PASS  \(e\) no item/.test(result.stdout), result.stdout)
+      }
     })
 
     it('passes identical listings and notes when no GitHub Desktop item was among them', () => {

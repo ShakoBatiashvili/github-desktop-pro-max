@@ -585,6 +585,16 @@ keychain_violations() {
   } | awk -v ok="$promax_keychain_prefix" 'NF > 0 && index($0, ok) != 1' | LC_ALL=C sort -u
 }
 
+read_keychain_count() {
+  local count
+  count="$(cat "$1" 2>/dev/null)" || count=''
+  if [[ "$count" =~ ^[0-9]*[1-9][0-9]*$ ]]; then
+    printf '%s\n' "$count"
+  else
+    printf '0\n'
+  fi
+}
+
 cmd_keychain_snapshot() {
   local dir
   prepare_snapshot_dir "$1"
@@ -596,9 +606,9 @@ cmd_keychain_snapshot() {
     return
   fi
   local parsed matching
-  parsed="$(cat "$count_file" 2>/dev/null || echo 0)"
+  parsed="$(read_keychain_count "$count_file")"
   matching="$(wc -l <"$out" | tr -d ' ')"
-  if [ "$parsed" -eq 0 ]; then
+  if [ "$parsed" = 0 ]; then
     inconclusive "(e) 0 keychain items were parsed at all: the listing is empty or the parser does not match this machine's \`security dump-keychain\` output, so nothing was recorded in $out"
     return
   fi
@@ -620,15 +630,15 @@ cmd_keychain_compare() {
   fi
 
   local violations created parsed_before parsed_after
-  parsed_before="$(cat "$before_count")"
-  parsed_after="$(cat "$after_count" 2>/dev/null || echo 0)"
+  parsed_before="$(read_keychain_count "$before_count")"
+  parsed_after="$(read_keychain_count "$after_count")"
   violations="$(keychain_violations "$before" "$after")"
   created="$(LC_ALL=C comm -13 "$before" "$after" | awk -v ok="$promax_keychain_prefix" 'index($0, ok) == 1' || true)"
 
   if [ -n "$violations" ]; then
     fail "(e) an item whose service contains github or the Plus fork's name, and does not start with \"$promax_keychain_prefix\", was created, modified or removed:"
     printf '%s\n' "$violations" | sed 's/^/        /'
-  elif [ "$parsed_before" -eq 0 ] || [ "$parsed_after" -eq 0 ]; then
+  elif [ "$parsed_before" = 0 ] || [ "$parsed_after" = 0 ]; then
     inconclusive "(e) no difference found, but $parsed_before keychain item(s) were parsed before and $parsed_after after: an empty listing proves nothing"
   else
     pass "(e) no item whose service contains github or the Plus fork's name, other than \"$promax_keychain_prefix\" ones, was created, modified or removed ($parsed_before items parsed before, $parsed_after after)"
