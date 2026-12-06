@@ -13,9 +13,9 @@ rulings or incidents. Rulings are in `RULINGS.md`; open findings are in `DEFERRE
 | 2 Workspace core | 12, 13, 14, 15a, 15b, 15c, 16a, 16b, 17, 18 | 10 | complete; gate passed, `promax-p2` pushed |
 | 3 Multiple windows | 19a to 19k | 11 | 11 of 11 complete; gate passed (tsc x2, lint, 5240 of 5242 unit tests with 2 pre-existing skips, preflight 0, e2e 11/11 + 11/11 + 3/3); tag `promax-p3` |
 | 4 Design pass | 20, 21 | 2 | 2 complete; owner visual review pending |
-| 5 Hardening and install | 22a to 25c | 12 | 5 complete (22a through 23a) |
+| 5 Hardening and install | 22a to 25c | 12 | 7 complete through 24b |
 | Website track | S1, S2, S3 | 3 | 2 complete (S1, S2), S3 not started |
-| **Total** | | **50** | **42 complete, 8 not started** |
+| **Total** | | **50** | **44 complete, 6 not started** |
 
 Unit-test counts are written as total / pass / skipped from the last full `npm run test:unit` run before the task
 was marked complete (0 failures wherever a full run is recorded). A full run is not recorded for Task 1; Tasks 19e and
@@ -95,7 +95,9 @@ Phase 3 is complete (19a to 19k). Gate: tsc (both configs), lint, the full unit 
 | 22b | Acceptance matrix and hardening e2e | complete | ccad81d34 | Verified duplicate-tab fix with an existing symlink path and a nested alias. | 5254 / 5252 / 2 | Five hardening scenarios passed. The full isolated suite passed 30 tests with two opt-in capture skips. |
 | 22c | Large repositories and the polling fallback | complete | 88cfa537c | Verified actual macOS descriptor exhaustion and fallback, plus the 100,000-file fixture in isolation. | 5264 / 5262 / 2 | Three opt-in watcher and four opt-in e2e checks passed. See PROGRESS.md for measurements. |
 | 22d | Idle cost with ten repositories | complete | c98cfe860 | Verified fixed sampling windows and all performance limits in the isolated run. | 5269 / 5267 / 2 | Seven opt-in scenarios passed. Complete measurements in PROGRESS.md. |
-| 23a | Scheme registration gate and installer | complete | Task commit | Verified both registration modes and installer backup and rollback. | 5282 / 5280 / 2; 40 script tests | Three isolated launch tests passed. The launch log confirms the isolated registration gate. |
+| 23a | Scheme registration gate and installer | complete | daa64c20f | Verified both registration modes and installer backup and rollback. | 5282 / 5280 / 2; 40 script tests | Three isolated launch tests passed. The launch log confirms the isolated registration gate. |
+| 24a | Sync dry run | complete | 776cb92db | Matched preview and rehearsal paths for both source refs. | Docs only | 17 conflicts with Plus, 16 with upstream. The trunk fingerprint stayed the same. |
+| 24b | Sync playbook and README instructions | complete | Task commit | Checked commands and menu shortcuts against source. | Docs only | Lint and preflight passed. |
 
 ## Website track
 
@@ -107,10 +109,8 @@ Phase 3 is complete (19a to 19k). Gate: tsc (both configs), lint, the full unit 
 
 ## Not started
 
-Tasks 24a to 25c and S3 have no work recorded. Titles are those of the `TASKS.md` headings.
+Tasks 25a to 25c, 23b, 23c and S3 have no work recorded. Titles are those of the `TASKS.md` headings.
 
-- 24a: Sync dry run (no change to the trunk)
-- 24b: SYNC.md and README "How to use"
 - 25a: Final review and triage of the deferred minors
 - 25b: The fix wave
 - 23b: Production build and packaged checks (controller)

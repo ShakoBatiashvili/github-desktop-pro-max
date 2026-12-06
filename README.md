@@ -26,8 +26,8 @@ panes, live refresh) and multiple windows. They have run only as unpackaged, iso
 checks passed, except the fingerprint of GitHub Desktop's profile, which was skipped because it was
 running. The measured results, and what was not verified, are in
 [`docs/pro-max/PROGRESS.md`](docs/pro-max/PROGRESS.md). The workspace design is implemented and [screenshots are available](docs/pro-max/screenshots/) for visual review.
-Hardening, installation and final review are Phase 5 work. The packaged app has never been
-launched, installed or signed in to GitHub.
+The hardening, performance and installer tests passed in Phase 5. Final review,
+packaged checks and the first installed launch are still ahead.
 
 The detailed, always-current record is in `docs/pro-max/`: [`HANDOVER.md`](docs/pro-max/HANDOVER.md)
 (start here), [`TASK-LOG.md`](docs/pro-max/TASK-LOG.md) (status of every task),
@@ -41,7 +41,7 @@ The detailed, always-current record is in `docs/pro-max/`: [`HANDOVER.md`](docs/
 | 2. Workspace | Tabs, one to three split panes, live refresh of visible repositories, background badges | Done; end-to-end 11 of 11 in isolated launches (`promax-p2`) |
 | 3. Multi-window | A repository open in several windows, session restore, shared repository list and accounts, moving tabs between windows (context menu, Window menu, drag out) | Done; end-to-end 11 of 11 in isolated launches. Real cross-window dragging is best-effort and needs the owner's manual check |
 | 4. Design pass | Visual design of the new surfaces (tab bar, pane header), checked against reference apps | Implemented and captured in both themes. Owner visual review pending. |
-| 5. Verification and install | Hardening end-to-end tests, performance checks, final review, ad-hoc signed install in `/Applications` next to GitHub Desktop | Not started |
+| 5. Verification and install | Hardening end-to-end tests, performance checks, final review, ad-hoc signed install in `/Applications` next to GitHub Desktop | Unpackaged hardening and performance checks passed. The installer passed tests with temporary bundles. Final review and installed-app checks are pending. |
 
 ### What Pro Max adds
 
@@ -159,8 +159,7 @@ for use outside it (see the warning above):
    `build:dev` again after changing main-process code. The development app keeps its data in its
    own `~/Library/Application Support/GitHub Desktop Pro Max-dev` and leaves GitHub Desktop's
    alone, so this needs no wrapper.
-2. **Production:** `npm run build:prod`, then `npm run start:prod` to launch it, or
-   `npm run package` to zip the built app into `dist/`.
+2. **Production:** follow [Install or update](#install-or-update) to build and install locally.
 3. **End-to-end tests:** `npm run test:e2e` builds a packaged production app and launches it
    (`test:e2e:unpackaged` skips packaging). Run them through the wrapper, for example
    `script/pro-max/run-isolated.sh npm run test:e2e:run:unpackaged` after a build.
@@ -279,38 +278,71 @@ GitHub sign-in uses an OAuth App that you register yourself; no client ID or sec
 
 Live sign-in against GitHub has not been tried yet.
 
-## Keeping up with upstream and Desktop Plus
+## How to use
 
-Remotes (the last two are read-only references; never push to them):
+### Install or update
 
-| Remote | Repository | Purpose |
-| --- | --- | --- |
-| `origin` | `ShakoBatiashvili/github-desktop-pro-max` | this fork |
-| `upstream` | `desktop/desktop` | GitHub Desktop |
-| `plus` | `desktop-plus/desktop-plus` | Desktop Plus, a source of features |
-
-To make an accidental push impossible, you can disable their push URLs:
-`git remote set-url --push upstream DISABLE` and `git remote set-url --push plus DISABLE`.
-
-Branches: `pro-max/main` is the trunk where all work happens; `development` mirrors upstream and
-only ever fast-forwards.
+Use an Apple Silicon Mac and quit Pro Max before replacing the app. Configure
+your own OAuth App if you want to sign in. Then build and install locally.
 
 ```sh
-git fetch upstream plus
-git switch development && git merge --ff-only upstream/development   # keep the mirror current
-git switch pro-max/main
-git merge upstream/development          # then, separately:
-git merge plus/main
-npm run preflight                       # catches re-introduced identifiers
+npm ci
+npm run build:prod
+script/pro-max/install-app.sh --dry-run
+script/pro-max/install-app.sh
 ```
 
-At the Phase 0 base, `upstream/development` was already an ancestor of `pro-max/main` (see
-[`docs/pro-max/BASES.md`](docs/pro-max/BASES.md)), so a merge only has something to bring in once
-upstream or Plus moves on. The plan keeps new behavior in new files and edits `app-store.ts` and `app.tsx` only
-through small hooks, so that a conflicting merge is resolved in those hooks. Expect conflicts in
-the renamed identity files and deleted packaging or workflow files, and expect `npm run preflight`
-to flag anything Plus re-adds under its own name. This recipe has not been dry-run yet (planned for
-Phase 5).
+Open **GitHub Desktop Pro Max** from Applications. Updates use the same commands
+after pulling the new source. There is no auto-update. Keep the locally built
+bundle and your OAuth configuration private. After a rebuild, macOS may ask for
+access to Pro Max's Keychain items because each ad-hoc build has a new signature.
+Choose **Always Allow** for this Pro Max build if you want to retain sign-in.
+
+### First launch and workspaces
+
+When GitHub Desktop is quit, Pro Max can import its repository list once. If
+GitHub Desktop is running, quit it before choosing **File > Import Repositories
+from GitHub Desktop…** later. Sign in separately from **Settings > Accounts**.
+
+Click a repository to open or focus its tab. Command-click another tab to open
+it beside the first. A window can show up to three panes of at least 480 CSS
+pixels each. The pane header shows a dot for live refresh and a ring when the
+repository refreshes on the polling interval.
+
+Use **Open in New Window** to keep working with a repository in a second window.
+Use **Move Tab to New Window** from the tab context menu or the Window menu to
+transfer a tab. The tab context menu also moves tabs between existing windows.
+
+| Action | Shortcut |
+| --- | --- |
+| Close Tab | Command–W |
+| Split Tab Right | Command–Backslash |
+| Show Next Tab | Command–Shift–] |
+| Show Previous Tab | Command–Shift–[ |
+| Close Window | Command–Option–Shift–W |
+
+### Known limits
+
+- Notifications follow the focused repository.
+- Unsaved commit drafts stay in their original window when a tab moves.
+- Opening one repository in two windows gives it a separate set of background services in each window.
+- `npm start` can claim the Pro Max sign-in callback until you open the installed app again.
+- The install path supports Apple Silicon Macs.
+
+### Uninstall
+
+Quit Pro Max and move its app from Applications to the Trash. Its profile is
+`~/Library/Application Support/GitHub Desktop Pro Max`. Its Keychain items start
+with `GitHub Desktop Pro Max`. GitHub Desktop uses its own app, profile and
+Keychain items.
+
+## Keeping up with upstream and Desktop Plus
+
+Use the [sync playbook](docs/pro-max/SYNC.md) to preview and merge updates on a
+temporary branch. The December 7 dry run found 17 conflicts with Plus and 16
+with upstream. Both previews matched their rehearsals, and the trunk fingerprint
+stayed the same. See [the dry-run report](docs/pro-max/PROGRESS.md#sync-dry-run)
+for the source commits and conflict paths.
 
 ## Documentation
 
@@ -325,6 +357,8 @@ Phase 5).
 - [`docs/pro-max/PLAN.md`](docs/pro-max/PLAN.md): decisions, findings, strategy, phases, risks.
 - [`docs/pro-max/TASKS.md`](docs/pro-max/TASKS.md): the implementation task list.
 - [`docs/pro-max/BASES.md`](docs/pro-max/BASES.md): base commits and the test baseline.
+- [`docs/pro-max/SYNC.md`](docs/pro-max/SYNC.md): the sync and conflict-resolution playbook.
+- [`docs/pro-max/LARGE-REPO-TEST.md`](docs/pro-max/LARGE-REPO-TEST.md): the large-repository walkthrough.
 - [`docs/`](docs/README.md): upstream GitHub Desktop's developer documentation. Much of it
   describes the original project, its process and its Windows and Linux support, and has not been
   adapted.

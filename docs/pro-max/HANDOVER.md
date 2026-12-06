@@ -25,7 +25,7 @@ once** on one Mac, next to the real, untouched GitHub Desktop.
 ## 2. Where the project stands
 
 Status is kept current in [`TASK-LOG.md`](TASK-LOG.md) (per task) and the table below (per phase). The
-completion percentage counts task units: **42 of 50 complete (84%)** after Task 23a.
+completion percentage counts task units: **44 of 50 complete (88%)** after Task 24b.
 The Phase 4 implementation is verified in isolated launches. The owner's visual review remains pending under R107.
 
 | Phase | What | State |
@@ -35,7 +35,7 @@ The Phase 4 implementation is verified in isolated launches. The owner's visual 
 | 2 Workspace core | tabs, panes, dividers, live refresh, menus, popups, e2e 11 of 11 | done; pushed; tag `promax-p2` |
 | 3 Multiple windows | window lifecycle and restore, shared repository list and accounts, routing, tab moves, menu moves, drag-out, e2e (11 of 11, plus the Phase 2 and stock specs still green) | done (Tasks 19a to 19k, all reviewed); tag `promax-p3`; real cross-window dragging needs the owner's manual check |
 | 4 Design pass | Task 20 design and Task 21 implementation and [captures](screenshots/) complete | owner visual review pending |
-| 5 Hardening and install | tasks 22a to 25c, 23a to 23c | 22a through 23a complete; sync dry run awaits the owner's fetch go-ahead |
+| 5 Hardening and install | tasks 22a to 25c, 23a to 23c | Complete through 24b; final review next |
 | Website | GitHub Pages demo site live; S3 waits for Task 23 | live |
 
 Live demo site: <https://shakobatiashvili.github.io/github-desktop-pro-max/> (orphan `gh-pages` branch, kept in a
@@ -203,8 +203,8 @@ goes into the Phase 5 fix wave (25b).
 | 22c | Complete. Real macOS descriptor pressure triggered a polling refresh. All seven opt-in checks on the 100,000-file fixture passed. |
 | 22d | Complete. All seven unpackaged performance scenarios passed, including zero descriptor drift. |
 | 23a | Complete. Isolated scheme-registration gate, installer verification, staged replacement and rollback passed. |
-| 24a | Sync dry run. The owner authorizes the two fetches before the rehearsal. |
-| 24b | `SYNC.md` and README "How to use" |
+| 24a | Complete. Plus and upstream previews matched the two detached rehearsals. The trunk fingerprint stayed the same. |
+| 24b | Complete. Sync playbook and README "How to use". |
 | 25a | **Final review**: two parallel read-only reviewers (whole branch + all deferred minors triaged; a security review including account adoption across windows (Task 19e), keychain names, the restricted importer, the IPC relay, secrets and identity in tracked files) |
 | 25b | The fix wave |
 | 23b | Production build and packaged checks (controller) |
