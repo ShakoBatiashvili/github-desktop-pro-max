@@ -127,7 +127,7 @@ function keychainItem(service: string, modified: string, account = 'someone') {
 
 function keychainDump(items: ReadonlyArray<string>) {
   return [
-    'keychain: "/Users/someone/Library/Keychains/login.keychain-db"',
+    'keychain: "/tmp/pro-max-fixture/login.keychain-db"',
     'version: 512',
     ...items,
     '',

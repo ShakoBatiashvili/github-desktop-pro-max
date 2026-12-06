@@ -40,7 +40,7 @@ import {
 const DatabaseDir = Path.join('IndexedDB', 'file__0.indexeddb.leveldb')
 const FixedNow = () => new Date('2026-12-02T10:11:12.345Z')
 const BackupDirName = 'import-backup-2026-12-02T10-11-12-345Z'
-const SecretToken = 'ghp_FIXTURE_SECRET_TOKEN_0123456789'
+const SecretToken = 'fixture-credential-excluded-from-import'
 
 let root: string
 let appDataDir: string
