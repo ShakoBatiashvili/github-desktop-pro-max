@@ -31,6 +31,7 @@ import {
   GitLabCloudURL,
   CodebergCloudURL,
   GiteaCloudURL,
+  isDotComOAuthAvailable,
   isThirdPartyOAuthAvailable,
 } from '../../lib/api'
 
@@ -434,7 +435,10 @@ export class SignInStore extends TypedBaseStore<SignInState | null> {
 
   private accounts: ReadonlyArray<Account> = []
 
-  public constructor(private readonly accountStore: AccountsStore) {
+  public constructor(
+    private readonly accountStore: AccountsStore,
+    private readonly dotComOAuthAvailable = isDotComOAuthAvailable()
+  ) {
     super()
 
     this.accountStore.getAll().then(accounts => {
@@ -555,7 +559,10 @@ export class SignInStore extends TypedBaseStore<SignInState | null> {
 
     // Don't open a browser for a provider that has no OAuth app to send the
     // user to.
-    const unavailable = getOAuthUnavailableMessage(currentState.apiType)
+    const unavailable =
+      currentState.apiType === 'dotcom' && !this.dotComOAuthAvailable
+        ? 'Configure a GitHub OAuth App to sign in to GitHub.com. See the project README for setup instructions.'
+        : getOAuthUnavailableMessage(currentState.apiType)
     if (unavailable !== null) {
       this.setState({
         ...currentState,

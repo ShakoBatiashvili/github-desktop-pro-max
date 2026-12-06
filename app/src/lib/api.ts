@@ -166,7 +166,11 @@ const ClientSecretCodeberg = process.env.TEST_ENV
 const ClientIDGitea = process.env.TEST_ENV ? '' : __OAUTH_CLIENT_ID_GITEA__
 const ClientSecretGitea = process.env.TEST_ENV ? '' : __OAUTH_SECRET_GITEA__
 
-if (!ClientID.length || !ClientSecret.length) {
+export function isDotComOAuthAvailable(): boolean {
+  return ClientID.length > 0 && ClientSecret.length > 0
+}
+
+if (!isDotComOAuthAvailable()) {
   log.warn(
     `DESKTOP_OAUTH_CLIENT_ID and/or DESKTOP_OAUTH_CLIENT_SECRET is undefined. You won't be able to authenticate new users.`
   )

@@ -105,7 +105,7 @@ describe('SignInStore', () => {
     localStorage.removeItem('api-endpoint-types')
     resetEndpointApiTypeRegistryForTesting()
     accountsStore = createAccountsStore()
-    signInStore = new SignInStore(accountsStore)
+    signInStore = new SignInStore(accountsStore, true)
   })
 
   afterEach(() => {
@@ -120,6 +120,19 @@ describe('SignInStore', () => {
   })
 
   describe('beginDotComSignIn', () => {
+    it('explains missing OAuth configuration without opening the browser', async t => {
+      const unconfigured = new SignInStore(accountsStore)
+      const open = t.mock.method(shell, 'openExternal', async () => {})
+      unconfigured.beginDotComSignIn()
+      await unconfigured.authenticateWithBrowser()
+
+      const state = unconfigured.getState()
+      assert.ok(state?.kind === SignInStep.Authentication)
+      assert.match(state.error?.message ?? '', /configure.*OAuth App/i)
+      assert.equal(state.loading, false)
+      assert.equal(open.mock.callCount(), 0)
+    })
+
     it('retains a second login and refreshes a repeated login after authentication', async () => {
       const first = createDotComAccount()
       const second = createDotComAccount('second-user')
@@ -157,7 +170,7 @@ describe('SignInStore', () => {
     it('allows another sign-in when a dotcom account exists', async () => {
       const existingAccount = createDotComAccount()
       accountsStore = createAccountsStore()
-      signInStore = new SignInStore(accountsStore)
+      signInStore = new SignInStore(accountsStore, true)
 
       await accountsStore.addAccount(existingAccount)
 
@@ -354,7 +367,7 @@ describe('SignInStore', () => {
       const endpoint = 'https://github.example.com/api/v3'
       const existingAccount = createEnterpriseAccount('user', endpoint)
       accountsStore = createAccountsStore()
-      signInStore = new SignInStore(accountsStore)
+      signInStore = new SignInStore(accountsStore, true)
 
       await accountsStore.addAccount(existingAccount)
 

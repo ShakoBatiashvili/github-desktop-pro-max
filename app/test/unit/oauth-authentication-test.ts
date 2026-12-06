@@ -60,7 +60,7 @@ async function createAuthentication(
   const accountsStore = new AccountsStore(dataStore, secureStore)
   await accountsStore.getAll()
   t.after(API.setTokenProvider(accountsStore.resolveToken))
-  const signInStore = new SignInStore(accountsStore)
+  const signInStore = new SignInStore(accountsStore, true)
   const results: SignInResult[] = []
   const authenticated: Account[] = []
   const stateSnapshots: string[] = []
@@ -446,7 +446,7 @@ describe('OAuth sign-in integration', { timeout: 10_000 }, () => {
         new InMemoryStore(),
         new AsyncInMemoryStore()
       )
-      const store = new SignInStore(accounts)
+      const store = new SignInStore(accounts, true)
       t.after(() => store.reset())
       const conflict = deferred<Error | null>()
       t.mock.method(accounts, 'findApiTypeConflict', () => conflict.promise)
