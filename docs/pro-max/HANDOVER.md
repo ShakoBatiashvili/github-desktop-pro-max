@@ -25,7 +25,7 @@ once** on one Mac, next to the real, untouched GitHub Desktop.
 ## 2. Where the project stands
 
 Status is kept current in [`TASK-LOG.md`](TASK-LOG.md) (per task) and the table below (per phase). The
-completion percentage counts task units: **39 of 50 complete (78%)** after Task 22b.
+completion percentage counts task units: **40 of 50 complete (80%)** after Task 22c.
 The Phase 4 implementation is verified in isolated launches. The owner's visual review remains pending under R107.
 
 | Phase | What | State |
@@ -35,7 +35,7 @@ The Phase 4 implementation is verified in isolated launches. The owner's visual 
 | 2 Workspace core | tabs, panes, dividers, live refresh, menus, popups, e2e 11 of 11 | done; pushed; tag `promax-p2` |
 | 3 Multiple windows | window lifecycle and restore, shared repository list and accounts, routing, tab moves, menu moves, drag-out, e2e (11 of 11, plus the Phase 2 and stock specs still green) | done (Tasks 19a to 19k, all reviewed); tag `promax-p3`; real cross-window dragging needs the owner's manual check |
 | 4 Design pass | Task 20 design and Task 21 implementation and [captures](screenshots/) complete | owner visual review pending |
-| 5 Hardening and install | tasks 22a to 25c, 23a to 23c | 22a and 22b complete; large-repository checks next |
+| 5 Hardening and install | tasks 22a to 25c, 23a to 23c | 22a through 22c complete; idle performance with ten repositories next |
 | Website | GitHub Pages demo site live; S3 waits for Task 23 | live |
 
 Live demo site: <https://shakobatiashvili.github.io/github-desktop-pro-max/> (orphan `gh-pages` branch, kept in a
@@ -200,7 +200,7 @@ goes into the Phase 5 fix wave (25b).
 | --- | --- |
 | 22a | Complete. Phase 5 entry and failed-push repository routing (X03). |
 | 22b | Complete. Acceptance matrix, isolated hardening e2e and symlink duplicate-tab fix. The full isolated suite passed 30 tests with two opt-in capture skips. |
-| 22c | Large repositories and the polling fallback |
+| 22c | Complete. Real macOS descriptor pressure triggered a polling refresh. All seven opt-in checks on the 100,000-file fixture passed. |
 | 22d | Idle cost with ten repositories (hard limits on CPU, descriptors, memory) |
 | 23a | Pre-install hardening: URL-scheme registration gate, install script |
 | 24a | Sync dry run (no change to the trunk) |

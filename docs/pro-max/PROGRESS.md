@@ -404,7 +404,7 @@ scenarios use a separate temporary profile.
 | A missing repository shows its missing view and releases its services | workspace.e2e.ts › a deleted repository folder shows the missing-repository view; app-store-workspace-services-test.ts › a visible repository that turns missing in place loses its services | Isolated Electron and unit | Passed. The deletion fixture can log a worktree lookup error while the view transitions. |
 | Malformed or stale saved workspaces restore a valid layout | hardening.e2e.ts › an unreadable saved workspace starts with one pane; a saved workspace with unknown, duplicate and extra entries restores a valid layout | Isolated Electron | Both restored valid layouts in the Task 22b run. |
 | Narrow windows show fewer panes without overlap or width below 480 px | hardening.e2e.ts › a narrow window shows fewer panes, never overlapping or narrower than 480 px | Isolated Electron | Passed. Two panes at 1000 CSS px, one at 899 CSS px, and all three restored at 1600 CSS px with the saved widths preserved. |
-| Watcher failures fall back to polling and refresh storms coalesce | repository-live-refresher-test.ts › falls back to polling that repository when watch throws EMFILE; a refresh storm does not run two refreshFull for one repository concurrently | Unit; real OS limits and large fixtures in Task 22c | Unit tests passed in Task 22a. Real descriptor pressure and large-repository measurements remain in Task 22c. |
+| Watcher failures fall back to polling and refresh storms coalesce | repository-live-refresher-test.ts › falls back to polling that repository when watch throws EMFILE; a refresh storm does not run two refreshFull for one repository concurrently; repository-fs-watch-emfile-test.ts › a repository whose watcher fails with EMFILE falls back to polling every 10 s; large-repository-watch-test.ts › a 10k-file storm coalesces into a bounded number of refreshes | Unit and macOS integration | Passed. The real watcher failure triggered a polling refresh. The 10,000-file checkout triggered one refresh. |
 | Symlinks use the same tab, a clone keeps its tab, and the tutorial stays scoped | hardening.e2e.ts › the same repository added through a symlink focuses its existing tab; a finished clone replaces its tab in place; workspace-view-test.ts › the tutorial step reaches only the active pane of the tutorial repository | Isolated Electron and unit | Both hardening scenarios passed on 2026-12-06 after the symlink fix. The clone kept tab index 3. The tutorial test passed in Task 22a. |
 
 ### Task 22b hardening and symlink regression
@@ -435,3 +435,34 @@ The full unpackaged suite passed 30 tests in 2.6 min, with the two opt-in design
 capture tests skipped. Terminal edits appeared in the matching panes in
 657–677 ms, the background badge updated in 60.0 s, and both windows restored
 in 2.1 s.
+
+## Large repositories
+
+On 2026-12-06 the fixture generator created 100,000 tracked files in 1,000
+directories and a separate branch changing 10,000 files. Generation took
+136.318 s. The generator isolates Git configuration and verifies the fixture
+marker before reusing an existing directory.
+
+The macOS child with `ulimit -n 256` opened 228 descriptors before receiving
+`EMFILE`. A recursive `fs.watch` then threw synchronously with `code=EMFILE`,
+`errno=-24`, `syscall=watch` and the message
+`EMFILE: too many open files, watch '<temporary path>'`. The control watcher
+stayed live. The second repository entered polling mode and ran one scheduled
+refresh in 10.5 s.
+
+The proof follows the real OS failure through the store and into the pane:
+
+- `repository-fs-watch-emfile-test.ts` › `a repository whose watcher fails with EMFILE falls back to polling every 10 s`
+- `app-store-workspace-services-test.ts` › `a mode change updates workspaceLiveModes and emits only from a promise`
+- `pane-header-test.tsx` › `the live indicator shows the mode`
+
+The opt-in watcher suite passed all three checks. The recursive watcher added
+zero descriptors, reported a file write in 611 ms, and coalesced the 4.099 s
+checkout into one refresh. The isolated unpackaged suite passed all four
+checks. Both panes went live in 751 ms, the renderer added 15 descriptor
+entries, a write appeared in 217 ms, and pane focus moved in 175 ms while the
+checkout was still running. All measurements were within their ceilings.
+
+The full unit suite passed 5,262 out of 5,264 tests with two existing skips.
+The opt-in watcher suite reported skipped in the default unit run. The
+[installed-app walkthrough](LARGE-REPO-TEST.md) lists the equivalent owner checks.
