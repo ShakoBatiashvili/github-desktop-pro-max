@@ -550,7 +550,7 @@ test.describe.serial('Windows: several windows of one app', () => {
 
   // Beyond the plan's eight: checks of 19h, 19d and 19g in the real app.
 
-  test('a reloaded window keeps its one-tab strip while another window is open', async () => {
+  test('a reloaded launch window keeps its tab strip and preserves the other saved workspace', async () => {
     // Two windows with one tab each. The window that reloads is the launch
     // window: it restores its slot on load, whereas a window opened for a
     // repository starts empty again (its strip would go for that reason).
@@ -565,6 +565,8 @@ test.describe.serial('Windows: several windows of one app', () => {
       .toEqual(['repo-b'])
     await expect.poll(() => tabNames(w1)).toEqual(['repo-a'])
     await settledWorkspace(w1, 0)
+    const otherWorkspace = await settledWorkspace(w2, 1)
+    expect(otherWorkspace).not.toBeNull()
     log(
       `workspace keys before the reload: ${JSON.stringify(
         await workspaceKeys(w1)
@@ -605,15 +607,19 @@ test.describe.serial('Windows: several windows of one app', () => {
     await expect(tabFor(w1, 'repo-a')).toBeVisible()
     expect(await tabNames(w1)).toEqual(['repo-a'])
 
-    // Recorded, not asserted (see PROGRESS.md, Task 19k): a reload applies the
-    // launch window's `keep=` list again, which removes the saved workspace of
-    // a window opened since the launch while that window is still open.
+    expect(await savedWorkspace(w2, 1)).toEqual(otherWorkspace)
     log(
       `workspace keys after the reload: ${JSON.stringify(
         await workspaceKeys(w1)
       )}`
     )
     await waitForRelaunchedApp(w1, 8000)
+
+    const launchWorkspace = await settledWorkspace(w1, 0)
+    await w2.reload()
+    await expect.poll(() => tabNames(w2)).toEqual(['repo-b'])
+    await expect.poll(() => savedWorkspace(w2, 1)).toEqual(otherWorkspace)
+    expect(await savedWorkspace(w1, 0)).toEqual(launchWorkspace)
   })
 
   test('idle windows send nothing to each other, and an added repository reaches the other window', async () => {

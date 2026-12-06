@@ -293,6 +293,17 @@ if (windowLaunch.keepSlots !== null) {
   }
 }
 
+// Keep this mount's startup options above. Future reloads should restore the
+// current workspace and leave the other windows' saved layouts alone.
+if (windowLaunch.keepSlots !== null || windowLaunch.mode === 'empty') {
+  const params = new URLSearchParams(location.hash.slice(1))
+  params.delete('keep')
+  if (windowLaunch.mode === 'empty') {
+    params.set('wsmode', 'restore')
+  }
+  history.replaceState(history.state, '', `#${params}`)
+}
+
 const gitHubUserStore = new GitHubUserStore(
   new GitHubUserDatabase('GitHubUserDatabase')
 )
