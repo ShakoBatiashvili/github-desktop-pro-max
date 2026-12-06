@@ -524,3 +524,59 @@ The rebuilt unpackaged app passed all three isolated launch tests. Its log
 confirmed that the registration gate ran for `--user-data-dir`. Both opt-in
 suites stayed skipped in the default smoke run (11 tests).
 The full unit suite passed 5,280 of 5,282 tests with two existing skips.
+
+## Sync dry run
+
+On 2026-12-07 the two source branches were fetched and previewed independently
+against Pro Max `daa64c20fc95619e58cc11cfafbaee4d953882bf`.
+The fetched upstream tip was outside the history of the fetched Plus tip.
+
+| Source | Fetched commit | Commits beyond Pro Max | Preview / rehearsal exit | Conflicts | Rehearsal status counts |
+| --- | --- | ---: | --- | ---: | --- |
+| `plus/main` | `e75bfcda5e62a07cf8cd51c5b9b581e8a5c19a23` | 60 | 1 / 1 | 17 | 3 A, 54 M, 6 DU, 11 UU |
+| `upstream/development` | `0e84d87ae9abfdb9319d1c62f962fef95cefd083` | 75 | 1 / 1 | 16 | 4 A, 67 M, 3 DU, 13 UU |
+
+Each rehearsal returned the exact conflict paths printed by its preview.
+Both merges were aborted and the temporary detached worktree was removed.
+HEAD, status, local branches, tags, the stash count and the worktree list
+matched the post-fetch fingerprint. Resolving the conflicts and building
+the merged tree remain steps for an actual sync.
+
+### Plus conflicts
+
+- `.github/desktop-plus-release-notes.md`
+- `.github/workflows/ci.yml`
+- `README.md`
+- `app/app-info.ts`
+- `app/package-lock.json`
+- `app/package.json`
+- `app/src/lib/globals.d.ts`
+- `app/src/lib/release-notes.ts`
+- `app/src/lib/stores/app-store.ts`
+- `app/src/ui/banners/update-available.tsx`
+- `app/src/ui/lib/test-ui-components/test-ui-components.ts`
+- `app/src/ui/lib/update-store.ts`
+- `app/test/e2e/mock-update-server.ts`
+- `app/test/globals.mts`
+- `changelog.json`
+- `docs/technical/e2e-smoke-tests.md`
+- `publish/flatpak/org.desktop_plus.desktop-plus.metainfo.xml`
+
+### Upstream conflicts
+
+- `app/app-info.ts`
+- `app/package-lock.json`
+- `app/package.json`
+- `app/src/lib/globals.d.ts`
+- `app/src/lib/release-notes.ts`
+- `app/src/lib/stores/app-store.ts`
+- `app/src/ui/banners/update-available.tsx`
+- `app/src/ui/lib/test-ui-components/test-ui-components.ts`
+- `app/src/ui/lib/update-store.ts`
+- `app/src/ui/publish-repository/publish.tsx`
+- `app/src/ui/repository-settings/repository-settings.tsx`
+- `app/test/e2e/mock-update-server.ts`
+- `app/test/globals.mts`
+- `changelog.json`
+- `docs/technical/e2e-smoke-tests.md`
+- `package-lock.json`
