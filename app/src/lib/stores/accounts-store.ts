@@ -39,7 +39,7 @@ import {
 import { IOAuthToken } from '../oauth-token'
 import {
   AccountCredential,
-  deserializeAccountCredential,
+  deserializeStoredAccountCredential,
 } from '../account-credential'
 import {
   CommitIdentityMode,
@@ -551,18 +551,20 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
 
   /** Sign out an account whose credential can no longer be used. */
   private requireSignIn = async (account: Account): Promise<Account | null> => {
-    const retired = this.retireAccount(account)
+    const retired = this.retireAccount(account, false)
     if (retired === null) {
       return null
     }
     log.info(
       `[AccountsStore] signing out account ${retired.login} (${retired.name}) because its credentials can no longer be used`
     )
-    this.emitter.emit(
-      'token-invalidated',
-      this.credentials.inheritSession(account, account.withToken(''))
-    )
     await this.deleteStoredAccount(retired)
+    if (this.findAccount(retired) === undefined) {
+      this.emitter.emit(
+        'token-invalidated',
+        this.credentials.inheritSession(account, account.withToken(''))
+      )
+    }
     return retired
   }
 
@@ -748,24 +750,54 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
     }
   }
 
-  private retireAccount(account: Account): Account | null {
+  private retireAccount(account: Account, persist = true): Account | null {
     const current = this.findAccount(account)
     if (current === undefined) {
       return null
     }
     this.credentials.retire(current)
     this.accounts = this.accounts.filter(a => a !== current)
-    this.save()
+    if (persist) {
+      this.save()
+    }
     return current
   }
 
-  private async deleteStoredAccount(account: Account): Promise<void> {
+  private async deleteStoredAccount(
+    account: Account,
+    revokeRenewal = false
+  ): Promise<boolean> {
+    let reread = false
+    let revokeOriginal = true
+    let renewedToken: string | undefined
     try {
-      await this.credentials.delete(account)
+      await this.credentials.delete(account, (keepPersisted, stored) => {
+        if (keepPersisted) {
+          if (this.findAccount(account) === undefined) {
+            this.ownUserKeys.delete(getPersistedUserKey(account))
+            this.emitUpdate(this.accounts)
+          }
+          reread = stored !== null && stored !== undefined
+          revokeOriginal =
+            stored !== undefined && stored?.accessToken !== account.token
+          return
+        }
+        this.save()
+        if (revokeRenewal && stored && stored.accessToken !== account.token) {
+          renewedToken = stored.accessToken
+        }
+      })
     } catch (e) {
       log.error(`Error removing account '${account.login}'`, e)
       this.emitError(e)
     }
+    if (renewedToken !== undefined) {
+      void this.revokeUnusedToken(account.withToken(renewedToken))
+    }
+    if (reread) {
+      await this.reloadFromStorage()
+    }
+    return revokeOriginal
   }
 
   /**
@@ -777,23 +809,10 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
    */
   public async removeAccount(account: Account): Promise<Account | null> {
     await this.loadingPromise
-    const current = this.retireAccount(account)
-    if (current !== null) {
-      await this.revokeNewerStoredCredential(current)
-      await this.deleteStoredAccount(current)
-    }
-    return current
-  }
-
-  /**
-   * Another window may have renewed the pair since this window's snapshot,
-   * which the caller revokes; revoke the newer token too.
-   */
-  private async revokeNewerStoredCredential(account: Account) {
-    const stored = await this.credentials.readStoredCredential(account)
-    if (stored && stored.accessToken !== account.token) {
-      void this.revokeUnusedToken(account.withToken(stored.accessToken))
-    }
+    const current = this.retireAccount(account, false)
+    return current !== null && (await this.deleteStoredAccount(current, true))
+      ? current
+      : null
   }
 
   private getMigratedGHEAccounts(
@@ -856,33 +875,52 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
 
       const key = getKeyForAccount(accountWithoutToken)
       try {
-        const stored = await this.readPersistedCredential(accountWithoutToken)
-        const { credential, pending } = await migrateLegacyCredential(
-          this.secureStore,
-          key,
-          accountWithoutToken,
-          account,
-          stored.credential
-        )
+        const { credential, pending, unusable } =
+          await this.credentials.withStorageLock(
+            accountWithoutToken,
+            async () => {
+              const stored = await this.readPersistedCredential(
+                accountWithoutToken
+              )
+              const migrated = await migrateLegacyCredential(
+                this.secureStore,
+                key,
+                accountWithoutToken,
+                account,
+                stored.credential
+              )
+              const unusable =
+                migrated.credential === null && stored.hasStoredValue
+              if (unusable) {
+                try {
+                  await this.secureStore.deleteItem(key, account.login)
+                } catch (e) {
+                  log.error('Unable to remove unusable credentials.', e)
+                  this.emitError(
+                    new Error('Unable to remove unusable credentials.')
+                  )
+                }
+              }
+              return { ...migrated, unusable }
+            }
+          )
         if (pending) {
           this.pendingLegacyCredentials.add(
             getPersistedUserKey(accountWithoutToken)
           )
         }
-        if (credential === null && stored.hasStoredValue) {
+        if (unusable) {
           removedInvalidAccounts = true
-          try {
-            await this.secureStore.deleteItem(key, account.login)
-          } catch (e) {
-            log.error('Unable to remove unusable credentials.', e)
-            this.emitError(new Error('Unable to remove unusable credentials.'))
-          }
           continue
         }
         const loaded = accountWithoutToken.withToken(
           credential?.accessToken ?? ''
         )
-        const restored = this.credentials.restore(loaded, credential)
+        const restored = this.credentials.restore(
+          loaded,
+          credential,
+          credential !== null
+        )
         accountsByKey.set(getAccountKey(restored), restored)
       } catch (e) {
         log.error(`Error getting token for '${key}'. Skipping.`, e)
@@ -923,7 +961,7 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
     )
     return {
       hasStoredValue: stored !== null,
-      credential: deserializeAccountCredential(stored),
+      credential: deserializeStoredAccountCredential(stored),
     }
   }
 
@@ -989,7 +1027,8 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
       adopted.push(
         this.credentials.restore(
           account.withToken(credential.accessToken),
-          credential
+          credential,
+          true
         )
       )
       this.ownUserKeys.add(getPersistedUserKey(account))

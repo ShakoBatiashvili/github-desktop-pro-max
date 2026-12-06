@@ -512,7 +512,10 @@ describe('Coordinated account token renewal', () => {
       secure,
       'setItem',
       async (key: string, login: string, value: string) => {
-        if (value === serializeAccountCredential(renewed)) {
+        if (
+          deserializeAccountCredential(value)?.accessToken ===
+          renewed.accessToken
+        ) {
           throw new Error('Keychain locked')
         }
         return original(key, login, value)
@@ -592,7 +595,10 @@ describe('Coordinated account token renewal', () => {
         secure,
         'setItem',
         async (key: string, login: string, value: string) => {
-          if (value === serializeAccountCredential(renewed)) {
+          if (
+            deserializeAccountCredential(value)?.accessToken ===
+            renewed.accessToken
+          ) {
             throw new Error('Keychain locked')
           }
           return original(key, login, value)
@@ -727,7 +733,9 @@ describe('Coordinated account token renewal', () => {
     assert.equal(removed?.token, account.token)
     assert.deepEqual(await store.getAll(), [replacement])
     assert.equal(
-      await secure.getItem(getKeyForAccount(account), account.login),
+      deserializeAccountCredential(
+        await secure.getItem(getKeyForAccount(account), account.login)
+      )?.accessToken,
       replacement.token
     )
   })
@@ -812,9 +820,11 @@ describe('Coordinated account token renewal', () => {
       (await store.getAccountWithFreshToken(account, 0)).token,
       account.token
     )
-    assert.equal(
-      await secure.getItem(getKeyForAccount(account), account.login),
-      serializeAccountCredential(rotating)
+    assert.deepEqual(
+      deserializeAccountCredential(
+        await secure.getItem(getKeyForAccount(account), account.login)
+      ),
+      rotating
     )
   })
 
@@ -836,7 +846,9 @@ describe('Coordinated account token renewal', () => {
     assert.deepEqual(revoked, [renewed.accessToken])
     assert.deepEqual(await store.getAll(), [replacement])
     assert.equal(
-      await secure.getItem(getKeyForAccount(account), account.login),
+      deserializeAccountCredential(
+        await secure.getItem(getKeyForAccount(account), account.login)
+      )?.accessToken,
       replacement.token
     )
   })
@@ -880,7 +892,9 @@ describe('Coordinated account token renewal', () => {
       first.token
     )
     assert.equal(
-      await secure.getItem(getKeyForAccount(account), account.login),
+      deserializeAccountCredential(
+        await secure.getItem(getKeyForAccount(account), account.login)
+      )?.accessToken,
       first.token
     )
     assert.deepEqual(await new AccountsStore(data, secure).getAll(), [first])
@@ -922,7 +936,9 @@ describe('Coordinated account token renewal', () => {
 
       assert.deepEqual(await store.getAll(), [replacement])
       assert.equal(
-        await secure.getItem(getKeyForAccount(replacement), login),
+        deserializeAccountCredential(
+          await secure.getItem(getKeyForAccount(replacement), login)
+        )?.accessToken,
         replacement.token
       )
       if (login !== account.login) {

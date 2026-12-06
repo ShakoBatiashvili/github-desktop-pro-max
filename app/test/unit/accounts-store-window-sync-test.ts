@@ -7,7 +7,10 @@ import {
   CredentialSessions,
 } from '../../src/lib/credential-sessions'
 import { IOAuthToken } from '../../src/lib/oauth-token'
-import { serializeAccountCredential } from '../../src/lib/account-credential'
+import {
+  deserializeAccountCredential,
+  serializeAccountCredential,
+} from '../../src/lib/account-credential'
 import { getKeyForAccount } from '../../src/lib/auth'
 import { ForkAccountMigrationKey } from '../../src/lib/stores/helpers/migrate-fork-account-assignments'
 import { InMemoryStore, AsyncInMemoryStore } from '../helpers/stores'
@@ -101,6 +104,77 @@ const storedValue = (secure: AsyncInMemoryStore, a: Account) =>
 const settle = () => new Promise<void>(resolve => setImmediate(resolve))
 
 describe('AccountsStore across app windows', () => {
+  it('preserves a newer sign-in when another window removes an older session', async () => {
+    const { data, secure } = setup()
+    const revoked = new Array<string>()
+    const first = new AccountsStore(
+      data,
+      secure,
+      async () => renewed,
+      () => now,
+      async credential => {
+        revoked.push(credential.token)
+        return true
+      }
+    )
+    await first.addAccount(account)
+    const second = window(data, secure)
+    await second.getAll()
+    const replacement = account.withToken('fake-new-sign-in')
+    await second.addAccount(replacement)
+
+    const removed = await first.removeAccount(account)
+
+    assert.equal(removed?.token, account.token)
+    assert.deepEqual(revoked, [])
+    assert.deepEqual(persistedLogins(data), [account.login])
+    assert.equal(
+      deserializeAccountCredential(await storedValue(secure, account))
+        ?.accessToken,
+      replacement.token
+    )
+    assert.deepEqual(await window(data, secure).getAll(), [replacement])
+  })
+
+  it('does not publish a renewal from an older sign-in over a newer generation', async () => {
+    const { store: first, data, secure } = setup()
+    await first.addAccount(account, {
+      ...renewed,
+      accessToken: account.token,
+      expiresAt: now,
+    })
+    const exchanging = deferred<void>()
+    const exchange = deferred<IOAuthToken>()
+    const second = new AccountsStore(
+      data,
+      secure,
+      () => {
+        exchanging.resolve()
+        return exchange.promise
+      },
+      () => now,
+      async () => true
+    )
+    const [loaded] = await second.getAll()
+    const renewal = second.getAccountWithFreshToken(loaded)
+    const rejected = assert.rejects(
+      renewal,
+      /sign in again|save renewed credentials/i
+    )
+    await exchanging.promise
+    const replacement = account.withToken('fake-replacement-sign-in')
+    await first.addAccount(replacement)
+    exchange.resolve(renewed)
+
+    await rejected
+    assert.equal(
+      deserializeAccountCredential(await storedValue(secure, account))
+        ?.accessToken,
+      replacement.token
+    )
+    assert.deepEqual(await window(data, secure).getAll(), [replacement])
+  })
+
   it('adopts an account another window signed in', async () => {
     const { store: first, data, secure } = setup()
     await first.addAccount(account)
@@ -547,7 +621,11 @@ describe('AccountsStore across app windows', () => {
         (await second.getAccountWithFreshToken(other)).token,
         signedIn.token
       )
-      assert.equal(await storedValue(secure, other), signedIn.token)
+      assert.equal(
+        deserializeAccountCredential(await storedValue(secure, other))
+          ?.accessToken,
+        signedIn.token
+      )
     })
   }
 

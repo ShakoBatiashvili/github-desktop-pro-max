@@ -11,7 +11,8 @@ import {
 } from './oauth-token'
 import {
   AccountCredential,
-  deserializeAccountCredential,
+  deserializeStoredAccountCredential,
+  isSameSignIn,
   serializeAccountCredential,
 } from './account-credential'
 import {
@@ -43,6 +44,9 @@ const rereadDelays: ReadonlyArray<number> = process.env.TEST_ENV
   ? []
   : [1_000, 1_500]
 
+/** Non-renderer callers share one queue in their process. */
+const credentialWriteQueues = new Map<string, Promise<void>>()
+
 /** Authentication cannot proceed until the user signs in again. */
 export class AccountRequiresSignInError extends Error {
   public constructor() {
@@ -53,6 +57,7 @@ export class AccountRequiresSignInError extends Error {
 interface ICredentialSession {
   readonly account: Account
   credential: AccountCredential
+  expectedInStorage: boolean
   retired: boolean
   refreshing?: Promise<string>
   expirationOverride?: { readonly originalExpiresAt: number | undefined }
@@ -62,6 +67,8 @@ interface ICredentialSession {
   readonly leaseWaiters: Set<() => void>
   /** The credential this session was signed out for being unusable, if any. */
   signedOutCredential?: AccountCredential
+  /** The last credential snapshot before the session stopped serving tokens. */
+  retiredCredential?: AccountCredential
   /**
    * A token this session obtained because its predecessor was rejected, by
    * renewing or adopting another window's pair. It is never renewed again.
@@ -164,9 +171,6 @@ export class CredentialSessions {
     Account,
     ICredentialSession
   >()
-  /** Per-account queue so secure-storage saves and deletes never interleave. */
-  private readonly credentialWriteQueues = new Map<string, Promise<void>>()
-
   public constructor(
     private readonly secureStore: ISecureStore,
     private readonly delegate: ICredentialSessionsDelegate,
@@ -181,13 +185,18 @@ export class CredentialSessions {
    * An already-associated snapshot keeps its original session; restoring it
    * again creates a distinct snapshot, even when its token is unchanged.
    */
-  public restore(account: Account, credential: AccountCredential): Account {
+  public restore(
+    account: Account,
+    credential: AccountCredential,
+    expectedInStorage = false
+  ): Account {
     const restored = this.sessionsByAccount.has(account)
       ? account.withToken(account.token)
       : account
     const session: ICredentialSession = {
       account: restored,
       credential,
+      expectedInStorage,
       retired: false,
       leases: new Set(),
       leaseWaiters: new Set(),
@@ -217,16 +226,17 @@ export class CredentialSessions {
     credential: IOAuthToken
   ): Promise<Account> {
     const authenticated = account.withToken(credential.accessToken)
-    await this.write(account, async () => {
+    const storedCredential = { ...credential, signInId: crypto.randomUUID() }
+    await this.withStorageLock(account, async () => {
       await this.secureStore.setItem(
         getKeyForAccount(account),
         account.login,
-        serializeAccountCredential(credential)
+        serializeAccountCredential(storedCredential)
       )
       // Swap inside the write so a renewal of the replaced session queued
       // behind it sees the retirement and cannot overwrite this credential.
       this.retireSession(account)
-      this.restore(authenticated, credential)
+      this.restore(authenticated, storedCredential, true)
       if (!this.sessionsByAccount.has(account)) {
         this.inheritSession(authenticated, account)
       }
@@ -246,12 +256,30 @@ export class CredentialSessions {
    * Skipped if a later sign-in with the same login has been installed since:
    * the stored item now holds that sign-in's credential.
    */
-  public delete(account: Account): Promise<void> {
-    return this.write(account, async () => {
-      if (this.sessionsByKey.has(getAccountKey(account))) {
+  public delete(
+    account: Account,
+    onDecision?: (
+      keepPersisted: boolean,
+      stored: AccountCredential | undefined
+    ) => void
+  ): Promise<void> {
+    return this.withStorageLock(account, async () => {
+      const replacement = this.sessionsByKey.get(getAccountKey(account))
+      if (replacement !== undefined) {
+        onDecision?.(true, replacement.credential)
         return
       }
-      if (await this.hasNewerStoredCredential(account)) {
+
+      const session = this.sessionsByAccount.get(account)
+      const stored = await this.readStoredCredential(account)
+      const keep =
+        stored === undefined ||
+        (stored !== null &&
+          (!isSameSignIn(session?.retiredCredential ?? null, stored) ||
+            (session?.signedOutCredential !== undefined &&
+              stored.accessToken !== session.signedOutCredential?.accessToken)))
+      onDecision?.(keep, stored)
+      if (keep) {
         return
       }
       await this.secureStore.deleteItem(
@@ -265,6 +293,7 @@ export class CredentialSessions {
     const key = getAccountKey(account)
     const previous = this.sessionsByKey.get(key)
     if (previous !== undefined) {
+      previous.retiredCredential = previous.credential
       previous.retired = true
       previous.credential = null
       this.notifyLeaseWaiters(previous)
@@ -726,21 +755,29 @@ export class CredentialSessions {
     return `${endpoint}\0${token}`
   }
 
-  private async write(
+  /** Serialize secure-store updates across the windows of this app profile. */
+  public async withStorageLock<T>(
     account: Account,
-    action: () => Promise<void>
-  ): Promise<void> {
+    action: () => Promise<T>
+  ): Promise<T> {
     const key = getAccountKey(account)
-    const previous = this.credentialWriteQueues.get(key)
+    if (process.type === 'renderer') {
+      return navigator.locks.request(`promax-credential:${key}`, action)
+    }
+
+    const previous = credentialWriteQueues.get(key)
     const next = (previous ?? Promise.resolve()).then(action)
     // The caller receives the error; the queue must remain usable for sign-out.
-    const settled = next.catch(() => {})
-    this.credentialWriteQueues.set(key, settled)
+    const settled = next.then(
+      () => {},
+      () => {}
+    )
+    credentialWriteQueues.set(key, settled)
     try {
-      await next
+      return await next
     } finally {
-      if (this.credentialWriteQueues.get(key) === settled) {
-        this.credentialWriteQueues.delete(key)
+      if (credentialWriteQueues.get(key) === settled) {
+        credentialWriteQueues.delete(key)
       }
     }
   }
@@ -781,7 +818,11 @@ export class CredentialSessions {
     if (stored.accessToken === current?.accessToken) {
       return null
     }
+    if (current !== null && stored.signInId !== current.signInId) {
+      return null
+    }
     session.credential = stored
+    session.expectedInStorage = true
     session.expirationOverride = undefined
     this.sessionsByToken.set(
       this.tokenKey(account.endpoint, stored.accessToken),
@@ -821,7 +862,7 @@ export class CredentialSessions {
     account: Account
   ): Promise<AccountCredential | undefined> {
     try {
-      return deserializeAccountCredential(
+      return deserializeStoredAccountCredential(
         await this.secureStore.getItem(getKeyForAccount(account), account.login)
       )
     } catch {
@@ -840,20 +881,6 @@ export class CredentialSessions {
     }
     log.info('Removed an account that was removed in another window.')
     this.retireSession(session.account)
-  }
-
-  /**
-   * Another app window may have saved a new credential since this account was
-   * signed out. Removing an account on purpose always deletes it.
-   */
-  private async hasNewerStoredCredential(account: Account): Promise<boolean> {
-    const signedOut = this.sessionsByAccount.get(account)?.signedOutCredential
-    if (signedOut === undefined) {
-      return false
-    }
-    // Unreadable contents are kept: deleting them might delete a newer sign-in.
-    const stored = await this.readStoredCredential(account)
-    return stored !== null && stored?.accessToken !== signedOut?.accessToken
   }
 
   private async validToken(
@@ -920,7 +947,7 @@ export class CredentialSessions {
 
   private async rotate(
     session: ICredentialSession,
-    credential: IOAuthToken
+    credential: NonNullable<AccountCredential>
   ): Promise<string> {
     const { account } = session
     // Another app window may have renewed the pair since this one read it.
@@ -1003,18 +1030,44 @@ export class CredentialSessions {
       void this.revokeUnusedToken(account.withToken(renewed.accessToken))
       throw new AccountRequiresSignInError()
     }
+    const renewedCredential = { ...renewed, signInId: credential.signInId }
     try {
-      await this.write(account, async () => {
+      await this.withStorageLock(account, async () => {
         if (session.retired) {
+          throw new AccountRequiresSignInError()
+        }
+        const stored = await this.readStoredCredential(account)
+        if (
+          stored === undefined ||
+          (stored === null
+            ? session.expectedInStorage
+            : !isSameSignIn(credential, stored))
+        ) {
           throw new AccountRequiresSignInError()
         }
         await this.secureStore.setItem(
           getKeyForAccount(account),
           account.login,
-          serializeAccountCredential(renewed)
+          serializeAccountCredential(renewedCredential)
         )
+        if (session.retired) {
+          throw new AccountRequiresSignInError()
+        }
+        session.credential = renewedCredential
+        session.expectedInStorage = true
+        session.expirationOverride = undefined
+        this.sessionsByToken.set(
+          this.tokenKey(account.endpoint, renewed.accessToken),
+          session
+        )
+        this.delegate.onTokenRenewed(account, renewed.accessToken)
       })
-    } catch {
+    } catch (error) {
+      if (error instanceof AccountRequiresSignInError) {
+        notifyRefreshEvent({ kind: 'abandoned' })
+        void this.revokeUnusedToken(account.withToken(renewed.accessToken))
+        throw error
+      }
       if (!session.retired) {
         await requireSignInAfterRefreshFailure()
       } else {
@@ -1030,13 +1083,6 @@ export class CredentialSessions {
       void this.revokeUnusedToken(account.withToken(renewed.accessToken))
       throw new AccountRequiresSignInError()
     }
-    session.credential = renewed
-    session.expirationOverride = undefined
-    this.sessionsByToken.set(
-      this.tokenKey(account.endpoint, renewed.accessToken),
-      session
-    )
-    this.delegate.onTokenRenewed(account, renewed.accessToken)
     notifyRefreshEvent({ kind: 'success' })
     log.info('OAuth credentials renewed and saved.')
     return renewed.accessToken

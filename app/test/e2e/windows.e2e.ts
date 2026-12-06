@@ -622,6 +622,45 @@ test.describe.serial('Windows: several windows of one app', () => {
     expect(await savedWorkspace(w1, 0)).toEqual(launchWorkspace)
   })
 
+  test('two renderers in one profile share an exclusive credential lock', async () => {
+    const lock = 'promax-credential:e2e'
+    await w1.evaluate(
+      name =>
+        new Promise<void>((resolve, reject) => {
+          navigator.locks
+            .request(
+              name,
+              () =>
+                new Promise<void>(release => {
+                  Object.assign(window, { releaseCredentialTestLock: release })
+                  resolve()
+                })
+            )
+            .catch(reject)
+        }),
+      lock
+    )
+
+    const canAcquire = () =>
+      w2.evaluate(
+        name =>
+          navigator.locks.request(
+            name,
+            { ifAvailable: true },
+            value => value !== null
+          ),
+        lock
+      )
+    try {
+      expect(await canAcquire()).toBe(false)
+    } finally {
+      await w1.evaluate(() =>
+        Reflect.get(window, 'releaseCredentialTestLock')()
+      )
+    }
+    await expect.poll(canAcquire).toBe(true)
+  })
+
   test('idle windows send nothing to each other, and an added repository reaches the other window', async () => {
     // Let both windows settle after the reload before listening.
     await w1.waitForTimeout(3000)
