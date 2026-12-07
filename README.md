@@ -26,7 +26,7 @@ unpackaged and packaged launches. The signed build was installed and imported th
 repository list from the owner's GitHub Desktop profile. Its file metadata,
 keychain attributes and URL scheme handlers matched the baseline taken before
 that import. See the [approved workspace captures](docs/pro-max/screenshots/) and
-[verification record](docs/pro-max/PROGRESS.md#installed-app) for the checks still open.
+[verification record](docs/pro-max/PROGRESS.md#installed-app) for the measured results and owner acceptance.
 
 The detailed, always-current record is in `docs/pro-max/`: [`HANDOVER.md`](docs/pro-max/HANDOVER.md)
 (start here), [`TASK-LOG.md`](docs/pro-max/TASK-LOG.md) (status of every task),
@@ -36,11 +36,11 @@ The detailed, always-current record is in `docs/pro-max/`: [`HANDOVER.md`](docs/
 | Phase | What | Status |
 | --- | --- | --- |
 | 0. Base | Desktop Plus merged onto GitHub Desktop 3.7.1; type checks, lint and unit tests recorded in [`docs/pro-max/BASES.md`](docs/pro-max/BASES.md) | Merged and baseline recorded |
-| 1. Identity and isolation | Own name, bundle ID, URL schemes, keychain names, OAuth App, original icon, no auto-update or telemetry, restricted repository import, macOS only | Done; first build and isolated unpackaged launches checked (Task 11): GitHub Desktop's URL scheme registrations and keychain items unchanged, no request to its update host. the original profile fingerprint later passed across the manual import |
+| 1. Identity and isolation | Own name, bundle ID, URL schemes, keychain names, OAuth App, original icon, no auto-update or telemetry, restricted repository import, macOS only | Done; first build and isolated unpackaged launches checked (Task 11): GitHub Desktop's URL scheme registrations and keychain items unchanged, no request to its update host. The original profile fingerprint later passed across the manual import |
 | 2. Workspace | Tabs, one to three split panes, live refresh of visible repositories, background badges | Done; end-to-end 11 of 11 in isolated launches (`promax-p2`) |
-| 3. Multi-window | A repository open in several windows, session restore, shared repository list and accounts, moving tabs between windows (context menu, Window menu, drag out) | Done; end-to-end 11 of 11 in isolated launches. Real cross-window dragging is best-effort and needs the owner's manual check |
+| 3. Multi-window | A repository open in several windows, session restore, shared repository list and accounts, moving tabs between windows (context menu, Window menu, drag out) | Done; end-to-end 11 of 11 in isolated launches. Native cross-window dragging is best effort |
 | 4. Design pass | Visual design of the new surfaces (tab bar, pane header), checked against reference apps | Captured in both themes, reviewed by the owner and tagged `promax-p4`. |
-| 5. Verification and install | Hardening end-to-end tests, performance checks, final review, ad-hoc signed install in `/Applications` next to GitHub Desktop | Final review and packaged checks passed. The signed app is installed and the manual import is verified. Owner acceptance is in progress. |
+| 5. Verification and install | Hardening end-to-end tests, performance checks, final review, ad-hoc signed install in `/Applications` next to GitHub Desktop | Packaged checks passed, the signed app is installed, and the owner accepted the manual checks. The original profile stayed unchanged during repository import. |
 
 ### What Pro Max adds
 

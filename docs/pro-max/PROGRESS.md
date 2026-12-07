@@ -684,15 +684,17 @@ original app was closed.
 
 The owner confirmed that split panes work. The installed app recorded a
 successful GitHub sign-in, and both Pro Max URL schemes resolve to the
-installed bundle. The side-by-side sign-in comparison remains open.
+installed bundle. The owner accepted the manual checks for closeout.
 
 GitHub returned a generic repository access error when fetching imported
 private repositories. For the second report, an authenticated GitHub API
 lookup and read-only HTTPS Git check confirmed that the exact remote exists
 and is accessible through the same user's existing CLI authorization. Pro Max
-logs record organization OAuth app access restrictions for that repository
-after sign-in. Private fetch in Pro Max awaits an organization owner's
-approval of the app. Remaining owner checks are open.
+logs recorded organization OAuth app access restrictions for that repository
+after sign-in. The owner asked to treat private fetch as complete for Phase 5
+and accepted the manual checks. The earlier error is the last recorded fetch
+result from Pro Max. No later fetch result or instrumented side-by-side
+sign-in comparison was collected.
 
 ## Website refresh
 
@@ -710,4 +712,24 @@ guide deep links, no-JavaScript fallbacks, and all images. There were zero
 console errors and off-site requests. Lighthouse desktop scored 100 in each
 category. Mobile scored 98 for performance and 100 for accessibility,
 best practices and SEO. The published files total 396,302 bytes.
-Owner visual review is pending.
+The owner accepted the refreshed website for Phase 5 closeout.
+
+
+## Owner actions
+
+1. Keep `.env.local`, the locally built app, and `out/` and `dist/` private. If
+   a copy leaves the machine, rotate the client secret under **Settings >
+   Developer settings > OAuth Apps**.
+2. Leave **Expire user access tokens** unchecked for the OAuth app used by
+   this build. The application requests long-lived tokens.
+3. Enable private vulnerability reporting under the fork’s **Settings >
+   Code security** and provide an appropriate contact for the Code of Conduct.
+   Private reporting was off at closeout.
+4. Update the repository description from the fork’s **About** settings if
+   desired. The website is linked in the README, and the Phase 4 visuals and
+   Phase 5 roadmap have owner acceptance.
+5. Update locally by pulling `pro-max/main`, rebuilding and running
+   `script/pro-max/install-app.sh`. Auto-update is disabled.
+6. Optional maintenance includes installing the CLI shim, assigning `DISABLE`
+   push URLs to `upstream` and `plus`, and closing the draft review PR once
+   its review purpose has been served.
