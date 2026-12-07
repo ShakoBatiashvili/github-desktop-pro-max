@@ -26,12 +26,17 @@
     var metas = Array.prototype.slice.call(doc.querySelectorAll('meta[name="theme-color"]'));
     var original = metas.map(function (m) { return m.getAttribute('content'); });
     var pref = root.getAttribute('data-theme') || 'auto';
+    var darkShot = doc.querySelector('[data-dark-shot]');
 
     function apply(p) {
       pref = p;
       if (p === 'auto') root.removeAttribute('data-theme');
       else root.setAttribute('data-theme', p);
       btn.setAttribute('data-pref', p);
+      if (darkShot) {
+        var shotMedia = p === 'auto' ? '(prefers-color-scheme: dark)' : p === 'dark' ? 'all' : 'not all';
+        darkShot.setAttribute('media', shotMedia);
+      }
       var next = order[(order.indexOf(p) + 1) % order.length];
       btn.setAttribute('aria-label', 'Colour theme: ' + words[p] + '. Switch to ' + words[next] + '.');
       btn.title = 'Theme: ' + words[p];
@@ -67,7 +72,7 @@
     doc.addEventListener('pointerdown', function (e) {
       if (isOpen() && !panel.contains(e.target) && !btn.contains(e.target)) set(false);
     });
-    var wide = window.matchMedia('(min-width: 860px)');
+    var wide = window.matchMedia('(min-width: 960px)');
     var onWide = function () { if (wide.matches) set(false); };
     if (wide.addEventListener) wide.addEventListener('change', onWide);
   }
@@ -109,10 +114,10 @@
   }
 
   /* ---------- The interactive mock ---------- */
-  var MIN_PANE = 168;   // the app plans 480 px; a web page cannot fit three of those
+  var MIN_PANE = 168;   // the app needs 480 px; a web page cannot fit three of those
   var SPLITTER = 9;
   var MAX_PANES = 3;
-  var POLL_MS = 2000;   // the app plans about 60 s
+  var POLL_MS = 2000;   // the app checks about every 60 s
 
   // Invented repositories. Diff rows: [kind, old line, new line, text]; kind is ' ', '+' or '-'.
   var REPOS = [
@@ -701,7 +706,15 @@
     });
   }
 
+  function openLinkedGuide() {
+    var target = doc.getElementById(window.location.hash.slice(1));
+    var guide = target && target.closest('details.guide');
+    if (guide) guide.open = true;
+  }
+
   initTheme();
+  openLinkedGuide();
+  window.addEventListener('hashchange', openLinkedGuide);
   initMenu();
   initCopy();
   initLabels();

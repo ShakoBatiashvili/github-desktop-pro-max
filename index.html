@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GitHub Desktop Pro Max: unofficial fork, in development</title>
-<meta name="description" content="An unofficial fork of GitHub Desktop for macOS on Apple Silicon, in development. It adds repository tabs and one to three resizable split panes, which work in development builds; multiple windows are next. No download: build it from source.">
+<title>GitHub Desktop Pro Max | Workspace and feature guides</title>
+<meta name="description" content="An unofficial GitHub Desktop fork for Apple Silicon Macs. See repository tabs, split panes and multiple windows, learn the Desktop Plus tools, and build from source.">
 <link rel="canonical" href="https://shakobatiashvili.github.io/github-desktop-pro-max/">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#F5F6FC">
@@ -12,16 +12,16 @@
 <meta name="referrer" content="no-referrer">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="GitHub Desktop Pro Max">
-<meta property="og:title" content="GitHub Desktop Pro Max: unofficial fork, in development">
-<meta property="og:description" content="An unofficial fork of GitHub Desktop, adding repository tabs, one to three split panes and, next, multiple windows. Tabs and split panes work in development builds. macOS on Apple Silicon, build from source.">
+<meta property="og:title" content="GitHub Desktop Pro Max | Workspace and feature guides">
+<meta property="og:description" content="An unofficial GitHub Desktop fork for Apple Silicon Macs. See repository tabs, split panes and multiple windows, learn the Desktop Plus tools, and build from source.">
 <meta property="og:url" content="https://shakobatiashvili.github.io/github-desktop-pro-max/">
 <meta property="og:image" content="https://shakobatiashvili.github.io/github-desktop-pro-max/assets/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="The Pro Max icon, three overlapping panes, next to the words: Several repositories, one window. Unofficial fork, in development.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="GitHub Desktop Pro Max: unofficial fork, in development">
-<meta name="twitter:description" content="An unofficial fork of GitHub Desktop, adding repository tabs and split panes, which work in development builds. Build from source.">
+<meta name="twitter:title" content="GitHub Desktop Pro Max | Workspace and feature guides">
+<meta name="twitter:description" content="An unofficial GitHub Desktop fork for Apple Silicon Macs. See repository tabs, split panes and multiple windows, learn the Desktop Plus tools, and build from source.">
 <meta name="twitter:image" content="https://shakobatiashvili.github.io/github-desktop-pro-max/assets/og.png">
 <meta name="twitter:image:alt" content="The Pro Max icon, three overlapping panes, next to the words: Several repositories, one window.">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
@@ -34,13 +34,10 @@
   <symbol id="g-tabs" viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="12" rx="2.5"/><path d="M3.5 8V6.5A2 2 0 0 1 5.5 4.5h3A2 2 0 0 1 10.5 6.5V8M11.5 8V7a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 17.5 7v1"/></symbol>
   <symbol id="g-columns" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16M15 4v16"/></symbol>
   <symbol id="g-windows" viewBox="0 0 24 24"><rect x="3" y="8" width="13" height="11" rx="2"/><path d="M8 8V6a1.5 1.5 0 0 1 1.5-1.5h10A1.5 1.5 0 0 1 21 6v8a1.5 1.5 0 0 1-1.5 1.5H16"/></symbol>
-  <symbol id="g-live" viewBox="0 0 24 24"><path d="M19.5 10.5A8 8 0 0 0 5.6 7.2L4 9"/><path d="M4 4.5V9h4.5"/><path d="M4.5 13.5a8 8 0 0 0 13.9 3.3L20 15"/><path d="M20 19.5V15h-4.5"/></symbol>
   <symbol id="g-merge" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="12" r="2"/><path d="M6 7v10M6 8.5c0 2.5 2 3.5 5 3.5h5"/></symbol>
   <symbol id="g-side" viewBox="0 0 24 24"><rect x="2.5" y="5.5" width="8.5" height="13" rx="2"/><rect x="13" y="5.5" width="8.5" height="13" rx="2"/></symbol>
   <symbol id="g-import" viewBox="0 0 24 24"><path d="M12 3.5v10.5M7.5 9.5 12 14l4.5-4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
-  <symbol id="g-noupload" viewBox="0 0 24 24"><path d="M7.5 18.5h9.5a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7.1 9.1a4.75 4.75 0 0 0 .4 9.4Z"/><path d="M4 4l16 16"/></symbol>
   <symbol id="g-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
-  <symbol id="g-planned" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5" stroke-dasharray="3 2.9"/></symbol>
   <symbol id="g-branch" viewBox="0 0 24 24"><circle cx="7" cy="5.5" r="2"/><circle cx="7" cy="18.5" r="2"/><circle cx="17" cy="7.5" r="2"/><path d="M7 7.5v9M17 9.5v.5a4 4 0 0 1-4 4H9.5a2.5 2.5 0 0 0-2.5 2.5"/></symbol>
   <symbol id="g-folder" viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5Z"/></symbol>
   <symbol id="g-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2.5"/><path d="M15.5 8.5V6.5A2.5 2.5 0 0 0 13 4H6.5A2.5 2.5 0 0 0 4 6.5V13a2.5 2.5 0 0 0 2.5 2.5h2"/></symbol>
@@ -69,7 +66,8 @@
     <nav class="nav-links" id="nav-links" aria-label="Sections">
       <ul>
         <li><a href="#features">Features</a></li>
-        <li><a href="#demo">Demo</a></li>
+        <li><a href="#screenshots">Screenshots</a></li>
+        <li><a href="#guide">Guides</a></li>
         <li><a href="#roadmap">Roadmap</a></li>
         <li><a href="#build">Build</a></li>
         <li><a href="#faq">FAQ</a></li>
@@ -93,87 +91,103 @@
   <section class="hero" aria-labelledby="hero-title">
     <div class="container hero-grid">
       <div class="hero-copy">
-        <p class="chip chip-status"><span class="chip-dot" aria-hidden="true"></span>In development - unofficial fork</p>
+        <p class="chip chip-status">Unofficial fork · Apple Silicon</p>
         <h1 id="hero-title">Several repositories, one window.</h1>
-        <p class="lead">A personal fork of GitHub Desktop for macOS on Apple Silicon. It adds repository tabs and one to three resizable split panes, with several windows too, so the repositories you work in can sit side by side.</p>
+        <p class="lead">Keep your work in view with repository tabs, up to three resizable panes, and multiple windows. Built on GitHub Desktop and Desktop Plus.</p>
         <div class="cta-row">
-          <a class="btn btn-primary" href="#demo">Try the demo</a>
+          <a class="btn btn-primary" href="#guide">Explore the feature guides</a>
           <a class="btn btn-secondary" href="#build">Build from source</a>
         </div>
-        <p class="hero-note">Nothing to install yet: tabs, split panes and multiple windows now work in development builds; the design pass is still ahead. The <a href="#roadmap">roadmap</a> shows where things stand.</p>
       </div>
-      <div class="hero-art" aria-hidden="true">
-        <div class="art-window">
-          <div class="art-bar"><span class="art-lights"><i></i><i></i><i></i></span><span class="art-tabs"><b class="is-on"></b><b></b><b></b><b></b></span></div>
-          <div class="art-panes">
-            <div class="art-pane art-pane-a"><span class="art-head"></span><span class="ln w90"></span><span class="ln w70 add"></span><span class="ln w55 del"></span><span class="ln w80"></span><span class="ln w60"></span><span class="ln w75 add"></span><span class="ln w40"></span></div>
-            <div class="art-pane art-pane-b"><span class="art-head"></span><span class="ln w75"></span><span class="ln w90"></span><span class="ln w50 del"></span><span class="ln w65 add"></span><span class="ln w85"></span><span class="ln w45"></span><span class="ln w70"></span></div>
-            <div class="art-pane art-pane-c"><span class="art-head"></span><span class="ln w85"></span><span class="ln w70 add"></span><span class="ln w60 add"></span><span class="ln w45 del"></span><span class="ln w90"></span><span class="ln w55"></span><span class="ln w80"></span></div>
-          </div>
-        </div>
-      </div>
+      <figure class="hero-shot">
+        <picture>
+          <source data-dark-shot media="(prefers-color-scheme: dark)" srcset="assets/screenshots/workspace-dark.webp">
+          <img src="assets/screenshots/workspace-light.webp" width="1200" height="750" alt="Three repositories open side by side in Pro Max, with a tab strip, three pane headers and a diff in each pane." fetchpriority="high">
+        </picture>
+        <figcaption>GitHub Desktop Pro Max with three split panes. <a href="#screenshots">See more screenshots</a></figcaption>
+      </figure>
     </div>
   </section>
 
   <section class="section" id="features" aria-labelledby="features-title">
     <div class="container">
       <div class="section-head">
-        <h2 id="features-title">What Pro Max adds</h2>
-        <p class="lead">Eight things the fork adds or will add. Each one says how far it has got, taken from the project's progress log.</p>
+        <h2 id="features-title">What you can do</h2>
       </div>
-      <dl class="legend">
-        <div><dt><span class="status status-done"><svg class="icon" aria-hidden="true"><use href="#g-check"/></svg>Done</span></dt><dd>In the fork's code and checked as the card says. Not a finished app.</dd></div>
-        <div><dt><span class="status status-planned"><svg class="icon" aria-hidden="true"><use href="#g-planned"/></svg>Planned</span></dt><dd>Designed, not built yet.</dd></div>
-      </dl>
-
       <ul class="features" role="list">
-        <li class="feature feature-wide">
-          <div class="feature-art art-tabstrip" aria-hidden="true"><span class="ft is-on"><i></i>web</span><span class="ft"><i></i>api</span><span class="ft"><i></i>tokens</span><span class="ft"><i></i>infra</span></div>
-          <div class="feature-top"><svg class="glyph" aria-hidden="true"><use href="#g-tabs"/></svg><p class="feature-status"><span class="status status-done"><svg class="icon" aria-hidden="true"><use href="#g-check"/></svg>Built</span><span class="phase">Phase 2</span></p></div>
-          <h3>Repository tabs</h3>
-          <p>One tab per repository in each window. Opening a repository that already has a tab takes you to that tab instead of opening it twice.</p>
-        </li>
-        <li class="feature feature-wide">
-          <div class="feature-art art-split" aria-hidden="true"><span></span><i></i><span></span><i></i><span></span></div>
-          <div class="feature-top"><svg class="glyph" aria-hidden="true"><use href="#g-columns"/></svg><p class="feature-status"><span class="status status-done"><svg class="icon" aria-hidden="true"><use href="#g-check"/></svg>Built</span><span class="phase">Phase 2</span></p></div>
-          <h3>One to three split panes</h3>
-          <p>Put up to three repositories side by side and drag the dividers to resize them. The layout is remembered between launches.</p>
+        <li class="feature">
+          <svg class="glyph" aria-hidden="true"><use href="#g-tabs"/></svg>
+          <h3>Keep repositories in tabs</h3>
+          <p>Open one tab per repository in each window. Background tabs show change counts while you work elsewhere.</p>
+          <a href="#guide-workspace">Use repository tabs</a>
         </li>
         <li class="feature">
-          <div class="feature-top"><svg class="glyph" aria-hidden="true"><use href="#g-live"/></svg><p class="feature-status"><span class="status status-done"><svg class="icon" aria-hidden="true"><use href="#g-check"/></svg>Built</span><span class="phase">Phase 2</span></p></div>
-          <h3>Live panes, quiet background</h3>
-          <p>Visible panes watch their working tree and refresh shortly after you save. Background tabs check about once a minute and refresh fully when you open them.</p>
+          <svg class="glyph" aria-hidden="true"><use href="#g-columns"/></svg>
+          <h3>Work in split panes</h3>
+          <p>Compare diffs side by side and resize the panes. Visible repositories refresh when your files change.</p>
+          <a href="#guide-workspace">Arrange your panes</a>
         </li>
         <li class="feature">
-          <div class="feature-top"><svg class="glyph" aria-hidden="true"><use href="#g-windows"/></svg><p class="feature-status"><span class="status status-done"><svg class="icon" aria-hidden="true"><use href="#g-check"/></svg>Built</span><span class="phase">Phase 3</span></p></div>
-          <h3>Multiple windows</h3>
-          <p>Open a repository in another window, or move a tab to a new one from its menu, from the Window menu or by dragging it out. Every window comes back at the next launch. Checked in isolated test launches; dragging between real windows still needs a manual check.</p>
+          <svg class="glyph" aria-hidden="true"><use href="#g-windows"/></svg>
+          <h3>Move work between windows</h3>
+          <p>Open the same repository in another window, move a tab, and pick up where you left off after relaunching.</p>
+          <a href="#guide-windows">Manage windows</a>
         </li>
         <li class="feature">
-          <div class="feature-top"><svg class="glyph" aria-hidden="true"><use href="#g-merge"/></svg><p class="feature-status"><span class="status status-done"><svg class="icon" aria-hidden="true"><use href="#g-check"/></svg>Done</span><span class="phase">Base</span></p></div>
-          <h3>Desktop Plus features included</h3>
-          <p>Desktop Plus, another fork of GitHub Desktop, is merged in as the base, with additions such as sign-in to several Git hosts and a commit graph.</p>
-          <p class="checked"><strong>Not yet:</strong> its features have not been tested one by one in this fork.</p>
+          <svg class="glyph" aria-hidden="true"><use href="#g-import"/></svg>
+          <h3>Bring over your repository list</h3>
+          <p>Copy the repository list and group memberships from your existing GitHub Desktop profile.</p>
+          <a href="#guide-import">Import your repositories</a>
         </li>
         <li class="feature">
-          <div class="feature-top"><svg class="glyph" aria-hidden="true"><use href="#g-side"/></svg><p class="feature-status"><span class="status status-done"><svg class="icon" aria-hidden="true"><use href="#g-check"/></svg>Done</span><span class="phase">Phase 1</span></p></div>
-          <h3>Runs beside GitHub Desktop</h3>
-          <p>Its own name, bundle ID, URL schemes, keychain names and data folder, so links, sign-ins and settings stay with the right app.</p>
-          <p class="checked"><strong>Checked:</strong> in isolated test launches next to a running GitHub Desktop, its link handlers and keychain items did not change. <strong>Not yet:</strong> sign-in and an installed build.</p>
+          <svg class="glyph" aria-hidden="true"><use href="#g-merge"/></svg>
+          <h3>Use the Desktop Plus tools</h3>
+          <p>Search commit history, view the commit graph, manage named stashes, group repositories and work with multiple remotes.</p>
+          <a href="#guide-plus">Browse Desktop Plus guides</a>
         </li>
         <li class="feature">
-          <div class="feature-top"><svg class="glyph" aria-hidden="true"><use href="#g-import"/></svg><p class="feature-status"><span class="status status-done"><svg class="icon" aria-hidden="true"><use href="#g-check"/></svg>Done</span><span class="phase">Phase 1</span></p></div>
-          <h3>One-time repository import</h3>
-          <p>At first launch, if GitHub Desktop is closed, it copies your repository list from it, reading only and never writing. Later imports are a menu command.</p>
-          <p class="checked"><strong>Checked:</strong> between two test profiles. <strong>Not yet:</strong> from a real GitHub Desktop profile.</p>
-        </li>
-        <li class="feature">
-          <div class="feature-top"><svg class="glyph" aria-hidden="true"><use href="#g-noupload"/></svg><p class="feature-status"><span class="status status-done"><svg class="icon" aria-hidden="true"><use href="#g-check"/></svg>Done</span><span class="phase">Phase 1</span></p></div>
-          <h3>No usage upload, no auto-update</h3>
-          <p>Auto-update, the update feed and usage-data upload are removed; you update by pulling and rebuilding. Usage statistics are still kept locally, and no usage data or update check is sent.</p>
-          <p class="checked"><strong>Checked:</strong> network logs of the test launches show requests only to github.com and its avatar host, none to the usage or update services.</p>
+          <svg class="glyph" aria-hidden="true"><use href="#g-side"/></svg>
+          <h3>Keep both apps on your Mac</h3>
+          <p>Pro Max uses its own profile and sign-ins. Updates are installed locally from source and usage telemetry is disabled.</p>
+          <a href="#guide-accounts">Set up accounts and updates</a>
         </li>
       </ul>
+    </div>
+  </section>
+
+  <section class="section section-sunk" id="screenshots" aria-labelledby="screenshots-title">
+    <div class="container">
+      <div class="section-head">
+        <h2 id="screenshots-title">Inside the app</h2>
+        <p class="lead">Screenshots from Pro Max using sample repositories. Select an image to open it at full size.</p>
+      </div>
+      <div class="shot-grid">
+        <figure class="shot">
+          <a href="assets/screenshots/repository-tabs.webp"><img src="assets/screenshots/repository-tabs.webp" width="1120" height="700" loading="lazy" decoding="async" alt="Light-mode window with three repository tabs and one repository's changes selected."></a>
+          <figcaption><strong>Repository tabs</strong><span>Switch repositories without losing your place.</span></figcaption>
+        </figure>
+        <figure class="shot">
+          <a href="assets/screenshots/keyboard-divider.webp"><img src="assets/screenshots/keyboard-divider.webp" width="1120" height="700" loading="lazy" decoding="async" alt="Dark-mode split workspace with keyboard focus visible on the divider between two panes."></a>
+          <figcaption><strong>Keyboard resize</strong><span>Focus the divider, then use the arrow keys.</span></figcaption>
+        </figure>
+        <figure class="shot">
+          <a href="assets/screenshots/tab-overflow.webp"><img src="assets/screenshots/tab-overflow.webp" width="1120" height="700" loading="lazy" decoding="async" alt="Dark-mode repository tab strip with its overflow menu open."></a>
+          <figcaption><strong>Tab overflow</strong><span>Find tabs that extend past the end of the strip.</span></figcaption>
+        </figure>
+        <figure class="shot">
+          <a href="assets/screenshots/compact-pane.webp"><img src="assets/screenshots/compact-pane.webp" width="1120" height="700" loading="lazy" decoding="async" alt="Light-mode three-pane workspace with the branch chooser open in a compact pane."></a>
+          <figcaption><strong>Compact panes</strong><span>Switch branches directly from a pane header.</span></figcaption>
+        </figure>
+        <figure class="shot">
+          <a href="assets/screenshots/commit-graph.webp"><img src="assets/screenshots/commit-graph.webp" width="960" height="660" loading="lazy" decoding="async" alt="Pro Max History showing branch and merge lines, commit type badges and the selected commit's diff."></a>
+          <figcaption><strong>Commit graph</strong><span>Trace branch and merge history from Desktop Plus.</span></figcaption>
+        </figure>
+        <figure class="shot">
+          <a href="assets/screenshots/named-stashes.webp"><img src="assets/screenshots/named-stashes.webp" width="960" height="660" loading="lazy" decoding="async" alt="Pro Max Changes showing three named stashes and the restore controls for the selected stash."></a>
+          <figcaption><strong>Named stashes</strong><span>Keep multiple stashes on one branch and choose which to restore.</span></figcaption>
+        </figure>
+      </div>
+      <p class="shot-links"><a href="assets/screenshots/workspace-light.webp">Three panes in light mode</a><a href="assets/screenshots/workspace-dark.webp">Three panes in dark mode</a><a href="#demo">Try the interactive demo</a></p>
     </div>
   </section>
 
@@ -181,14 +195,14 @@
     <div class="container">
       <div class="stage-head">
         <div>
-          <p class="chip chip-mock">Illustrative mock, not a screenshot</p>
+          <p class="chip chip-mock">Interactive preview</p>
           <h2 id="demo-title">Try the layout</h2>
-          <p class="lead">A hand-built HTML model of the planned workspace, so you can try the idea before the app has it. The repositories are made up.</p>
+          <p class="lead">Open tabs and resize panes in a browser preview of the workspace, using sample repositories.</p>
         </div>
         <ul class="howto js-only">
           <li>Click a tab to show it in the focused pane.</li>
           <li><span data-mod-click>&#8984;-click</span> a tab, or press Split right, to open it in a new pane beside the focused one. Up to three.</li>
-          <li>Drag a divider, or focus it and press the arrow keys. Panes keep a minimum width: 168&nbsp;px here, 480&nbsp;px planned for the app.</li>
+          <li>Drag a divider, or focus it and press the arrow keys. The preview uses narrower panes to fit your browser. Each pane in the app needs 480&nbsp;px.</li>
           <li>Simulate edits: visible panes update at once, background tabs at their next check.</li>
         </ul>
       </div>
@@ -256,47 +270,151 @@
     </div>
   </section>
 
+  <section class="section section-sunk" id="guide" aria-labelledby="guide-title">
+    <div class="container">
+      <div class="section-head">
+        <h2 id="guide-title">Feature guides</h2>
+        <p class="lead">Find a feature below for its menu path, shortcut and a quick way to try it.</p>
+      </div>
+      <div class="guide-grid">
+        <div class="guide-group">
+          <h3>Pro Max</h3>
+          <details class="guide" id="guide-workspace" open>
+            <summary>Tabs, split panes and refresh</summary>
+            <ul>
+              <li><strong>Open and switch tabs.</strong> Pick a repository from <b>Current Repository</b>. Picking it again focuses its existing tab. Press <kbd>⌘</kbd><kbd>⇧</kbd><kbd>]</kbd> or <kbd>⌘</kbd><kbd>⇧</kbd><kbd>[</kbd> to switch tabs, and <kbd>⌘</kbd><kbd>W</kbd> to close the current tab. Use the overflow menu when the strip fills.</li>
+              <li><strong>Split the workspace.</strong> Open a second repository, then Command-click its tab or choose <b>Split Tab Right</b> from the tab menu. The shortcut is <kbd>⌘</kbd><kbd>\</kbd>. Repeat for a third pane when each pane can fit at least 480 pixels.</li>
+              <li><strong>Resize and focus panes.</strong> Drag a divider, or Tab to it and use the arrow keys. Click a pane to make it the target for menu commands. Its header has branch and fetch controls.</li>
+              <li><strong>See what is refreshing.</strong> Edit a file in a visible repository and watch its Changes view update. The pane-header dot marks live watching, and a ring marks periodic refresh. Background tabs update their badges about once a minute and refresh fully when selected.</li>
+            </ul>
+          </details>
+          <details class="guide" id="guide-windows">
+            <summary>Multiple windows and session restore</summary>
+            <ul>
+              <li><strong>Open another window.</strong> Right-click a repository in the picker and choose <b>Open in New Window</b>. The same repository can stay open in both windows.</li>
+              <li><strong>Move a tab.</strong> Right-click it to move it to an existing window or choose <b>Move Tab to New Window</b>. You can also use the <b>Window</b> menu or drag the tab out of the strip. Unsaved commit drafts stay in the original window.</li>
+              <li><strong>Restore your workspace.</strong> Quit Pro Max normally and reopen it. Windows, tabs and split layouts come back. The repository list and signed-in accounts are shared across windows.</li>
+            </ul>
+          </details>
+          <details class="guide" id="guide-import">
+            <summary>Import repositories from GitHub Desktop</summary>
+            <ol>
+              <li>Quit the original GitHub Desktop with <kbd>⌘</kbd><kbd>Q</kbd>.</li>
+              <li>On the first launch with an empty Pro Max profile, the repository list imports automatically. If you already opened Pro Max, choose <b>File → Import Repositories from GitHub Desktop…</b> and confirm. Pro Max relaunches itself.</li>
+              <li>Check the repository picker for your repositories and group memberships. Pro Max backs up its existing list before a manual replacement. Sign in separately and recreate any pins you want.</li>
+            </ol>
+          </details>
+          <details class="guide" id="guide-accounts">
+            <summary>Sign in, fetch private repos and update</summary>
+            <ul>
+              <li><strong>Sign in to GitHub.</strong> In Pro Max, open <b>Settings → Accounts → Add Account</b> and choose <b>GitHub.com</b>. For browser sign-in, configure your own OAuth App before building. See the <a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max#signing-in-to-github-own-oauth-app" rel="noopener noreferrer">OAuth setup instructions</a>.</li>
+              <li><strong>Fetch a private repository.</strong> Sign in with an account that can open the remote on GitHub. If you have several accounts, right-click the repository in the picker and choose the right one under <b>Account</b>. Then retry <b>Fetch origin</b>.</li>
+              <li><strong>Keep both apps installed.</strong> Open them by their names in Applications. Each app keeps its own sign-ins, preferences and link handlers. They can work on the same checkout, so finish any in-progress Git operation before starting another in the other app.</li>
+              <li><strong>Update Pro Max.</strong> Quit it, pull the latest source, then repeat the <a href="#build">build and install steps</a>. Keep your OAuth configuration and locally built bundle private.</li>
+            </ul>
+          </details>
+        </div>
+        <div class="guide-group" id="guide-plus">
+          <h3>Inherited from Desktop Plus</h3>
+          <details class="guide" id="guide-history" open>
+            <summary>Search history and use the commit graph</summary>
+            <ul>
+              <li><strong>Search commits.</strong> Open <b>History</b> and type a message, tag, hash or author into <b>Search Commits</b>. Select a result to inspect its diff.</li>
+              <li><strong>View the graph.</strong> In History, choose <b>Graph view</b> beside <b>List view</b>. Follow the lines to see where branches split and merge.</li>
+              <li><strong>Recognize commit types.</strong> In <b>Settings → Appearance</b>, enable <b>Show Conventional Commits prefixes as badges</b> to display prefixes such as <code>feat</code> and <code>fix</code>. Merge commits use muted styling in the history list.</li>
+              <li><strong>Open the changed file.</strong> Double-click a commit that changed one file to open that file in your configured editor.</li>
+              <li><strong>Cherry-pick to several branches.</strong> Right-click a commit, choose the cherry-pick action, and select the destination branches before confirming.</li>
+              <li><strong>Manage published history.</strong> The commit and tag context menus can undo pushed commits, reset to a commit, or delete a pushed tag. These actions can affect shared history. Use <b>Revert</b> if you need to undo a published change without rewriting history.</li>
+            </ul>
+          </details>
+          <details class="guide" id="guide-repository-list">
+            <summary>Organize and update the repository list</summary>
+            <ul>
+              <li><strong>Pull several repositories.</strong> Open the repository picker and choose <b>Pull All</b>. For just one group, open its context menu and choose <b>Pull All Repositories</b> for that group.</li>
+              <li><strong>Group and pin repositories.</strong> Right-click a repository and choose <b>Move to Group → New Group…</b> or select an existing group. Drag group headers to reorder them and click a header to collapse it. Move a repository to <b>Pinned</b> to keep it at the top.</li>
+              <li><strong>Snooze a repository.</strong> Right-click it, choose <b>Snooze…</b> and pick when it should return to the list.</li>
+              <li><strong>Customize icons and colors.</strong> Open <b>Repository Settings → Appearance</b> to choose an icon and color for the selected repository.</li>
+              <li><strong>Choose what the picker shows.</strong> Under <b>Settings → Appearance</b>, enable the current branch and changed-file count, and set the number of recent repositories to show. Use zero to hide the recent section.</li>
+            </ul>
+          </details>
+          <details class="guide" id="guide-branches">
+            <summary>Manage branches and remotes</summary>
+            <ul>
+              <li><strong>Spot branches that only exist locally.</strong> Open <b>Current Branch</b> and look for the warning indicator on a branch without a remote counterpart.</li>
+              <li><strong>Pull, duplicate or clean up branches.</strong> Right-click a branch in the picker. Choose <b>Pull Branch</b> to update it without checking it out, <b>Duplicate Branch…</b> to copy it, or <b>Delete Unused Local Branches…</b> to review candidates for cleanup.</li>
+              <li><strong>Reset and pull.</strong> Use the fetch or pull button's menu on a diverged branch to reset it to the remote. This drops local commits. Keep anything you need before confirming.</li>
+              <li><strong>Set a base and update strategy.</strong> Right-click a branch and choose <b>Set as Default Branch</b>. In the repository's Git settings, choose merge or rebase for updates from that default branch.</li>
+              <li><strong>Sort branches.</strong> In <b>Settings → Appearance</b>, set the branch list to sort by recent activity or alphabetically.</li>
+              <li><strong>Manage remotes.</strong> Choose <b>Repository → Manage Remotes…</b> to add or remove a remote. Use <b>Push to Other Remote…</b> in the toolbar's push menu to choose a different destination.</li>
+            </ul>
+          </details>
+          <details class="guide" id="guide-changes">
+            <summary>Work with stashes, changes and diffs</summary>
+            <ul>
+              <li><strong>Keep several stashes.</strong> Choose <b>Branch → Stash All Changes</b>. In Changes, open the stash list and right-click an entry to rename it, restore it and remove it from the list, or choose <b>Apply Changes</b> to keep the stash.</li>
+              <li><strong>Stage changes by folder.</strong> Switch to the tree layout in the Changes list. Use a folder checkbox to include or exclude its files together. The folder's context menu also offers discard.</li>
+              <li><strong>Preview an SVG.</strong> Select a changed SVG file and use the image view of the diff to see the rendered artwork.</li>
+              <li><strong>Adjust the diff viewer.</strong> Open the diff options to toggle <b>Show Minimap</b> and <b>Wrap Lines</b>. Use <b>Show Whole File</b> in the header for more context, or change the diff font and size in <b>Settings → Appearance</b>.</li>
+              <li><strong>Recognize actions by icon and color.</strong> The stash toolbar distinguishes Restore and Discard. Read the action label before clicking a red button, which marks a destructive action.</li>
+              <li><strong>Discard permanently.</strong> <b>Branch → Permanently Discard All Changes…</b> skips the Trash. Use the regular discard command if you want the Trash as a recovery option.</li>
+            </ul>
+          </details>
+          <details class="guide" id="guide-integrations">
+            <summary>Other Git hosts, editors and branch presets</summary>
+            <ul>
+              <li><strong>Clone from another host.</strong> Choose <b>File → Clone Repository… → URL</b> and paste the remote URL. In <b>Settings → Accounts</b>, use a provider's token or self-hosted sign-in option where available. Browser OAuth for Bitbucket, GitLab, Codeberg and Gitea is unavailable in this fork. Basic Git operations can also use your Git or SSH credentials.</li>
+              <li><strong>Assign accounts.</strong> When you have multiple accounts for a remote, right-click the repository in the picker and use the <b>Account</b> submenu to choose one.</li>
+              <li><strong>Choose an editor.</strong> Set the default or system editor in <b>Settings → Integrations</b>. To override it for one repository, go to <b>Repository Settings → Integrations</b> and choose <b>Custom External Editor</b>.</li>
+              <li><strong>Suggest branch names.</strong> In <b>Settings → Integrations → Generate branch name presets</b>, select your script and set its arguments. Open <b>Branch → New Branch…</b> to pick a generated name.</li>
+            </ul>
+          </details>
+          <p class="guide-note">Pro Max uses a repository-only import and a local update process. See the <a href="https://desktop-plus.org/#feature-list" rel="noopener noreferrer">Desktop Plus feature list</a> for the upstream project.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section class="section" id="roadmap" aria-labelledby="roadmap-title">
     <div class="container">
       <div class="section-head">
-        <h2 id="roadmap-title">Where it stands</h2>
-        <p class="lead">Status on 6 December 2026, from the project's <a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max/blob/HEAD/docs/pro-max/PROGRESS.md" rel="noopener noreferrer">progress log</a>. The base is in place: Desktop Plus merged onto GitHub Desktop 3.7.1.</p>
+        <h2 id="roadmap-title">Project status</h2>
+        <p class="lead">Pro Max 3.7.1 has been built, installed and used to import repositories from GitHub Desktop. Follow the remaining owner checks in the <a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max/blob/pro-max/main/docs/pro-max/PROGRESS.md" rel="noopener noreferrer">verification record</a>.</p>
       </div>
-      <ol class="roadmap">
+      <ol class="roadmap" role="list">
         <li class="phase-step is-done">
           <span class="phase-node" aria-hidden="true"><svg class="icon"><use href="#g-check"/></svg></span>
           <p class="phase-num">Phase 1</p>
           <h3>Identity and isolation</h3>
-          <p class="phase-state"><span class="status status-done">Done</span></p>
-          <p>Own name, URL schemes, keychain names and icon, plus support for your own OAuth App; no auto-update; a read-only repository import. The coexistence checks passed in the first isolated test launches, except one that was skipped because GitHub Desktop was running.</p>
+          <p class="phase-state"><span class="status status-done">Complete</span></p>
+          <p>Dedicated app identity, profile, URL handlers and Keychain entries. Usage telemetry and auto-update are disabled.</p>
         </li>
         <li class="phase-step is-done">
           <span class="phase-node" aria-hidden="true"><svg class="icon"><use href="#g-check"/></svg></span>
           <p class="phase-num">Phase 2</p>
           <h3>Workspace</h3>
-          <p class="phase-state"><span class="status status-done">Done</span></p>
-          <p>Tabs, one to three split panes, live refresh of visible panes and background badges. Checked end to end in isolated test launches; the look is still the plain first pass until Phase 4.</p>
+          <p class="phase-state"><span class="status status-done">Complete</span></p>
+          <p>Repository tabs, resizable panes, live refresh for visible repositories and badges for background tabs.</p>
         </li>
         <li class="phase-step is-done">
           <span class="phase-node" aria-hidden="true"><svg class="icon"><use href="#g-check"/></svg></span>
           <p class="phase-num">Phase 3</p>
           <h3>Multiple windows</h3>
-          <p class="phase-state"><span class="status status-done">Done</span></p>
-          <p>A repository open in several windows, every window restored at the next launch, and tabs moved between windows from the tab menu, the Window menu or by dragging. Checked end to end in isolated test launches; real cross-window dragging is best effort and still needs a manual check.</p>
+          <p class="phase-state"><span class="status status-done">Complete</span></p>
+          <p>Open repositories in multiple windows, move tabs with the tab or Window menu, and restore the workspace on launch.</p>
         </li>
-        <li class="phase-step is-next">
-          <span class="phase-node" aria-hidden="true">4</span>
+        <li class="phase-step is-done">
+          <span class="phase-node" aria-hidden="true"><svg class="icon"><use href="#g-check"/></svg></span>
           <p class="phase-num">Phase 4</p>
           <h3>Design pass</h3>
-          <p class="phase-state"><span class="status status-planned">Planned</span><span class="phase-next">Up next</span></p>
-          <p>The tab bar and pane headers, designed after Fork and Arc and Safari tabs.</p>
+          <p class="phase-state"><span class="status status-done">Complete</span></p>
+          <p>The tab bar and pane headers were reviewed in light and dark mode. See the <a href="#screenshots">app screenshots</a>.</p>
         </li>
-        <li class="phase-step">
+        <li class="phase-step is-current">
           <span class="phase-node" aria-hidden="true">5</span>
           <p class="phase-num">Phase 5</p>
           <h3>Verification and install</h3>
-          <p class="phase-state"><span class="status status-planned">Planned</span></p>
-          <p>End-to-end tests, a performance check and an installed build running beside GitHub Desktop.</p>
+          <p class="phase-state"><span class="status status-current">Owner checks open</span></p>
+          <p>The packaged suite and benchmarks passed. The signed app is installed, and the manual import left the original profile unchanged.</p>
         </li>
       </ol>
     </div>
@@ -307,7 +425,7 @@
       <div class="build-main">
         <div class="section-head">
           <h2 id="build-title">Build from source</h2>
-          <p class="lead">There is no download. To try what exists today, build it on your own Mac.</p>
+          <p class="lead">Build and install Pro Max locally on an Apple Silicon Mac.</p>
         </div>
         <ol class="steps">
           <li>
@@ -321,7 +439,7 @@ cd github-desktop-pro-max</code></pre><button class="copy js-only" type="button"
           </li>
           <li>
             <h3>Optional: your own sign-in app</h3>
-            <p>GitHub sign-in uses an OAuth App that you register yourself on GitHub. Copy <code>.env.example</code> to <code>.env.local</code>, which git ignores, and put your app's client ID and secret there. The <a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max#signing-in-to-github-own-oauth-app" rel="noopener noreferrer">README</a> lists the settings. Without it the app still builds, and personal access token sign-in is still offered. No sign-in of either kind has been tried yet.</p>
+            <p>GitHub sign-in uses an OAuth App that you register yourself on GitHub. Copy <code>.env.example</code> to <code>.env.local</code>, which git ignores, and put your app's client ID and secret there. The <a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max#signing-in-to-github-own-oauth-app" rel="noopener noreferrer">README</a> lists the settings. Without it the app still builds, and personal access token sign-in is still offered.</p>
           </li>
           <li>
             <h3>Check and build</h3>
@@ -330,8 +448,10 @@ npm run build:prod</code></pre><button class="copy js-only" type="button" aria-l
             <p>The preflight scans the tracked files for URL schemes, bundle IDs, hosts and names that belong to GitHub Desktop or Desktop Plus. The build scripts run it first and stop if it fails.</p>
           </li>
           <li>
-            <h3>Read before you launch</h3>
-            <p>So far the app has only been started in isolated, unpackaged test launches; the packaged app has never been launched or installed. The README's <a href="https://github.com/ShakoBatiashvili/github-desktop-pro-max#build-and-run-on-macos" rel="noopener noreferrer">Build and run</a> section explains how to start it safely.</p>
+            <h3>Install and open the app</h3>
+            <div class="code"><pre tabindex="0"><code>script/pro-max/install-app.sh --dry-run
+script/pro-max/install-app.sh</code></pre><button class="copy js-only" type="button" aria-label="Copy the app installation commands"><svg class="icon" aria-hidden="true"><use href="#g-copy"/></svg><span class="copy-label">Copy</span></button></div>
+            <p>Then open <strong>GitHub Desktop Pro Max</strong> in Applications. Quit GitHub Desktop first if you want the <a href="#guide-import">automatic repository import</a>.</p>
           </li>
         </ol>
       </div>
@@ -339,7 +459,7 @@ npm run build:prod</code></pre><button class="copy js-only" type="button" aria-l
         <div class="card">
           <h3>Requirements</h3>
           <ul class="ticks">
-            <li>macOS on Apple Silicon. Intel Macs, Windows and Linux are not supported.</li>
+            <li>macOS 13 or later on Apple Silicon.</li>
             <li>Node.js 24.22.2, as pinned in the repository.</li>
             <li>Python 3 and the Xcode Command Line Tools.</li>
           </ul>
@@ -364,7 +484,7 @@ npm run build:prod</code></pre><button class="copy js-only" type="button" aria-l
         </details>
         <details>
           <summary>Can it run next to GitHub Desktop?</summary>
-          <p>That is a design goal from the start. It has its own name, bundle ID, URL schemes, keychain names and data folder, and it never takes over GitHub Desktop's links. In isolated test launches next to a running GitHub Desktop, GitHub Desktop's link handlers and keychain items stayed the same. An installed build and sign-in have not been tried yet.</p>
+          <p>Yes. Pro Max uses its own app identity, link handlers, Keychain entries and data folder. In the verified import, the original GitHub Desktop profile, link handlers and Keychain attributes stayed the same.</p>
         </details>
         <details>
           <summary>Why is there no download?</summary>
@@ -375,8 +495,8 @@ npm run build:prod</code></pre><button class="copy js-only" type="button" aria-l
           <p>macOS on Apple Silicon only. Intel Macs, Windows and Linux are not supported, and the Windows and Linux packaging that came from Desktop Plus has been removed.</p>
         </details>
         <details>
-          <summary>Does it work yet?</summary>
-          <p>The fork builds and starts in isolated test launches. Tabs, split panes and multiple windows are planned, not built yet, so the demo on this page is a mock of the plan.</p>
+          <summary>How do I update?</summary>
+          <p>Quit Pro Max, pull the current source, rebuild and run the installer again. See the <a href="#guide-accounts">updates guide</a> for the steps.</p>
         </details>
         <details>
           <summary>What licence is it under?</summary>
