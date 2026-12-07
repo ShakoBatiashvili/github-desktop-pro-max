@@ -67,18 +67,18 @@ import { verifyInjectedSassVariables } from './validate-sass/validate-all'
 import { join } from 'path'
 import assert from 'assert'
 import { copyCopilotDependency } from './copilot'
-import { removeCurlVersionRequirements } from './remove-curl-version-requirements'
 import { pruneCopilotDependency } from './copilot-prune'
 import { assertRelocatableSymlinks } from './verify-symlinks'
 import { getNpmCommand } from './npm'
+import { readAppPackageJson } from './app-package'
 
 // Always use ad-hoc code signing ('-'), even for published builds, to avoid "app is damaged" error.
 // This is the friendliest non-paid option.
 // https://wiki.freepascal.org/Code_Signing_for_macOS#Ad_hoc_signing
-const isDesktopPlus = true
+const isProMax = true
 const isPublishableBuild = isPublishable()
 const isDevelopmentBuild = getChannel() === 'development'
-const useAdHocSigning = isDesktopPlus || isDevelopmentBuild
+const useAdHocSigning = isProMax || isDevelopmentBuild
 const shouldSkipPackaging = process.env.DESKTOP_SKIP_PACKAGE === '1'
 const isOfflineBuild = process.env.OFFLINE === '1'
 
@@ -215,7 +215,10 @@ async function packageApp() {
   )
 
   return packager({
-    name: getExecutableName(),
+    // The product name names the .app bundle, its helper apps and the output
+    // folder (see getDistPath), and is used for CFBundleName.
+    name: getProductName(),
+    executableName: getExecutableName(),
     platform: toPackagePlatform(process.platform),
     arch: toPackageArch(process.env.npm_config_arch),
     asar: false, // TODO: Probably wanna enable this down the road.
@@ -258,15 +261,15 @@ async function packageApp() {
       identityValidation: !useAdHocSigning,
     },
     osxNotarize,
+    // These schemes mirror AllProtocols in app/src/lib/pro-max/protocols.ts
+    // (this script cannot import app code); a unit test keeps them in sync.
+    // Development and production builds register the same two schemes.
     protocols: [
       {
         name: getBundleID(),
         schemes: [
-          !isDevelopmentBuild
-            ? 'x-github-desktop-auth'
-            : 'x-github-desktop-dev-auth',
-          'x-github-client',
-          'github-mac',
+          'x-github-desktop-pro-max-client',
+          'x-github-desktop-pro-max-auth',
         ],
       },
     ],
@@ -359,7 +362,7 @@ function moveAnalysisFiles() {
 }
 
 function copyDependencies() {
-  const pkg: Package = require(path.join(projectRoot, 'app', 'package.json'))
+  const pkg = readAppPackageJson<Package>()
 
   const filterExternals = (dependencies: Record<string, string>) =>
     Object.fromEntries(
@@ -447,11 +450,6 @@ function copyDependencies() {
     recursive: true,
     verbatimSymlinks: true,
   })
-
-  if (process.platform === 'linux') {
-    // Avoids ld.so warnings on distros without libcurl symbol versioning
-    removeCurlVersionRequirements(gitDir)
-  }
 
   console.log('  Copying desktop credential helper…')
   const mingw = getDistArchitecture() === 'x64' ? 'ucrt64' : 'clangarm64'
@@ -550,7 +548,7 @@ function generateLicenseMetadata(outRoot: string) {
   )
 
   const licenseText = readFileSync(chooseALicenseLicense, 'utf8')
-  const licenseWithHeader = `Desktop Plus uses licensing information provided by choosealicense.com.
+  const licenseWithHeader = `GitHub Desktop Pro Max uses licensing information provided by choosealicense.com.
 
 The bundle in available-licenses.json has been generated from a source list provided at https://github.com/github/choosealicense.com, which is made available under the below license:
 

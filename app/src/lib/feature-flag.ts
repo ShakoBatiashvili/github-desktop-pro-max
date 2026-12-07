@@ -3,10 +3,11 @@ import { Account } from '../models/account'
 const Disable = false
 
 /**
- * Opt in new OAuth authorizations for beta and development features.
- * Other builds use Central's rollout; existing credentials keep renewing.
+ * Short-lived (expiring) OAuth tokens are off in every build: Pro Max's OAuth
+ * App issues plain long-lived tokens. Credentials that already carry a refresh
+ * token keep renewing; see short-lived-token-rollout.ts.
  */
-export const enableShortLivedTokens = () => enableBetaFeatures()
+export const enableShortLivedTokens = () => false
 
 /**
  * Enables the application to opt-in for preview features based on runtime
@@ -63,18 +64,6 @@ export function enableWSLDetection(): boolean {
  * Should we allow reporting unhandled rejections as if they were crashes?
  */
 export function enableUnhandledRejectionReporting(): boolean {
-  return enableBetaFeatures()
-}
-
-/**
- * Should we allow x64 apps running under ARM translation to auto-update to
- * ARM64 builds?
- */
-export function enableUpdateFromEmulatedX64ToARM64(): boolean {
-  if (__DARWIN__) {
-    return true
-  }
-
   return enableBetaFeatures()
 }
 

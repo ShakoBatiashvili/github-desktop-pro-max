@@ -2,7 +2,7 @@ import * as React from 'react'
 import { Account, isDotComAccount } from '../../models/account'
 import { IAvatarUser } from '../../models/avatar'
 import { lookupPreferredEmail } from '../../lib/email'
-import { getHTMLURL } from '../../lib/api'
+import { getHTMLURL, isThirdPartyOAuthAvailable } from '../../lib/api'
 import { Button } from '../lib/button'
 import { DialogContent, DialogPreferredFocusClassName } from '../dialog'
 import { Avatar } from '../lib/avatar'
@@ -15,6 +15,7 @@ import {
   isGiteaCloud,
 } from '../../lib/endpoint-capabilities'
 import { SelfHostedApiType } from '../../lib/stores/sign-in-store'
+import { RegisteredApiType } from '../../lib/endpoint-api-type-registry'
 
 interface IAccountsProps {
   readonly accounts: ReadonlyArray<Account>
@@ -28,6 +29,13 @@ interface IAccountsProps {
   readonly onSelfHostedSignIn: (apiType: SelfHostedApiType) => void
   readonly onLogout: (account: Account) => void
   readonly onManageRepositories: (account: Account) => void
+
+  /**
+   * Whether OAuth sign-in is available for a provider's cloud service. Items
+   * for providers where it isn't are disabled. Defaults to whether the build
+   * has OAuth credentials for the provider.
+   */
+  readonly isOAuthAvailable?: (apiType: RegisteredApiType) => boolean
 }
 
 const selfHostedProviderNames: Partial<Record<Account['apiType'], string>> = {
@@ -206,11 +214,22 @@ export class Accounts extends React.Component<IAccountsProps, {}> {
   }
 
   private getOtherProviderMenuItems(): ReadonlyArray<IMenuItem> {
+    const isOAuthAvailable =
+      this.props.isOAuthAvailable ?? isThirdPartyOAuthAvailable
+    const oauthItem = (
+      label: string,
+      apiType: RegisteredApiType,
+      action: () => void
+    ): IMenuItem =>
+      isOAuthAvailable(apiType)
+        ? { label, action }
+        : { label: `${label} (OAuth unavailable)`, enabled: false }
+
     return [
-      { label: 'Bitbucket', action: () => this.props.onBitbucketSignIn() },
-      { label: 'GitLab', action: () => this.props.onGitLabSignIn() },
-      { label: 'Codeberg', action: () => this.props.onCodebergSignIn() },
-      { label: 'Gitea', action: () => this.props.onGiteaSignIn() },
+      oauthItem('Bitbucket', 'bitbucket', () => this.props.onBitbucketSignIn()),
+      oauthItem('GitLab', 'gitlab', () => this.props.onGitLabSignIn()),
+      oauthItem('Codeberg', 'forgejo', () => this.props.onCodebergSignIn()),
+      oauthItem('Gitea', 'gitea', () => this.props.onGiteaSignIn()),
       { type: 'separator' },
       {
         label: __DARWIN__ ? 'Self-Hosted GitLab' : 'Self-hosted GitLab',

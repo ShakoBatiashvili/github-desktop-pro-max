@@ -15,7 +15,7 @@ import {
   syncClockwise,
 } from '../octicons'
 import * as octicons from '../octicons/octicons.generated'
-import { RelativeTime } from '../relative-time'
+import { RelativeTime, getRelativeTimeInfoFromDate } from '../relative-time'
 
 import { ToolbarButton, ToolbarButtonStyle } from './button'
 import classNames from 'classnames'
@@ -37,6 +37,13 @@ import { showContextualMenu } from '../../lib/menu-item'
 import { PopupType } from '../../models/popup'
 
 export const DropdownItemClassName = 'push-pull-dropdown-item'
+
+/**
+ * The narrowest the push/pull foldout gets. A MultiOption foldout is as wide as
+ * its button, which is 94-160px in a pane header, and its items would wrap a
+ * word or two per line; 230 is upstream's default button width.
+ */
+export const PushPullFoldoutMinWidth = 230
 
 interface IPushPullButtonProps {
   /**
@@ -176,6 +183,18 @@ function renderLastFetched(lastFetched: Date | null): JSX.Element | string {
 }
 
 /**
+ * The tooltip of a main button: its title and when the remote was last fetched,
+ * which a pane header hides from the button itself.
+ */
+function lastFetchedTooltip(title: string, lastFetched: Date | null): string {
+  return lastFetched
+    ? `${title} · Last fetched ${
+        getRelativeTimeInfoFromDate(lastFetched).relativeText
+      }`
+    : `${title} · Never fetched`
+}
+
+/**
  * This represents the "double arrow" icon used to show a force-push, and is a
  * less complicated icon than the generated Octicon from the `octicons` package.
  */
@@ -286,7 +305,15 @@ export class PushPullButton extends React.Component<
       enableFocusTrap: this.props.enableFocusTrap,
       onDropdownStateChanged: this.props.onDropdownStateChanged,
       onContextMenu: this.onContextMenu,
+      foldoutStyleOverrides: { minWidth: PushPullFoldoutMinWidth },
     }
+  }
+
+  /** The main button's tooltip; none while the foldout is open. */
+  private mainButtonTooltip(title: string): string | undefined {
+    return this.props.isDropdownOpen
+      ? undefined
+      : lastFetchedTooltip(title, this.props.lastFetched)
   }
 
   private onContextMenu = async (
@@ -632,6 +659,7 @@ export class PushPullButton extends React.Component<
         {...this.defaultDropdownProps()}
         title="Publish branch"
         description={description}
+        tooltip={this.mainButtonTooltip('Publish branch')}
         icon={octicons.upload}
         onClick={onClick}
         className={className}
@@ -677,6 +705,7 @@ export class PushPullButton extends React.Component<
         {...this.defaultButtonProps()}
         title={title}
         description={renderLastFetched(lastFetched)}
+        tooltip={this.mainButtonTooltip(title)}
         icon={syncClockwise}
         onClick={onClick}
       />
@@ -711,6 +740,7 @@ export class PushPullButton extends React.Component<
         {...this.defaultDropdownProps()}
         title={title}
         description={renderLastFetched(lastFetched)}
+        tooltip={this.mainButtonTooltip(title)}
         icon={octicons.arrowDown}
         onClick={onClick}
         dropdownContentRenderer={this.getDropdownContentRenderer(
@@ -731,11 +761,13 @@ export class PushPullButton extends React.Component<
     lastFetched: Date | null,
     onClick: () => void
   ) {
+    const title = `Push ${remoteName}`
     return (
       <ToolbarDropdown
         {...this.defaultDropdownProps()}
-        title={`Push ${remoteName}`}
+        title={title}
         description={renderLastFetched(lastFetched)}
+        tooltip={this.mainButtonTooltip(title)}
         icon={octicons.arrowUp}
         onClick={onClick}
         dropdownContentRenderer={this.getDropdownContentRenderer([
@@ -754,11 +786,13 @@ export class PushPullButton extends React.Component<
     lastFetched: Date | null,
     onClick: () => void
   ) {
+    const title = `Force push ${remoteName}`
     return (
       <ToolbarDropdown
         {...this.defaultDropdownProps()}
-        title={`Force push ${remoteName}`}
+        title={title}
         description={renderLastFetched(lastFetched)}
+        tooltip={this.mainButtonTooltip(title)}
         icon={forcePushIcon}
         onClick={onClick}
         dropdownContentRenderer={this.getDropdownContentRenderer([

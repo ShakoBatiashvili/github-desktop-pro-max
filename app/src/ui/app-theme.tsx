@@ -23,6 +23,9 @@ interface IAppThemeProps {
  * body class list.
  */
 export class AppTheme extends React.PureComponent<IAppThemeProps> {
+  private themeFrame: number | null = null
+  private themeRequest = 0
+
   public componentDidMount() {
     this.ensureTheme()
   }
@@ -32,23 +35,43 @@ export class AppTheme extends React.PureComponent<IAppThemeProps> {
   }
 
   public componentWillUnmount() {
+    this.themeRequest++
+    this.clearThemeSwitch()
     this.clearThemes()
   }
 
   private async ensureTheme() {
+    const request = ++this.themeRequest
     let themeToDisplay = this.props.theme
 
     if (this.props.theme === ApplicationTheme.System) {
       themeToDisplay = await getCurrentlyAppliedTheme()
     }
 
+    if (request !== this.themeRequest) {
+      return
+    }
+
     const newThemeClassName = `theme-${getThemeName(themeToDisplay)}`
 
     if (!document.body.classList.contains(newThemeClassName)) {
+      this.clearThemeSwitch()
       this.clearThemes()
+      document.body.classList.add('theme-switching')
       document.body.classList.add(newThemeClassName)
       this.updateColorScheme()
+      this.themeFrame = requestAnimationFrame(() => {
+        this.themeFrame = requestAnimationFrame(this.clearThemeSwitch)
+      })
     }
+  }
+
+  private clearThemeSwitch = () => {
+    if (this.themeFrame !== null) {
+      cancelAnimationFrame(this.themeFrame)
+      this.themeFrame = null
+    }
+    document.body.classList.remove('theme-switching')
   }
 
   private updateColorScheme = () => {

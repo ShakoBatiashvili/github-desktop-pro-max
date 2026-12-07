@@ -460,6 +460,77 @@ describe('CommitMessage', () => {
     assert.equal(cancelCount, 1)
   })
 
+  it('commits through the keyboard shortcut only in the active pane, or without panes', () => {
+    // An account-managed identity, so that the avatar reads no Git config and
+    // the test needs no repository on disk (as in the first test above).
+    const account = createAccount()
+    const original = createRepository()
+    const repository = new Repository(
+      original.path,
+      original.id,
+      original.gitHubRepository,
+      false,
+      null,
+      null,
+      null,
+      null,
+      null,
+      {},
+      null,
+      false,
+      undefined,
+      undefined,
+      account.login
+    )
+    let commits = 0
+    const view = render(
+      <div className="test-pane-root">
+        <CommitMessage
+          {...createProps({
+            repository,
+            repositoryAccount: account,
+            commitIdentityMode: 'desktop',
+            isGeneratingCommitMessage: false,
+            commitMessage: {
+              summary: 'Draft',
+              description: '',
+              timestamp: Date.now(),
+            },
+            onCreateCommit: async () => {
+              commits++
+              return false
+            },
+          })}
+        />
+      </div>
+    )
+    const paneRoot = view.container.querySelector(
+      '.test-pane-root'
+    ) as HTMLElement
+    const summary = screen.getByPlaceholderText('Summary')
+    const pressCommitShortcut = (target: Window | Element) =>
+      fireEvent.keyDown(target, {
+        key: 'Enter',
+        metaKey: __DARWIN__,
+        ctrlKey: !__DARWIN__,
+      })
+
+    // No pane around it (one pane): upstream behaviour.
+    pressCommitShortcut(window)
+    assert.strictEqual(commits, 1, 'without a pane')
+
+    // Another pane is focused: neither a shortcut from elsewhere nor one from
+    // inside this pane's own commit box commits here.
+    paneRoot.className = 'workspace-pane workspace-pane--inactive'
+    pressCommitShortcut(window)
+    pressCommitShortcut(summary)
+    assert.strictEqual(commits, 1, 'in an inactive pane')
+
+    paneRoot.className = 'workspace-pane workspace-pane--active'
+    pressCommitShortcut(window)
+    assert.strictEqual(commits, 2, 'in the active pane')
+  })
+
   describe('commit modes', () => {
     /**
      * Rendering the component reads the repository's Git config, so it must

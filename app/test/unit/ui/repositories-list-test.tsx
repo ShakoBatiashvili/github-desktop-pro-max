@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import * as React from 'react'
-import { render, screen, waitFor } from '../../helpers/ui/render'
+import { fireEvent, render, screen, waitFor } from '../../helpers/ui/render'
 import { RepositoriesList } from '../../../src/ui/repositories-list/repositories-list'
 import { Repository } from '../../../src/models/repository'
 import { Account } from '../../../src/models/account'
@@ -159,5 +159,55 @@ describe('RepositoriesList account groups', () => {
       assert.equal(screen.queryByText('ghe.example \u2014 @alice'), null)
       assert.equal(screen.queryByText('ghe.example \u2014 @bob'), null)
     })
+  })
+})
+
+describe('RepositoriesList Cmd+click', () => {
+  const originalResizeObserver = window.ResizeObserver
+
+  beforeEach(() => {
+    window.ResizeObserver = ListResizeObserver
+  })
+
+  afterEach(() => {
+    window.ResizeObserver = originalResizeObserver
+  })
+
+  async function renderList(withSplit: boolean) {
+    const selected = new Array<number>()
+    const split = new Array<number>()
+    const repositories = [repository(1, null, null), repository(2, null, null)]
+    render(
+      <RepositoriesList
+        {...props(repositories, [])}
+        dispatcher={createMockDispatcher({
+          recordRepoClicked: async () => {},
+        })}
+        onSelectionChanged={r => selected.push(r.id)}
+        onOpenInSplit={withSplit ? r => split.push(r.id) : undefined}
+      />
+    )
+    const row = await waitFor(() => screen.getByText('repo-2'))
+    return { row, selected, split }
+  }
+
+  it('Cmd+click on a row opens the repository in a split', async () => {
+    const { row, selected, split } = await renderList(true)
+
+    fireEvent.click(row, { metaKey: true })
+    assert.deepStrictEqual(split, [2])
+    assert.deepStrictEqual(selected, [])
+
+    fireEvent.click(row)
+    assert.deepStrictEqual(selected, [2])
+    assert.deepStrictEqual(split, [2])
+  })
+
+  it('Cmd+click is a plain click while a split is not allowed', async () => {
+    const { row, selected, split } = await renderList(false)
+
+    fireEvent.click(row, { metaKey: true })
+    assert.deepStrictEqual(selected, [2])
+    assert.deepStrictEqual(split, [])
   })
 })

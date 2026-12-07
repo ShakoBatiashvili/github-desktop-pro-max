@@ -7,16 +7,20 @@ import { ISecureStore } from './stores'
  */
 const maxItemBytes = 2048
 
-const pointerPrefix = 'desktop-plus-chunked:'
+const pointerPrefix = 'promax-chunked:'
 const maxChunks = 64
 const maxReadAttempts = 3
 
 /**
- * `desktop-plus-chunked:1:<generation>:<count>:<length>`. The generation is
- * unique per write, so chunks of different writes are never combined.
+ * `promax-chunked:1:<generation>:<count>:<length>`. The generation is unique per
+ * write, so chunks of different writes are never combined.
+ *
+ * Only this prefix is ours. A pointer with any other prefix, such as one written
+ * by another app or an earlier fork, is an ordinary value to this store: it is
+ * never followed, and its chunks are never read or deleted.
  */
 const pointerPattern =
-  /^desktop-plus-chunked:1:([0-9a-f-]{1,64}):(\d{1,2}):(\d{1,15})$/
+  /^promax-chunked:1:([0-9a-f-]{1,64}):(\d{1,2}):(\d{1,15})$/
 
 interface IChunkPointer {
   readonly generation: string

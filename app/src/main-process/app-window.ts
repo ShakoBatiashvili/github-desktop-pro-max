@@ -1,11 +1,4 @@
-import {
-  Menu,
-  app,
-  dialog,
-  BrowserWindow,
-  autoUpdater,
-  nativeTheme,
-} from 'electron'
+import { Menu, app, dialog, BrowserWindow, nativeTheme } from 'electron'
 import { shell } from '../lib/app-shell'
 import { Emitter, Disposable } from 'event-kit'
 import { encodePathAsUrl } from '../lib/path'
@@ -25,8 +18,16 @@ import * as ipcMain from './ipc-main'
 import * as ipcWebContents from './ipc-webcontents'
 import { installNotificationCallback } from './notifications'
 import { addTrustedIPCSender } from './trusted-ipc-sender'
-import { getUpdaterGUID } from '../lib/get-updater-guid'
 import { CLIAction } from '../lib/cli-action'
+import {
+  IWindowLaunchOptions,
+  windowLaunchHashParameters,
+} from '../lib/workspace/window-slot'
+import { IRect } from '../lib/workspace/window-placement'
+import {
+  IWindowWorkspaceSummary,
+  emptyWindowWorkspaceSummary,
+} from '../lib/workspace/window-routing'
 
 export class AppWindow {
   private window: Electron.BrowserWindow
@@ -35,15 +36,19 @@ export class AppWindow {
 
   private _loadTime: number | null = null
   private _rendererReadyTime: number | null = null
-  private isDownloadingUpdate: boolean = false
 
   /**
-   * The path of the repository currently selected in this window, as reported
-   * by the renderer, or null if no repository is selected. Used to route
+   * The path of the repository currently selected in this window (the focused
+   * pane's), as reported by the renderer, or null if no repository is
+   * selected. With the tab paths of the workspace summary it is what routes
    * `open-repository` actions to the window that already has the repository
    * open.
    */
   private _selectedRepositoryPath: string | null = null
+
+  /** The tabs of this window, as reported by the renderer. */
+  private _workspaceSummary: IWindowWorkspaceSummary =
+    emptyWindowWorkspaceSummary
 
   private minWidth = 960
   private minHeight = 660
@@ -51,23 +56,42 @@ export class AppWindow {
   // See https://github.com/desktop/desktop/pull/11162
   private shouldMaximizeOnShow = false
   private quitting = false
-  private quittingEvenIfUpdating = false
 
   /** Whether the window was created with a Window Controls Overlay */
   private hasTitleBarOverlay = false
 
-  public constructor() {
+  /**
+   * @param launch    How the window starts (see `window-slot.ts`): its
+   *                  workspace slot, the restore mode and, for the launch
+   *                  window, the slots to keep. The renderer reads them from
+   *                  the URL hash. Each slot saves its bounds in its own file.
+   * @param placement Bounds for a new window (next to the window that opened
+   *                  it, or at a drop point), or null to use the slot's saved
+   *                  bounds.
+   */
+  public constructor(
+    public readonly launch: IWindowLaunchOptions,
+    placement: IRect | null = null
+  ) {
     const savedWindowState = windowStateKeeper({
+      file:
+        launch.slot === 0
+          ? 'window-state.json'
+          : `window-state-${launch.slot}.json`,
       defaultWidth: this.minWidth,
       defaultHeight: this.minHeight,
       maximize: false,
+      // A placed window is new: it does not take over the full screen of
+      // whichever window last used its slot.
+      fullScreen: placement === null,
     })
 
+    const bounds = placement ?? savedWindowState
     const windowOptions: Electron.BrowserWindowConstructorOptions = {
-      x: savedWindowState.x,
-      y: savedWindowState.y,
-      width: savedWindowState.width,
-      height: savedWindowState.height,
+      x: bounds.x,
+      y: bounds.y,
+      width: bounds.width,
+      height: bounds.height,
       minWidth: this.minWidth,
       minHeight: this.minHeight,
       show: false,
@@ -121,7 +145,8 @@ export class AppWindow {
     this.addCleanupTask(installNotificationCallback(this.window))
 
     savedWindowState.manage(this.window)
-    this.shouldMaximizeOnShow = savedWindowState.isMaximized
+    this.shouldMaximizeOnShow =
+      placement === null && savedWindowState.isMaximized
 
     const onBeforeQuit = () => {
       this.quitting = true
@@ -131,28 +156,6 @@ export class AppWindow {
 
     this.window.on('close', e => {
       const hideInsteadOfClose = this.shouldHideWindowInsteadOfClose()
-      // On macOS, closing the window doesn't mean the app is quitting. If the
-      // app is updating, we will prevent the window from closing only when the
-      // app is also quitting.
-      // Closing a window other than the last one doesn't quit the app, so it
-      // can't interrupt the update.
-      if (
-        !hideInsteadOfClose &&
-        BrowserWindow.getAllWindows().length === 1 &&
-        !this.quittingEvenIfUpdating &&
-        this.isDownloadingUpdate
-      ) {
-        e.preventDefault()
-        ipcWebContents.send(this.window.webContents, 'show-installing-update')
-
-        // Make sure the window is visible, so the user can see why we're
-        // preventing the app from quitting. This is important on macOS, where
-        // the window could be hidden/closed when the user tries to quit.
-        // It could also happen on Windows if the user quits the app from the
-        // task bar while it's in the background.
-        this.show()
-        return
-      }
 
       // on macOS, when the user closes the window we really just hide it. This
       // lets us activate quickly and keep all our interesting logic in the
@@ -234,7 +237,12 @@ export class AppWindow {
 
     const rendererReadyListener = ipcMain.on(
       'renderer-ready',
-      (_, readyTime) => {
+      (event, readyTime) => {
+        // Every window's renderer sends this on the same channel, and the
+        // windows of a restored session load at the same time.
+        if (event.sender !== this.window.webContents) {
+          return
+        }
         this._rendererReadyTime = readyTime
         this.maybeEmitDidLoad()
         ipcMain.removeListener('renderer-ready', rendererReadyListener)
@@ -271,9 +279,12 @@ export class AppWindow {
     // formatting defaults. This is a bit of a hack but it avoids the need to
     // have an IPC round trip to get that information from the main process.
     const localeCountryCode = app.getLocaleCountryCode() ?? ''
+    // The workspace slot, the restore mode and the slots to keep: see
+    // window-slot.ts, which the renderer uses to read them back.
+    const launchParameters = windowLaunchHashParameters(this.launch)
     this.window.loadURL(
       encodePathAsUrl(__dirname, 'index.html') +
-        `#lc=${encodeURIComponent(localeCountryCode)}`
+        `#lc=${encodeURIComponent(localeCountryCode)}&${launchParameters}`
     )
 
     const onNativeThemeUpdated = () => {
@@ -283,8 +294,6 @@ export class AppWindow {
     this.addCleanupTask(() =>
       nativeTheme.removeListener('updated', onNativeThemeUpdated)
     )
-
-    this.setupAutoUpdater()
   }
 
   /**
@@ -337,8 +346,26 @@ export class AppWindow {
     return this.window.isFocused()
   }
 
+  /**
+   * Whether the native window or its web contents are destroyed. Check it
+   * before anything that touches either: they throw once destroyed (and
+   * sending to destroyed web contents throws in a development build).
+   */
+  public isDestroyed() {
+    return this.window.isDestroyed() || this.window.webContents.isDestroyed()
+  }
+
   public get id() {
     return this.window.id
+  }
+
+  /** The window's workspace slot: the renderer saves its workspace under it. */
+  public get workspaceSlot(): number {
+    return this.launch.slot
+  }
+
+  public getBounds(): Electron.Rectangle {
+    return this.window.getBounds()
   }
 
   public focus() {
@@ -371,8 +398,17 @@ export class AppWindow {
     this._selectedRepositoryPath = path
   }
 
-  public hasSelectedRepositoryPath(): this is AppWindowWithSelectedRepository {
-    return this.isLoaded && this.selectedRepositoryPath !== null
+  /**
+   * The repository paths of this window's tabs and the focused repository's
+   * name, as the renderer last reported them (`emptyWindowWorkspaceSummary`
+   * until it has).
+   */
+  public get workspaceSummary(): IWindowWorkspaceSummary {
+    return this._workspaceSummary
+  }
+
+  public setWorkspaceSummary(summary: IWindowWorkspaceSummary) {
+    this._workspaceSummary = summary
   }
 
   /** Selects all the windows web contents */
@@ -504,79 +540,6 @@ export class AppWindow {
     this.window.destroy()
   }
 
-  public setupAutoUpdater() {
-    const onAutoUpdaterError = (error: Error) => {
-      this.isDownloadingUpdate = false
-      ipcWebContents.send(this.window.webContents, 'auto-updater-error', error)
-    }
-    autoUpdater.on('error', onAutoUpdaterError)
-    this.addCleanupTask(() =>
-      autoUpdater.removeListener('error', onAutoUpdaterError)
-    )
-
-    const onCheckingForUpdate = () => {
-      this.isDownloadingUpdate = false
-      ipcWebContents.send(
-        this.window.webContents,
-        'auto-updater-checking-for-update'
-      )
-    }
-    autoUpdater.on('checking-for-update', onCheckingForUpdate)
-    this.addCleanupTask(() =>
-      autoUpdater.removeListener('checking-for-update', onCheckingForUpdate)
-    )
-
-    const onUpdateAvailable = () => {
-      this.isDownloadingUpdate = true
-      ipcWebContents.send(
-        this.window.webContents,
-        'auto-updater-update-available'
-      )
-    }
-    autoUpdater.on('update-available', onUpdateAvailable)
-    this.addCleanupTask(() =>
-      autoUpdater.removeListener('update-available', onUpdateAvailable)
-    )
-
-    const onUpdateNotAvailable = () => {
-      this.isDownloadingUpdate = false
-      ipcWebContents.send(
-        this.window.webContents,
-        'auto-updater-update-not-available'
-      )
-    }
-    autoUpdater.on('update-not-available', onUpdateNotAvailable)
-    this.addCleanupTask(() =>
-      autoUpdater.removeListener('update-not-available', onUpdateNotAvailable)
-    )
-
-    const onUpdateDownloaded = () => {
-      this.isDownloadingUpdate = false
-      ipcWebContents.send(
-        this.window.webContents,
-        'auto-updater-update-downloaded'
-      )
-    }
-    autoUpdater.on('update-downloaded', onUpdateDownloaded)
-    this.addCleanupTask(() =>
-      autoUpdater.removeListener('update-downloaded', onUpdateDownloaded)
-    )
-  }
-
-  public async checkForUpdates(url: string) {
-    try {
-      autoUpdater.setFeedURL({ url: await trySetUpdaterGuid(url) })
-      autoUpdater.checkForUpdates()
-    } catch (e) {
-      return e
-    }
-    return undefined
-  }
-
-  public quitAndInstallUpdate() {
-    autoUpdater.quitAndInstall()
-  }
-
   public minimizeWindow() {
     this.window.minimize()
   }
@@ -640,12 +603,10 @@ export class AppWindow {
 
   public markWillQuitEvenIfUpdating() {
     this.quitting = true
-    this.quittingEvenIfUpdating = true
   }
 
   public cancelQuitting() {
     this.quitting = false
-    this.quittingEvenIfUpdating = false
   }
 
   private addCleanupTask(task: () => void) {
@@ -656,24 +617,5 @@ export class AppWindow {
     for (const task of this.cleanupTasks.splice(0).reverse()) {
       task()
     }
-  }
-}
-
-export type AppWindowWithSelectedRepository = AppWindow & {
-  selectedRepositoryPath: string
-}
-
-const trySetUpdaterGuid = async (url: string) => {
-  try {
-    const id = await getUpdaterGUID()
-    if (!id) {
-      return url
-    }
-
-    const parsed = new URL(url)
-    parsed.searchParams.set('guid', id)
-    return parsed.toString()
-  } catch {
-    return url
   }
 }

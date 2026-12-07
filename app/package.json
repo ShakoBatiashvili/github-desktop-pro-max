@@ -1,21 +1,18 @@
 {
   "$NOTE": "NOTE: Do not edit the 'version' field, as that will cause merge conflicts with upstream. The version is set using env.APP_VERSION.",
-  "name": "desktop-plus",
-  "desktopName": "desktop-plus.desktop",
-  "productName": "Desktop Plus",
-  "bundleID": "org.desktop-plus.DesktopPlus",
-  "companyName": "Desktop Plus",
+  "name": "github-desktop-pro-max",
+  "productName": "GitHub Desktop Pro Max",
+  "bundleID": "com.shakobatiashvili.GitHubDesktopProMax",
+  "companyName": "Shako Batiashvili",
   "version": "3.7.1",
   "main": "./main.js",
   "repository": {
     "type": "git",
-    "url": "https://github.com/desktop-plus/desktop-plus.git"
+    "url": "https://github.com/ShakoBatiashvili/github-desktop-pro-max.git"
   },
   "description": "Simple collaboration from your desktop",
   "author": {
-    "name": "Desktop Plus",
-    "email": "admin@desktop-plus.org",
-    "url": "https://desktop-plus.org/"
+    "name": "Shako Batiashvili"
   },
   "license": "MIT",
   "allowScripts": {

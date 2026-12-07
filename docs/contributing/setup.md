@@ -1,5 +1,12 @@
 #  Development Environment Setup
 
+> **GitHub Desktop Pro Max:** this guide was inherited from GitHub Desktop. The
+> fork supports macOS on Apple Silicon only, and the app must not be built or
+> launched (`npm run build:dev`, `npm start` and the like) until the
+> isolated-launch tooling described in the [README](../../README.md#build-and-run-on-macos)
+> exists. Until then, only the static checks and the unit tests in this guide
+> are safe to run.
+
 ## Setup
 
 Refer to the specific instructions for each platform:
@@ -92,7 +99,7 @@ should automatically install itself on first start when in development mode.
 
 You're almost there! Here's a couple of things we recommend you read next:
 
- - [Help Wanted](../../.github/CONTRIBUTING.md#help-wanted) - we've marked some
-   tasks in the backlog that are ideal for external contributors
+ - [Contributing](../../.github/CONTRIBUTING.md) - how to report bugs and send
+   changes to this fork
  - [Notes for Contributors](../process/notes-for-contributors.md) - some notes
    for new contributors getting started

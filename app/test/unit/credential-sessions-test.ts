@@ -848,11 +848,15 @@ describe('CredentialSessions', () => {
       assert.equal(await sessions.getFreshToken(account), account.token)
       assert.equal(await sessions.getFreshToken(other), other.token)
       assert.equal(
-        await secure.getItem(getKeyForAccount(account), account.login),
+        deserializeAccountCredential(
+          await secure.getItem(getKeyForAccount(account), account.login)
+        )?.accessToken,
         account.token
       )
       assert.equal(
-        await secure.getItem(getKeyForAccount(other), other.login),
+        deserializeAccountCredential(
+          await secure.getItem(getKeyForAccount(other), other.login)
+        )?.accessToken,
         other.token
       )
     })
@@ -911,7 +915,9 @@ describe('CredentialSessions', () => {
         null
       )
       assert.equal(
-        await secure.getItem(getKeyForAccount(other), other.login),
+        deserializeAccountCredential(
+          await secure.getItem(getKeyForAccount(other), other.login)
+        )?.accessToken,
         other.token
       )
     })

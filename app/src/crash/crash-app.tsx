@@ -40,7 +40,8 @@ const BottomImageUri = encodePathAsUrl(
   'static/welcome-illustration-left-bottom.svg'
 )
 
-const issuesUri = 'https://github.com/desktop-plus/desktop-plus/issues'
+const issuesUri =
+  'https://github.com/ShakoBatiashvili/github-desktop-pro-max/issues'
 
 /**
  * Formats an error by attempting to strip out user-identifiable information
@@ -134,8 +135,8 @@ export class CrashApp extends React.Component<CrashAppProps, ICrashAppState> {
   private renderTitle() {
     const message =
       this.state.type === 'launch'
-        ? 'Desktop Plus failed to launch'
-        : 'Desktop Plus encountered an error'
+        ? 'GitHub Desktop Pro Max failed to launch'
+        : 'GitHub Desktop Pro Max encountered an error'
 
     return (
       <header>
@@ -149,19 +150,21 @@ export class CrashApp extends React.Component<CrashAppProps, ICrashAppState> {
     if (this.state.type === 'launch') {
       return (
         <p>
-          Desktop Plus encountered a catastrophic error that prevents it from
-          launching. This has been reported to the team, but if you encounter
-          this repeatedly please report this issue to the Desktop Plus{' '}
-          <LinkButton uri={issuesUri}>issue tracker</LinkButton>.
+          GitHub Desktop Pro Max encountered a catastrophic error that prevents
+          it from launching. This has been reported to the team, but if you
+          encounter this repeatedly please report this issue to the GitHub
+          Desktop Pro Max <LinkButton uri={issuesUri}>issue tracker</LinkButton>
+          .
         </p>
       )
     } else {
       return (
         <p>
-          Desktop Plus has encountered an unrecoverable error and will need to
-          restart. This has been reported to the team, but if you encounter this
-          repeatedly please report this issue to the Desktop Plus{' '}
-          <LinkButton uri={issuesUri}>issue tracker</LinkButton>.
+          GitHub Desktop Pro Max has encountered an unrecoverable error and will
+          need to restart. This has been reported to the team, but if you
+          encounter this repeatedly please report this issue to the GitHub
+          Desktop Pro Max <LinkButton uri={issuesUri}>issue tracker</LinkButton>
+          .
         </p>
       )
     }

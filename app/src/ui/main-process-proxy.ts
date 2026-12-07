@@ -231,12 +231,6 @@ export const sendDialogDidOpen = sendProxy('dialog-did-open', 0)
 /** Tell the main process to set the current window's zoom factor */
 export const setWindowZoomFactor = sendProxy('set-window-zoom-factor', 1)
 
-/** Tell the main process to check for app updates */
-export const checkForUpdates = invokeProxy('check-for-updates', 1)
-
-/** Tell the main process to quit the app and install updates */
-export const quitAndInstallUpdate = sendProxy('quit-and-install-updates', 0)
-
 /** Tell the main process to restart the app */
 export const restartApp = sendProxy('restart-app', 0)
 
@@ -262,46 +256,39 @@ export const setWindowSelectedRepository = sendProxy(
   1
 )
 
-/** Subscribes to auto updater error events originating from the main process */
-export function onAutoUpdaterError(
-  errorHandler: (evt: Electron.IpcRendererEvent, error: Error) => void
-) {
-  ipcRenderer.on('auto-updater-error', errorHandler)
-}
+/**
+ * Tell the main process which repositories this window has in its tabs (paths
+ * in strip order) and the name of the focused one. The main process routes
+ * `open-repository` actions with it and lists the window as a "Move to Window"
+ * target for the others.
+ */
+export const setWindowWorkspaceSummary = sendProxy(
+  'set-window-workspace-summary',
+  1
+)
 
-/** Subscribes to auto updater checking for update events originating from the
- * main process */
-export function onAutoUpdaterCheckingForUpdate(eventHandler: () => void) {
-  ipcRenderer.on('auto-updater-checking-for-update', eventHandler)
-}
+/** Ask the main process for the other loaded, visible windows (ascending slot). */
+export const getMoveTabTargets = invokeProxy('get-move-tab-targets', 0)
 
-/** Subscribes to auto updater update available events originating from the
- * main process */
-export function onAutoUpdaterUpdateAvailable(eventHandler: () => void) {
-  ipcRenderer.on('auto-updater-update-available', eventHandler)
-}
+/**
+ * Ask the main process to move a tab of this window to another window or a new
+ * one. Resolves with what the target did; this window closes its tab only on
+ * 'opened' or 'focused'.
+ */
+export const moveTabToWindow = invokeProxy('move-tab-to-window', 1)
 
-/** Subscribes to auto updater update not available events originating from the
- * main process */
-export function onAutoUpdaterUpdateNotAvailable(eventHandler: () => void) {
-  ipcRenderer.on('auto-updater-update-not-available', eventHandler)
-}
+/**
+ * Ask the main process where the drag of a tab that has just ended was released
+ * (inside this window, over another one, or over empty space).
+ */
+export const resolveTabDrop = invokeProxy('resolve-tab-drop', 0)
 
-/** Subscribes to auto updater update downloaded events originating from the
- * main process */
-export function onAutoUpdaterUpdateDownloaded(eventHandler: () => void) {
-  ipcRenderer.on('auto-updater-update-downloaded', eventHandler)
-}
+/** Answer the main process's `adopt-tab` request with the same request id. */
+export const sendAdoptedTab = sendProxy('adopted-tab', 2)
 
 /** Subscribes to the native theme updated event originating from the main process */
 export function onNativeThemeUpdated(eventHandler: () => void) {
   ipcRenderer.on('native-theme-updated', eventHandler)
-}
-
-/** Subscribes to the "show installing update dialog" event originating from the
- * main process */
-export function onShowInstallingUpdate(eventHandler: () => void) {
-  ipcRenderer.on('show-installing-update', eventHandler)
 }
 
 /** Tell the main process to set the native theme source */
@@ -363,15 +350,6 @@ export const getAppArchitecture = invokeProxy('get-app-architecture', 0)
 export const getAppPathProxy = invokeProxy('get-app-path', 0)
 
 /**
- * Tell the main process to obtain whether the app is running under a rosetta
- * translation
- */
-export const isRunningUnderARM64Translation = invokeProxy(
-  'is-running-under-arm64-translation',
-  0
-)
-
-/**
  * Tell the main process that we're going to quit. This means it should allow
  * the window to close.
  *
@@ -405,6 +383,24 @@ export function sendCancelQuittingSync() {
   // eslint-disable-next-line no-sync
   ipcRenderer.sendSync('cancel-quitting')
 }
+
+/**
+ * Ask the main process, synchronously, whether a repository import replaced
+ * the repositories database since the repository-keyed Local Storage state was
+ * last reset. It is synchronous so the answer is known before any store reads
+ * Local Storage.
+ */
+export function isImportStateResetPendingSync(): boolean {
+  // eslint-disable-next-line no-sync
+  const answer: unknown = ipcRenderer.sendSync('is-import-state-reset-pending')
+  return answer === true
+}
+
+/** Tell the main process that the repository-keyed state has been reset. */
+export const acknowledgeImportStateReset = sendProxy(
+  'acknowledge-import-state-reset',
+  0
+)
 
 /**
  * Tell the main process to move the application to the application folder
@@ -453,6 +449,15 @@ export function sendErrorReport(
 
 export const updateAccounts = sendProxy('update-accounts', 1)
 
+/**
+ * Tell the main process that this window changed shared state, for it to tell
+ * the other windows. Sends the kind only, never data.
+ */
+export const notifySharedStateChanged = sendProxy(
+  'notify-shared-state-changed',
+  1
+)
+
 /** Tells the main process to resolve the proxy for a given url */
 export const resolveProxy = invokeProxy('resolve-proxy', 1)
 
@@ -485,15 +490,6 @@ export const updateMainProcessConfig = invokeProxy(
 )
 export const getMainProcessConfig = invokeProxy('get-main-process-config', 0)
 
-/**
- * Ask the main process whether the config directory was migrated from a
- * previous app name during this launch. Returns the old name, or null.
- */
-export const getConfigMigrationResult = invokeProxy(
-  'get-config-migration-result',
-  0
-)
-
 /** Tell the main process to show a notification */
 export const showNotification = invokeProxy('show-notification', 3)
 
@@ -508,7 +504,3 @@ export const requestNotificationsPermission = invokeProxy(
   'request-notifications-permission',
   0
 )
-
-/** Tell the main process to (un)install the CLI on Windows */
-export const installWindowsCLI = sendProxy('install-windows-cli', 0)
-export const uninstallWindowsCLI = sendProxy('uninstall-windows-cli', 0)

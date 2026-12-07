@@ -1,5 +1,9 @@
 # Installing GitHub Desktop
 
+> **GitHub Desktop Pro Max:** this page describes installing the original GitHub
+> Desktop. Pro Max has no installers or downloads; it is built from source on
+> macOS (see the [README](../README.md)).
+
 GitHub Desktop currently supports Windows 7 (or higher) and macOS 10.9 (or higher).
 
 ### macOS

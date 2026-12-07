@@ -9,25 +9,19 @@ import {
   SelectionType,
   HistoryTabMode,
   CommitOptions,
+  PossibleSelections,
 } from '../lib/app-state'
 import { Dispatcher } from './dispatcher'
 import { AppStore, GitHubUserStore, IssuesStore } from '../lib/stores'
-import { getAutoInstallUpdates } from '../lib/auto-install-updates'
 import { DisabledCopilotModel } from '../lib/stores/copilot-store'
 import { assertNever } from '../lib/fatal-error'
 import { shell } from '../lib/app-shell'
-import { updateStore, UpdateStatus } from './lib/update-store'
 import { RetryAction } from '../models/retry-actions'
 import { FetchType } from '../models/fetch'
 import { shouldRenderApplicationMenu } from './lib/features'
 import { matchExistingRepository } from '../lib/repository-matching'
 import { getVersion, getName } from './lib/app-proxy'
-import {
-  getOS,
-  isOSNoLongerSupportedByElectron,
-  isMacOSAndNoLongerSupportedByElectron,
-  isWindowsAndNoLongerSupportedByElectron,
-} from '../lib/get-os'
+import { getOS, isOSNoLongerSupportedByElectron } from '../lib/get-os'
 import { MenuEvent, isTestMenuEvent } from '../main-process/menu'
 import {
   Repository,
@@ -81,16 +75,18 @@ import {
   sendReady,
   isInApplicationFolder,
   selectAllWindowContents,
-  installWindowsCLI,
-  uninstallWindowsCLI,
   openRepositoryInNewWindow,
   setWindowTitle,
   setWindowSelectedRepository,
+  setWindowWorkspaceSummary,
+  closeWindow,
+  getMoveTabTargets,
+  resolveTabDrop,
 } from './main-process-proxy'
 import { DiscardChanges } from './discard-changes'
 import { Welcome } from './welcome'
 import { AppMenuBar } from './app-menu'
-import { UpdateAvailable, renderBanner } from './banners'
+import { renderBanner } from './banners'
 import { Preferences } from './preferences'
 import { ConfirmRestart } from './preferences/confirm-restart'
 import { CopilotSettingsDialog } from './preferences/copilot-settings-dialog'
@@ -128,7 +124,6 @@ import { GenericGitAuthentication } from './generic-git-auth'
 import { ShellError } from './shell'
 import { InitializeLFS, AttributeMismatch } from './lfs'
 import { UpstreamAlreadyExists } from './upstream-already-exists'
-import { ReleaseNotes } from './release-notes'
 import { DeletePullRequest } from './delete-branch/delete-pull-request-dialog'
 import { CommitConflictsWarning } from './merge-conflicts'
 import { AppTheme } from './app-theme'
@@ -214,8 +209,6 @@ import { UnreachableCommitsDialog } from './history/unreachable-commits-dialog'
 import { OpenPullRequestDialog } from './open-pull-request/open-pull-request-dialog'
 import { sendNonFatalException } from '../lib/helpers/non-fatal-exception'
 import { ICustomIntegration } from '../lib/custom-integration'
-import { createCommitURL } from '../lib/commit-url'
-import { InstallingUpdate } from './installing-update/installing-update'
 import { DialogStackContext } from './dialog'
 import { TestNotifications } from './test-notifications/test-notifications'
 import { NotificationsDebugStore } from '../lib/stores/notifications-debug-store'
@@ -229,7 +222,6 @@ import { isCertificateErrorSuppressedFor } from '../lib/suppress-certificate-err
 import { webUtils } from 'electron'
 import { showTestUI } from './lib/test-ui-components/test-ui-components'
 import { ConfirmCommitFilteredChanges } from './changes/confirm-commit-filtered-changes-dialog'
-import { AboutTestDialog } from './about/about-test-dialog'
 import { TestCLIActionDialog } from './cli-action/test-cli-action-dialog'
 import { TestCopilotSnapshotCardDialog } from './preferences/test-copilot-snapshot-card-dialog'
 import { TestTokenExpirationDialog } from './preferences/test-token-expiration-dialog'
@@ -268,14 +260,64 @@ import { IDeleteWorktreeOptions, WorktreeEntry } from '../models/worktree'
 import { shouldShowWorktreeDropdown } from '../lib/worktree-dropdown'
 import { isAssistedCommitRepositoryLocked } from '../models/assisted-commit-run'
 import { isRepositoryAffectedByAssistedCommit } from '../lib/git/repository-operation'
+import {
+  IWorkspacePane,
+  MaxPanes,
+  PaneId,
+  TabId,
+} from '../lib/workspace/workspace-state'
+import { PaneHeaderCompactWidthPx } from '../lib/workspace/pane-layout'
+import {
+  IWindowWorkspaceSummary,
+  buildWindowWorkspaceSummary,
+  isSameWindowWorkspaceSummary,
+} from '../lib/workspace/window-routing'
+import {
+  getWorkspaceMenuState,
+  isSelectionMovable,
+} from '../lib/workspace/workspace-menu-state'
+import {
+  canMoveTab,
+  MoveTabResult,
+  MoveTabTarget,
+  moveTabFailureMessage,
+  moveTargetForDrop,
+  moveTargetLabels,
+} from '../lib/workspace/tab-move'
+import {
+  activeTabId,
+  cycleTabId,
+  nextHiddenTabId,
+  tabIdForShortcutIndex,
+} from '../lib/workspace/workspace-selectors'
+import { Workspace } from './workspace/workspace'
+import { PaneArea } from './workspace/pane-area'
+import { Pane } from './workspace/pane'
+import { PaneHeader } from './workspace/pane-header'
+import { pixelsToFractions } from './workspace/pane-resize'
+import { TabDragMimeType } from './workspace/workspace-tab-strip'
+import { workspaceShortcutFor } from './workspace/workspace-shortcuts'
+import { canSplitNow, openRowInSplit } from './workspace/open-mode'
+import {
+  DividerMenuResize,
+  buildDividerContextMenu,
+  buildTabContextMenu,
+  resizeForDividerMenu,
+} from './workspace/workspace-context-menu'
+import {
+  IPaneRepositoryActions,
+  bindPaneRepositoryActions,
+  buildTabViews,
+  isMultiPane,
+  paneRepositoryViewProps,
+  shouldShowTabStrip,
+} from './workspace/workspace-view'
+import { windowTitleFor } from './workspace/window-title'
+import { foldoutToCloseOnPaneChange } from './workspace/pane-foldouts'
+import { queryInActivePane } from './workspace/pane-activity'
 
 const MinuteInMilliseconds = 1000 * 60
 const HourInMilliseconds = MinuteInMilliseconds * 60
-
-/**
- * Check for updates every 4 hours
- */
-const UpdateCheckInterval = 4 * HourInMilliseconds
 
 /**
  * Send usage stats every 4 hours
@@ -318,7 +360,27 @@ export class App extends React.Component<IAppProps, IAppState> {
 
   private updateIntervalHandle?: number
 
+  /**
+   * The workspace summary last sent to the main process, or null before the
+   * first one (so that the first is always sent).
+   */
+  private lastSentWorkspaceSummary: IWindowWorkspaceSummary | null = null
+
+  private lastRenderedWorkspace: IAppState['workspace'] | null = null
+
   private repositoryViewRef = React.createRef<RepositoryView>()
+
+  /** The callbacks of each pane's view, bound to its repository (stable per repository). */
+  private readonly paneRepositoryActions = new WeakMap<
+    Repository,
+    IPaneRepositoryActions
+  >()
+
+  /** A tab's menu is being prepared or shown: no second menu opens meanwhile. */
+  private isTabMenuOpen = false
+
+  /** The tabs whose move to another window has not been answered yet. */
+  private readonly movingTabIds = new Set<TabId>()
 
   /**
    * Gets a value indicating whether or not we're currently showing a
@@ -336,6 +398,10 @@ export class App extends React.Component<IAppProps, IAppState> {
   private getOnPopupDismissedFn = memoizeOne((popupId: number) => {
     return () => this.onPopupDismissed(popupId)
   })
+
+  // AppStore creates a fresh repositories array on each emission. Reuse the
+  // view across panes in that emission while the repository status map mutates.
+  private readonly buildWorkspaceTabViews = memoizeOne(buildTabViews)
 
   private getLocalRepositories = memoizeOne(
     (repositories: ReadonlyArray<Repository | CloningRepository>) =>
@@ -373,30 +439,6 @@ export class App extends React.Component<IAppProps, IAppState> {
 
     ipcRenderer.on('menu-event', (_, name) => this.onMenuEvent(name))
 
-    updateStore.onDidChange(async state => {
-      const status = state.status
-
-      if (
-        !(__RELEASE_CHANNEL__ === 'development') &&
-        status === UpdateStatus.UpdateReady
-      ) {
-        this.props.dispatcher.setUpdateBannerVisibility(true)
-      }
-
-      if (
-        status !== UpdateStatus.UpdateReady &&
-        (await updateStore.isUpdateShowcase())
-      ) {
-        this.props.dispatcher.setUpdateShowCaseVisibility(true)
-      }
-    })
-
-    updateStore.onError(error => {
-      log.error(`Error checking for updates`, error)
-
-      this.props.dispatcher.postError(error)
-    })
-
     ipcRenderer.on('launch-timing-stats', (_, stats) => {
       console.info(`App ready time: ${stats.mainReadyTime}ms`)
       console.info(`Load time: ${stats.loadTime}ms`)
@@ -426,6 +468,8 @@ export class App extends React.Component<IAppProps, IAppState> {
     if (__DARWIN__) {
       window.removeEventListener('keydown', this.onMacOSWindowKeyDown)
     }
+
+    window.removeEventListener('keydown', this.onWorkspaceKeyDown, true)
   }
 
   private async performDeferredLaunchActions() {
@@ -438,22 +482,14 @@ export class App extends React.Component<IAppProps, IAppState> {
 
     this.props.dispatcher.installGlobalLFSFilters(false)
 
-    // We only want to automatically check for updates on beta and prod
-    if (
-      __RELEASE_CHANNEL__ !== 'development' &&
-      __RELEASE_CHANNEL__ !== 'test'
-    ) {
-      setInterval(() => this.checkForUpdates(true), UpdateCheckInterval)
-      this.checkForUpdates(true)
-    } else if (await updateStore.isUpdateShowcase()) {
-      // The only purpose of this call is so we can see the showcase on dev/test
-      // env. Prod and beta environment will trigger this during automatic check
-      // for updates.
-      this.props.dispatcher.setUpdateShowCaseVisibility(true)
-    }
-
     log.info(`launching: ${getVersion()} (${getOS()})`)
     log.info(`execPath: '${process.execPath}'`)
+
+    // The launch prompts below are for the first window of a launch only:
+    // every other window would show them again.
+    if (!this.state.isLaunchWindow) {
+      return
+    }
 
     // Only show the popup in beta/production releases and mac machines
     if (
@@ -590,10 +626,6 @@ export class App extends React.Component<IAppProps, IAppState> {
         return this.startPullRequest()
       case 'install-darwin-cli':
         return this.props.dispatcher.installDarwinCLI()
-      case 'install-windows-cli':
-        return installWindowsCLI()
-      case 'uninstall-windows-cli':
-        return uninstallWindowsCLI()
       case 'open-external-editor':
         return this.openCurrentRepositoryInExternalEditor()
       case 'open-in-copilot-app':
@@ -624,6 +656,16 @@ export class App extends React.Component<IAppProps, IAppState> {
         return this.toggleChangesFilterVisibility()
       case 'toggle-view-mode-switches':
         return this.props.dispatcher.toggleViewModeSwitchesVisibility()
+      case 'close-tab':
+        return this.closeActiveTab()
+      case 'split-tab-right':
+        return this.splitTabRight()
+      case 'show-next-tab':
+        return this.showAdjacentTab(1)
+      case 'show-previous-tab':
+        return this.showAdjacentTab(-1)
+      case 'move-tab-to-new-window':
+        return this.moveActiveTabToNewWindow()
       default:
         if (isTestMenuEvent(name)) {
           return showTestUI(
@@ -634,6 +676,112 @@ export class App extends React.Component<IAppProps, IAppState> {
           )
         }
         return assertNever(name, `Unknown menu event name: ${name}`)
+    }
+  }
+
+  /** File > Close Tab (Cmd+W): with fewer than two tabs it closes the window. */
+  private closeActiveTab() {
+    const { workspace } = this.state
+    if (workspace.tabs.length < 2) {
+      closeWindow()
+      return
+    }
+
+    const tabId = activeTabId(workspace)
+    if (tabId !== null) {
+      this.props.dispatcher.closeTab(tabId)
+    }
+  }
+
+  /**
+   * View > Split Tab Right (Cmd+\): the next tab that no pane shows, in a new
+   * pane. The menu item may be stale (the window was resized after the last
+   * menu update), so its rule, `splitFitsWindow` included, is checked again
+   * with the current width; a stale item does nothing.
+   */
+  private splitTabRight() {
+    const { workspace, selectedState } = this.state
+    if (
+      !getWorkspaceMenuState(
+        workspace,
+        window.innerWidth,
+        isSelectionMovable(selectedState)
+      ).splitTabRight
+    ) {
+      return
+    }
+
+    const tabId = nextHiddenTabId(workspace)
+    if (tabId !== null) {
+      this.props.dispatcher.splitTab(tabId)
+    }
+  }
+
+  /**
+   * Window > Move Tab to New Window: the active tab, as the tab's context menu
+   * does. The menu item is enabled with two or more tabs and a movable
+   * repository (`getWorkspaceMenuState`), but the item's state is the last
+   * focused window's, and the event may reach another window (a click with no
+   * focused window goes to the first one), so the rule is checked again here:
+   * a window's only tab does not leave it for a new one, and neither the store
+   * nor the main process refuse that. `moveTab` shows the error when the move
+   * fails.
+   */
+  private moveActiveTabToNewWindow() {
+    const { workspace, selectedState } = this.state
+    if (
+      !getWorkspaceMenuState(
+        workspace,
+        window.innerWidth,
+        isSelectionMovable(selectedState)
+      ).moveTabToNewWindow
+    ) {
+      return
+    }
+
+    const tabId = activeTabId(workspace)
+    if (tabId !== null) {
+      this.moveTab(tabId, { kind: 'new-window', at: null })
+    }
+  }
+
+  /** View > Show Next Tab / Show Previous Tab, and Ctrl+(Shift+)Tab. */
+  private showAdjacentTab(direction: 1 | -1) {
+    const tabId = cycleTabId(this.state.workspace, direction)
+    if (tabId !== null) {
+      this.props.dispatcher.activateTab(tabId)
+    }
+  }
+
+  /**
+   * The workspace's own shortcuts (Ctrl+Tab and Cmd+Opt+digit). In the capture
+   * phase, so that it runs before RepositoryView's Ctrl+Tab handler, which
+   * returns when the event is default-prevented.
+   */
+  private onWorkspaceKeyDown = (event: KeyboardEvent) => {
+    if (
+      event.defaultPrevented ||
+      this.isShowingModal ||
+      this.state.currentFoldout !== null
+    ) {
+      return
+    }
+
+    const { workspace } = this.state
+    const shortcut = workspaceShortcutFor(event, workspace.tabs.length)
+    if (shortcut === null) {
+      return
+    }
+
+    event.preventDefault()
+
+    if (shortcut.kind === 'cycle') {
+      this.showAdjacentTab(shortcut.direction)
+    } else {
+      const tabId = tabIdForShortcutIndex(workspace, shortcut.digit)
+      if (tabId !== null) {
+        this.props.dispatcher.activateTab(tabId)
+      }
     }
   }
 
@@ -709,40 +857,6 @@ export class App extends React.Component<IAppProps, IAppState> {
   private async goToCommitMessage() {
     await this.showChanges(false)
     this.props.dispatcher.setCommitMessageFocus(true)
-  }
-
-  private checkForUpdates(
-    inBackground: boolean,
-    skipGuidCheck: boolean = false
-  ) {
-    if (__LINUX__ || __RELEASE_CHANNEL__ === 'development') {
-      return
-    }
-
-    // macOS builds are ad-hoc signed, so Squirrel.Mac can't apply updates
-    if (!__WIN32__) {
-      return
-    }
-
-    if (inBackground && !getAutoInstallUpdates()) {
-      return
-    }
-
-    if (isWindowsAndNoLongerSupportedByElectron()) {
-      log.error(
-        `Can't check for updates on Windows 8.1 or older. Next available update only supports Windows 10 and later`
-      )
-      return
-    }
-
-    if (isMacOSAndNoLongerSupportedByElectron()) {
-      log.error(
-        `Can't check for updates on macOS 12 or older. Next available update only supports macOS 13 and later`
-      )
-      return
-    }
-
-    updateStore.checkForUpdates(inBackground, skipGuidCheck)
   }
 
   private async updateBranchWithContributionTargetBranch() {
@@ -1207,7 +1321,15 @@ export class App extends React.Component<IAppProps, IAppState> {
   }
 
   public componentDidMount() {
+    this.rememberRenderedWorkspace()
     document.ondragover = e => {
+      // A workspace tab drag is the strip's and the split zone's: they accept
+      // it where it can land. Accepting it everywhere here would let it drop
+      // on a refused split zone, and its 'copy' would override their 'move'.
+      if (e.dataTransfer?.types.includes(TabDragMimeType)) {
+        return
+      }
+
       if (e.dataTransfer != null) {
         if (this.isShowingModal) {
           e.dataTransfer.dropEffect = 'none'
@@ -1243,12 +1365,15 @@ export class App extends React.Component<IAppProps, IAppState> {
       window.addEventListener('keydown', this.onMacOSWindowKeyDown)
     }
 
+    window.addEventListener('keydown', this.onWorkspaceKeyDown, true)
+
     document.addEventListener('focus', this.onDocumentFocus, {
       capture: true,
     })
 
     this.updateWindowTitle()
     this.updateSelectedRepository()
+    this.updateWorkspaceSummary()
   }
 
   public componentDidUpdate(prevProps: IAppProps, prevState: IAppState): void {
@@ -1262,6 +1387,20 @@ export class App extends React.Component<IAppProps, IAppState> {
     ) {
       this.updateSelectedRepository()
     }
+
+    this.updateWorkspaceSummary()
+    this.rememberRenderedWorkspace()
+
+    // A header foldout opened for the previous pane closes when another pane
+    // takes the focus: it belongs to that pane's repository.
+    const foldoutToClose = foldoutToCloseOnPaneChange(
+      prevState.workspace.activePaneId,
+      this.state.workspace.activePaneId,
+      this.state.currentFoldout?.type ?? null
+    )
+    if (foldoutToClose !== null) {
+      this.props.dispatcher.closeFoldout(foldoutToClose)
+    }
   }
 
   private onDocumentFocus = (event: FocusEvent) => {
@@ -1269,16 +1408,8 @@ export class App extends React.Component<IAppProps, IAppState> {
   }
 
   private getWindowTitle(state: IAppState = this.state): string {
-    const repository = state.selectedState?.repository
-    if (repository) {
-      const repositoryTitle =
-        repository instanceof Repository
-          ? repository.alias ?? repository.name
-          : repository.name
-      return `${repositoryTitle} - Desktop Plus`
-    }
-
-    return 'Desktop Plus'
+    // `selectedState` is the active pane's selection.
+    return windowTitleFor(state.selectedState?.repository)
   }
 
   private updateWindowTitle() {
@@ -1293,6 +1424,30 @@ export class App extends React.Component<IAppProps, IAppState> {
 
   private updateSelectedRepository() {
     setWindowSelectedRepository(this.getSelectedRepositoryPath())
+  }
+
+  /**
+   * Tells the main process which repositories this window has in its tabs and
+   * the focused repository's name, when that changed since the last time. Runs
+   * on every update, so it builds the summary (a few tabs) and compares by
+   * value before it sends anything.
+   */
+  private updateWorkspaceSummary() {
+    const summary = buildWindowWorkspaceSummary(
+      this.state.workspace,
+      this.state.repositories,
+      this.state.selectedState?.repository ?? null
+    )
+
+    if (
+      this.lastSentWorkspaceSummary !== null &&
+      isSameWindowWorkspaceSummary(this.lastSentWorkspaceSummary, summary)
+    ) {
+      return
+    }
+
+    this.lastSentWorkspaceSummary = summary
+    setWindowWorkspaceSummary(summary)
   }
 
   /**
@@ -1743,7 +1898,9 @@ export class App extends React.Component<IAppProps, IAppState> {
             dialog.addEventListener(
               'close',
               () => {
-                const btn = document.querySelector(
+                // With 2+ panes every pane has a `#repository-sidebar`: the
+                // active pane's (the selection's) is the one that committed.
+                const btn = queryInActivePane(
                   '#repository-sidebar button.commit-button'
                 )
 
@@ -1769,9 +1926,6 @@ export class App extends React.Component<IAppProps, IAppState> {
       'Could not securely connect to the server, because its certificate is not trusted. Attackers might be trying to steal your information.\n\nTo connect unsafely, which may put your data at risk, you can “Always trust” the certificate and try again.'
     )
   }
-
-  private onUpdateAvailableDismissed = () =>
-    this.props.dispatcher.setUpdateBannerVisibility(false)
 
   private allPopupContent(): JSX.Element | null {
     const { allPopups } = this.state
@@ -2055,7 +2209,6 @@ export class App extends React.Component<IAppProps, IAppState> {
             }
             repositoryIndicatorsEnabled={this.state.repositoryIndicatorsEnabled}
             hideWindowOnQuit={this.state.hideWindowOnQuit}
-            autoInstallUpdates={getAutoInstallUpdates()}
             onEditGlobalGitConfig={this.editGlobalGitConfig}
             underlineLinks={this.state.underlineLinks}
             showDiffCheckMarks={this.state.showDiffCheckMarks}
@@ -2296,11 +2449,8 @@ export class App extends React.Component<IAppProps, IAppState> {
             applicationName={getName()}
             applicationVersion={version}
             applicationArchitecture={process.arch}
-            onCheckForNonStaggeredUpdates={this.onCheckForNonStaggeredUpdates}
             onShowAcknowledgements={this.showAcknowledgements}
             onShowTermsAndConditions={this.showTermsAndConditions}
-            updateState={this.state.updateState}
-            onQuitAndInstall={this.onQuitAndInstall}
           />
         )
       case PopupType.PublishRepository:
@@ -2444,16 +2594,6 @@ export class App extends React.Component<IAppProps, IAppState> {
             onDismissed={onPopupDismissedFn}
             onUpdate={this.onUpdateExistingUpstreamRemote}
             onIgnore={this.onIgnoreExistingUpstreamRemote}
-          />
-        )
-      case PopupType.ReleaseNotes:
-        return (
-          <ReleaseNotes
-            key="release-notes"
-            emoji={this.state.emoji}
-            newReleases={popup.newReleases}
-            onDismissed={onPopupDismissedFn}
-            underlineLinks={this.state.underlineLinks}
           />
         )
       case PopupType.DeletePullRequest:
@@ -2817,16 +2957,12 @@ export class App extends React.Component<IAppProps, IAppState> {
           />
         )
       case PopupType.MultiCommitOperation: {
-        const { selectedState, emoji } = this.state
+        const { emoji } = this.state
 
-        if (
-          selectedState === null ||
-          selectedState.type !== SelectionType.Repository
-        ) {
-          return null
-        }
-
-        const { changesState, multiCommitOperationState } = selectedState.state
+        // The popup's repository, not the focused one: with 2+ panes focus
+        // can move to another pane while the operation runs.
+        const { changesState, multiCommitOperationState } =
+          this.props.repositoryStateManager.get(popup.repository)
         const { workingDirectory, conflictState } = changesState
         if (multiCommitOperationState === null) {
           log.warn(
@@ -3056,18 +3192,11 @@ export class App extends React.Component<IAppProps, IAppState> {
         )
       }
       case PopupType.UnreachableCommits: {
-        const { selectedState, emoji } = this.state
-        if (
-          selectedState == null ||
-          selectedState.type !== SelectionType.Repository
-        ) {
-          return null
-        }
-
+        const { emoji } = this.state
         const {
           commitLookup,
           commitSelection: { shas, shasInDiff },
-        } = selectedState.state
+        } = this.props.repositoryStateManager.get(popup.repository)
 
         return (
           <UnreachableCommitsDialog
@@ -3087,7 +3216,7 @@ export class App extends React.Component<IAppProps, IAppState> {
         // Intentionally chose to get the current pull request state  on
         // rerender because state variables such as file selection change
         // via the dispatcher.
-        const pullRequestState = this.getPullRequestState()
+        const pullRequestState = this.getPullRequestState(popup.repository)
         if (pullRequestState === null) {
           // This shouldn't happen..
           sendNonFatalException(
@@ -3136,7 +3265,9 @@ export class App extends React.Component<IAppProps, IAppState> {
             currentBranchHasPullRequest={currentBranchHasPullRequest}
             branchSortOrder={this.state.branchSortOrder}
             onDismissed={onPopupDismissedFn}
-            onOpenInExternalEditor={this.onOpenInExternalEditor}
+            onOpenInExternalEditor={
+              this.getPaneRepositoryActions(repository).onOpenInExternalEditor
+            }
           />
         )
       }
@@ -3148,15 +3279,6 @@ export class App extends React.Component<IAppProps, IAppState> {
             onDismissed={onPopupDismissedFn}
             onShowPopup={this.showPopup}
             onRetryAction={this.onRetryAction}
-          />
-        )
-      }
-      case PopupType.InstallingUpdate: {
-        return (
-          <InstallingUpdate
-            key="installing-update"
-            dispatcher={this.props.dispatcher}
-            onDismissed={onPopupDismissedFn}
           />
         )
       }
@@ -3222,15 +3344,6 @@ export class App extends React.Component<IAppProps, IAppState> {
           />
         )
       }
-      case PopupType.TestAbout:
-        return (
-          <AboutTestDialog
-            key="about"
-            onDismissed={onPopupDismissedFn}
-            onShowAcknowledgements={this.showAcknowledgements}
-            onShowTermsAndConditions={this.showTermsAndConditions}
-          />
-        )
       case PopupType.TestCLIAction:
         return (
           <TestCLIActionDialog
@@ -3261,6 +3374,7 @@ export class App extends React.Component<IAppProps, IAppState> {
           <PushProtectionErrorDialog
             key="push-protection-error"
             secrets={popup.secrets}
+            repository={popup.repository}
             onDelegatedBypassLinkClick={this.onSecretDelegatedBypassLinkClick}
             onRemediationInstructionsLinkClick={
               this.onSecretRemediationInstructionsLinkClick
@@ -3397,10 +3511,9 @@ export class App extends React.Component<IAppProps, IAppState> {
         )
       }
       case PopupType.AddWorktree: {
-        const allBranches =
-          this.state.selectedState?.type === SelectionType.Repository
-            ? this.state.selectedState.state.branchesState.allBranches
-            : []
+        const { allBranches } = this.props.repositoryStateManager.get(
+          popup.repository
+        ).branchesState
         return (
           <AddWorktreeDialog
             key="add-worktree"
@@ -3569,19 +3682,15 @@ export class App extends React.Component<IAppProps, IAppState> {
     this.props.dispatcher.setConfirmCommitFilteredChanges(value)
   }
 
-  private getPullRequestState() {
-    const { selectedState } = this.state
-    if (
-      selectedState == null ||
-      selectedState.type !== SelectionType.Repository
-    ) {
-      return null
-    }
-
-    return selectedState.state.pullRequestState
+  /** The pull request state of the popup's repository, not the focused one's. */
+  private getPullRequestState(repository: Repository) {
+    return this.props.repositoryStateManager.get(repository).pullRequestState
   }
 
-  private openBypassPushProtection = (secret: ISecretScanResult) => {
+  private openBypassPushProtection = (
+    repository: Repository | null,
+    secret: ISecretScanResult
+  ) => {
     return new Promise<IAPICreatePushProtectionBypassResponse | null>(
       resolve => {
         this.props.dispatcher.showPopup({
@@ -3591,7 +3700,7 @@ export class App extends React.Component<IAppProps, IAppState> {
             secret: ISecretScanResult,
             reason: BypassReasonType
           ) => {
-            this.bypassPushProtection(secret, reason)
+            this.bypassPushProtection(repository, secret, reason)
               .then(response => {
                 this.recordSecretBypassStats(reason)
                 resolve(response)
@@ -3636,10 +3745,12 @@ export class App extends React.Component<IAppProps, IAppState> {
   }
 
   private bypassPushProtection = (
+    repository: Repository | null,
     secret: ISecretScanResult,
     reason: BypassReasonType
   ): Promise<IAPICreatePushProtectionBypassResponse | null> => {
     return this.props.dispatcher.createPushProtectionBypass(
+      repository,
       reason,
       secret.id,
       secret.bypassURL
@@ -3721,9 +3832,6 @@ export class App extends React.Component<IAppProps, IAppState> {
     this.props.dispatcher.openShell(path, true)
   }
 
-  private onCheckForNonStaggeredUpdates = () =>
-    this.checkForUpdates(false, true)
-
   private onSaveCopilotBYOKProvider = (
     provider: IBYOKProvider,
     secret: string | null | undefined
@@ -3746,8 +3854,6 @@ export class App extends React.Component<IAppProps, IAppState> {
   private showTermsAndConditions = () => {
     this.props.dispatcher.showPopup({ type: PopupType.TermsAndConditions })
   }
-
-  private onQuitAndInstall = () => updateStore.quitAndInstallUpdate()
 
   private renderPopups() {
     const popupContent = this.allPopupContent()
@@ -3862,6 +3968,7 @@ export class App extends React.Component<IAppProps, IAppState> {
         onFilterTextChanged={this.onRepositoryFilterTextChanged}
         selectedRepository={selectedRepository}
         onSelectionChanged={this.onSelectionChanged}
+        onOpenInSplit={this.canOpenInSplit ? this.onOpenInSplit : undefined}
         repositories={repositories}
         recentRepositories={this.state.recentRepositories}
         snoozedRepositories={this.state.snoozedRepositories}
@@ -4048,18 +4155,6 @@ export class App extends React.Component<IAppProps, IAppState> {
       selectedEditor,
       customEditor
     )
-  }
-
-  private onOpenInExternalEditor = (path: string) => {
-    const repository = this.state.selectedState?.repository
-    if (repository === undefined) {
-      return
-    }
-
-    const fullPath = Path.join(repository.path, path)
-    const nonCloningRepository =
-      repository instanceof CloningRepository ? null : repository
-    this.props.dispatcher.openInExternalEditor(nonCloningRepository, fullPath)
   }
 
   private showRepository = (
@@ -4544,11 +4639,6 @@ export class App extends React.Component<IAppProps, IAppState> {
         this.props.dispatcher,
         this.onBannerDismissed
       )
-    } else if (
-      this.state.isUpdateAvailableBannerVisible ||
-      this.state.isUpdateShowcaseVisible
-    ) {
-      banner = this.renderUpdateBanner()
     }
     return (
       <div role="alert" aria-atomic="false">
@@ -4566,24 +4656,6 @@ export class App extends React.Component<IAppProps, IAppState> {
     )
   }
 
-  private renderUpdateBanner() {
-    return (
-      <UpdateAvailable
-        dispatcher={this.props.dispatcher}
-        newReleases={updateStore.state.newReleases}
-        isX64ToARM64ImmediateAutoUpdate={
-          updateStore.state.isX64ToARM64ImmediateAutoUpdate
-        }
-        prioritizeUpdate={updateStore.state.prioritizeUpdate}
-        prioritizeUpdateInfoUrl={updateStore.state.prioritizeUpdateInfoUrl}
-        onDismissed={this.onUpdateAvailableDismissed}
-        isUpdateShowcaseVisible={this.state.isUpdateShowcaseVisible}
-        emoji={this.state.emoji}
-        key={'update-available'}
-      />
-    )
-  }
-
   private onBannerDismissed = () => {
     this.props.dispatcher.clearBanner()
   }
@@ -4598,6 +4670,18 @@ export class App extends React.Component<IAppProps, IAppState> {
 
     const width = clamp(this.state.sidebarWidth)
 
+    // With two or more panes the worktree, branch and push/pull buttons live
+    // in the active pane's header (Decision 5: one instance only).
+    if (isMultiPane(this.state.workspace)) {
+      return (
+        <Toolbar id="desktop-app-toolbar">
+          <div className="sidebar-section" style={{ width }}>
+            {this.renderRepositoryToolbarButton()}
+          </div>
+        </Toolbar>
+      )
+    }
+
     return (
       <Toolbar id="desktop-app-toolbar">
         <div className="sidebar-section" style={{ width }}>
@@ -4608,6 +4692,12 @@ export class App extends React.Component<IAppProps, IAppState> {
         {this.renderPushPullToolbarButton()}
       </Toolbar>
     )
+  }
+
+  private rememberRenderedWorkspace() {
+    this.lastRenderedWorkspace = this.state.isWorkspaceRestored
+      ? this.state.workspace
+      : null
   }
 
   private renderRepository() {
@@ -4629,18 +4719,412 @@ export class App extends React.Component<IAppProps, IAppState> {
       )
     }
 
+    const { workspace } = this.state
+
+    // Two panes imply two tabs, so the pane area is always inside Workspace,
+    // which measures the width it lays the panes out in. The strip also shows
+    // one tab while other windows are open: the layout is then the one of two
+    // tabs in one pane.
+    const { windowCount } = this.state
+    return shouldShowTabStrip(workspace, windowCount) ||
+      isMultiPane(workspace) ? (
+      <Workspace
+        tabs={this.getWorkspaceTabViews()}
+        showTabStrip={shouldShowTabStrip(workspace, windowCount)}
+        canSplit={workspace.panes.length < MaxPanes}
+        paneCount={workspace.panes.length}
+        paneWidths={workspace.paneWidths}
+        initialEnteringTabs={
+          this.lastRenderedWorkspace === null
+            ? undefined
+            : workspace.tabs
+                .filter(
+                  tab =>
+                    !this.lastRenderedWorkspace?.tabs.some(
+                      previous => previous.id === tab.id
+                    )
+                )
+                .map(tab => tab.id)
+        }
+        isWorkspaceRestored={this.state.isWorkspaceRestored}
+        dispatcher={this.props.dispatcher}
+        onTabContextMenu={this.onTabContextMenu}
+        onCloseTab={this.onCloseTab}
+        onTabDraggedOut={this.onTabDraggedOut}
+      >
+        {this.renderWorkspaceBody}
+      </Workspace>
+    ) : (
+      this.renderSelection(this.state.selectedState, true, null)
+    )
+  }
+
+  /** The panes at the width Workspace measured, or the one repository view. */
+  private renderWorkspaceBody = (
+    containerWidth: number | null,
+    onResizing: (resizing: boolean) => void
+  ) =>
+    isMultiPane(this.state.workspace) ? (
+      <PaneArea
+        workspace={this.state.workspace}
+        containerWidth={containerWidth}
+        paneTitle={this.getPaneTitle}
+        onResizing={onResizing}
+        initialEnteringPanes={
+          this.lastRenderedWorkspace === null
+            ? undefined
+            : this.state.workspace.panes
+                .filter(
+                  pane =>
+                    !this.lastRenderedWorkspace?.panes.some(
+                      previous => previous.id === pane.id
+                    )
+                )
+                .map(pane => pane.id)
+        }
+        isWorkspaceRestored={this.state.isWorkspaceRestored}
+        renderPane={this.renderPane}
+        onResize={this.onResizePanes}
+        onActivePaneHidden={this.onActivePaneHidden}
+        onDividerContextMenu={this.onDividerContextMenu}
+      />
+    ) : (
+      this.renderSelection(this.state.selectedState, true, null)
+    )
+
+  private getWorkspaceTabViews() {
+    const state = this.state
+    return this.buildWorkspaceTabViews(
+      state.workspace,
+      state.repositories,
+      state.localRepositoryStateLookup,
+      state.workspaceLiveModes
+    )
+  }
+
+  private renderPane = (
+    pane: IWorkspacePane,
+    widthPx: number,
+    isActive: boolean,
+    visibleCount: number,
+    isEntering: boolean
+  ) => {
+    const { workspace, localRepositoryStateLookup } = this.state
+    const views = this.getWorkspaceTabViews()
+    const view = views.find(v => v.tabId === pane.tabId)
+    const selection = this.state.workspacePaneSelections.get(pane.id) ?? null
+    const title = view?.title ?? selection?.repository.name ?? ''
+    const paneIndex = workspace.panes.indexOf(pane) + 1
+    const hiddenPanes =
+      paneIndex === visibleCount
+        ? workspace.panes.slice(visibleCount).map(hidden => ({
+            id: hidden.id,
+            title: views.find(tab => tab.tabId === hidden.tabId)?.title ?? '',
+          }))
+        : []
+    const local =
+      view === undefined
+        ? undefined
+        : localRepositoryStateLookup.get(view.repositoryId)
+
+    const controls = isActive ? (
+      <>
+        {this.renderWorktreeToolbarButton()}
+        {this.renderBranchToolbarButton()}
+        {this.renderPushPullToolbarButton()}
+      </>
+    ) : null
+
+    return (
+      <Pane
+        key={pane.id}
+        paneId={pane.id}
+        repositoryName={view?.name ?? selection?.repository.name ?? ''}
+        title={title}
+        paneIndex={paneIndex}
+        paneCount={workspace.panes.length}
+        isEntering={isEntering}
+        isActive={isActive}
+        widthPx={widthPx}
+        onFocus={this.onPaneFocus}
+        header={
+          <PaneHeader
+            paneId={pane.id}
+            title={title}
+            repository={view?.repository}
+            hiddenPanes={hiddenPanes}
+            branchName={local?.branchName ?? null}
+            ahead={view?.ahead ?? 0}
+            behind={view?.behind ?? 0}
+            liveMode={view?.liveMode ?? null}
+            isActive={isActive}
+            canClose={workspace.panes.length > 1}
+            controls={controls}
+            onFocus={this.onPaneFocus}
+            onClose={this.onPaneClose}
+            changedFiles={view?.changedFiles ?? 0}
+            isMissing={view?.isMissing ?? false}
+            isCloning={view?.isCloning ?? false}
+            isCompact={widthPx < PaneHeaderCompactWidthPx}
+          />
+        }
+      >
+        {this.renderSelection(selection, isActive, widthPx)}
+      </Pane>
+    )
+  }
+
+  private getPaneTitle = (pane: IWorkspacePane) =>
+    this.getWorkspaceTabViews().find(view => view.tabId === pane.tabId)
+      ?.title ?? ''
+
+  private onPaneFocus = (paneId: PaneId) => {
+    if (this.state.workspace.activePaneId !== paneId) {
+      this.props.dispatcher.focusPane(paneId)
+    }
+  }
+
+  private onPaneClose = (paneId: PaneId) => {
+    this.props.dispatcher.closePane(paneId)
+  }
+
+  private onResizePanes = (fractions: ReadonlyArray<number>) => {
+    this.props.dispatcher.resizePanes(fractions)
+  }
+
+  private onActivePaneHidden = (rightmostVisiblePaneId: PaneId) => {
+    this.props.dispatcher.focusPane(rightmostVisiblePaneId)
+  }
+
+  /** The divider's menu (DESIGN 4.6, 10.4 item 13). */
+  private onDividerContextMenu = (
+    index: number,
+    widthsPx: ReadonlyArray<number>
+  ) => {
+    // Each item writes the store once, as a keyboard step does: new pixel
+    // widths for the visible panes, then fractions for every pane.
+    const resize = (kind: DividerMenuResize) => () => {
+      const { paneWidths } = this.state.workspace
+      this.props.dispatcher.resizePanes(
+        pixelsToFractions(
+          resizeForDividerMenu(widthsPx, index, kind),
+          paneWidths
+        )
+      )
+    }
+
+    showContextualMenu(
+      buildDividerContextMenu(widthsPx, index, {
+        makeEqual: resize('equal'),
+        leftTwoThirds: resize('left-two-thirds'),
+        rightTwoThirds: resize('right-two-thirds'),
+        widenLeft: resize('widen-left'),
+        widenRight: resize('widen-right'),
+      })
+    )
+  }
+
+  /**
+   * The close button of a tab. The only tab (the strip shows it while other
+   * windows are open) closes the window, like File > Close Tab with one tab; the
+   * store never closes the only tab.
+   */
+  private onCloseTab = (tabId: TabId) => {
+    if (this.state.workspace.tabs.length < 2) {
+      closeWindow()
+      return
+    }
+
+    this.props.dispatcher.closeTab(tabId)
+  }
+
+  /**
+   * The other windows a tab can move to, as menu items. When the main process
+   * cannot say, the menu still opens, without a window to move to.
+   */
+  private async getTabMoveTargets() {
+    try {
+      return moveTargetLabels(await getMoveTabTargets())
+    } catch (e) {
+      log.error('Could not list the windows a tab can move to', e)
+      return []
+    }
+  }
+
+  /**
+   * A tab's menu (DESIGN 9.5): open in a new window, move to another window,
+   * move within the strip, close. It asks the main process for the other
+   * windows first, so a second right-click meanwhile (or while the menu is
+   * open) does not open another menu.
+   */
+  private onTabContextMenu = async (tabId: TabId) => {
+    if (this.isTabMenuOpen) {
+      return
+    }
+
+    this.isTabMenuOpen = true
+    try {
+      const targets = await this.getTabMoveTargets()
+
+      // Read after the wait: the tab may have closed or moved meanwhile.
+      const { workspace, repositories } = this.state
+      const view = this.getWorkspaceTabViews().find(v => v.tabId === tabId)
+      // Positions in the store's strip, which reorderTab works in.
+      const index = workspace.tabs.findIndex(tab => tab.id === tabId)
+      if (view === undefined || index === -1) {
+        return
+      }
+
+      const { dispatcher } = this.props
+      const repository = repositories.find(r => r.id === view.repositoryId)
+
+      await showContextualMenu(
+        buildTabContextMenu(view, index, workspace.tabs.length, targets, {
+          openInNewWindow: () =>
+            this.openRepositoryInNewWindow(repository ?? null),
+          moveToNewWindow: () =>
+            this.moveTab(tabId, { kind: 'new-window', at: null }),
+          moveToWindow: windowId =>
+            this.moveTab(tabId, { kind: 'window', windowId }),
+          moveLeft: () => this.reorderTabFromMenu(tabId, index - 1),
+          moveRight: () => this.reorderTabFromMenu(tabId, index + 1),
+          // The strip's close button closes the window when this is the only
+          // tab; the menu item is disabled then.
+          close: () => dispatcher.closeTab(tabId),
+        })
+      )
+    } catch (e) {
+      log.error('Could not show the menu of a tab', e)
+    } finally {
+      this.isTabMenuOpen = false
+    }
+  }
+
+  private reorderTabFromMenu(tabId: TabId, index: number) {
+    this.props.dispatcher
+      .reorderTab(tabId, index)
+      .then(() => {
+        requestAnimationFrame(() => {
+          document.getElementById('workspace-tab-' + tabId)?.focus()
+        })
+      })
+      .catch(e => log.error('Could not reorder the tab', e))
+  }
+
+  /**
+   * Moves the tab to another window or to a new one. The tab leaves this window
+   * only once the other window has taken it; when it did not, the error says so
+   * and the tab stays. A tab whose move is still running is not moved again:
+   * the store would answer that second move with 'failed', and the error would
+   * be shown for a move that may well succeed.
+   *
+   * Menu actions do not wait for the promise nor handle its rejection, so
+   * nothing throws out of here.
+   */
+  private async moveTab(tabId: TabId, target: MoveTabTarget) {
+    if (this.movingTabIds.has(tabId)) {
+      return
+    }
+
+    let result: MoveTabResult = 'failed'
+    this.movingTabIds.add(tabId)
+    try {
+      result = await this.props.dispatcher.moveTabToWindow(tabId, target)
+    } catch (e) {
+      log.error('Could not move a tab to another window', e)
+    } finally {
+      this.movingTabIds.delete(tabId)
+    }
+
+    const message = moveTabFailureMessage(result)
+    if (message === null) {
+      return
+    }
+
+    try {
+      await this.props.dispatcher.postError(new Error(message))
+    } catch (e) {
+      log.error('Could not show why a tab did not move', e)
+    }
+  }
+
+  /**
+   * A tab of this window's strip was released with no drop on the strip or the
+   * split zone: the main process says where, from the cursor. Over another
+   * window it moves there; over empty space it moves to a new window at that
+   * point, unless it is this window's only tab; inside this window nothing
+   * happens (a drop that did not reorder or split, or a cancelled drag).
+   *
+   * The strip's callback does not wait for the promise nor handle its
+   * rejection, so nothing throws out of here. A drop that cannot be resolved is
+   * logged: the user did not ask for a dialog, and the tab stays. The tabs are
+   * read after the wait: one may have closed meanwhile.
+   */
+  private onTabDraggedOut = async (tabId: TabId) => {
+    try {
+      const drop = await resolveTabDrop()
+      const { tabs } = this.state.workspace
+      const view = this.getWorkspaceTabViews().find(tab => tab.tabId === tabId)
+      if (view === undefined || !canMoveTab(view)) {
+        return
+      }
+
+      const target = moveTargetForDrop(drop, tabs.length)
+      if (target !== null) {
+        await this.moveTab(tabId, target)
+      }
+    } catch (e) {
+      log.error('Could not move a tab dragged out of the strip', e)
+    }
+  }
+
+  /** The callbacks of a pane's view, bound to the pane's own repository. */
+  private getPaneRepositoryActions(repository: Repository) {
+    let actions = this.paneRepositoryActions.get(repository)
+    if (actions === undefined) {
+      actions = bindPaneRepositoryActions(repository, this.props.dispatcher)
+      this.paneRepositoryActions.set(repository, actions)
+    }
+    return actions
+  }
+
+  /**
+   * What a pane shows: the repository view, or the cloning or missing view.
+   * `isActivePane` scopes the window-wide props to the focused pane;
+   * `paneWidthPx` is `null` with one pane (no pane area), which renders
+   * exactly as upstream.
+   */
+  private renderSelection(
+    selectedState: PossibleSelections | null,
+    isActivePane: boolean,
+    paneWidthPx: number | null
+  ) {
     const state = this.state
 
-    const selectedState = state.selectedState
     if (!selectedState) {
-      return <NoRepositorySelected />
+      // A pane whose selection is not loaded yet shows its empty body.
+      return paneWidthPx === null ? <NoRepositorySelected /> : null
     }
 
     if (selectedState.type === SelectionType.Repository) {
+      const paneProps = paneRepositoryViewProps(
+        selectedState.repository,
+        isActivePane,
+        paneWidthPx,
+        {
+          focusCommitMessage: state.focusCommitMessage,
+          currentTutorialStep: state.currentOnboardingTutorialStep,
+          sidebarWidth: state.sidebarWidth,
+        }
+      )
+      const paneActions = this.getPaneRepositoryActions(
+        selectedState.repository
+      )
+
       return (
         <RepositoryView
           commitIdentityMode={this.state.commitIdentitySettings.mode}
-          ref={this.repositoryViewRef}
+          ref={isActivePane ? this.repositoryViewRef : undefined}
           // When switching repositories we want to remount the RepositoryView
           // component to reset the scroll positions.
           key={selectedState.repository.hash}
@@ -4648,14 +5132,14 @@ export class App extends React.Component<IAppProps, IAppState> {
           state={selectedState.state}
           dispatcher={this.props.dispatcher}
           emoji={state.emoji}
-          sidebarWidth={state.sidebarWidth}
+          sidebarWidth={paneProps.sidebarWidth}
           commitSummaryWidth={state.commitSummaryWidth}
           commitGraphBranchListWidth={state.commitGraphBranchListWidth}
           stashedFilesWidth={state.stashedFilesWidth}
           issuesStore={this.props.issuesStore}
           gitHubUserStore={this.props.gitHubUserStore}
           branchSortOrder={state.branchSortOrder}
-          onViewCommitOnGitHub={this.onViewCommitOnGitHub}
+          onViewCommitOnGitHub={paneActions.onViewCommitOnGitHub}
           imageDiffType={state.imageDiffType}
           hideWhitespaceInChangesDiff={state.hideWhitespaceInChangesDiff}
           hideWhitespaceInHistoryDiff={state.hideWhitespaceInHistoryDiff}
@@ -4668,7 +5152,7 @@ export class App extends React.Component<IAppProps, IAppState> {
           fileTreeView={state.fileTreeView}
           historyFileTreeView={state.historyFileTreeView}
           showViewModeSwitches={state.showViewModeSwitches}
-          focusCommitMessage={state.focusCommitMessage}
+          focusCommitMessage={paneProps.focusCommitMessage}
           askForConfirmationOnDiscardChanges={
             state.askForConfirmationOnDiscardChanges
           }
@@ -4691,9 +5175,9 @@ export class App extends React.Component<IAppProps, IAppState> {
             selectedState.repository
           )}
           resolvedExternalEditor={state.resolvedExternalEditor}
-          onOpenInExternalEditor={this.onOpenInExternalEditor}
+          onOpenInExternalEditor={paneActions.onOpenInExternalEditor}
           appMenu={state.appMenuState[0]}
-          currentTutorialStep={state.currentOnboardingTutorialStep}
+          currentTutorialStep={paneProps.currentTutorialStep}
           onExitTutorial={this.onExitTutorial}
           isShowingModal={this.isShowingModal}
           isShowingFoldout={this.state.currentFoldout !== null}
@@ -4809,28 +5293,30 @@ export class App extends React.Component<IAppProps, IAppState> {
     this.props.dispatcher.closeFoldout(FoldoutType.Repository)
   }
 
-  private onViewCommitOnGitHub = async (SHA: string, filePath?: string) => {
-    const repository = this.getRepository()
-
-    if (
-      !repository ||
-      repository instanceof CloningRepository ||
-      !repository.gitHubRepository
-    ) {
-      return
-    }
-
-    const commitURL = createCommitURL(
-      repository.gitHubRepository,
-      SHA,
-      filePath
+  /** Cmd+click on a repository-list row. */
+  private onOpenInSplit = (repository: Repository | CloningRepository) => {
+    // Checked again now: the window may have been resized since the render
+    // that offered the split; then it is a plain select.
+    const { dispatcher } = this.props
+    openRowInSplit(
+      repository,
+      this.state.workspace.panes.length,
+      window.innerWidth,
+      {
+        openInSplit: r => dispatcher.openRepositoryInSplit(r),
+        select: r => dispatcher.selectRepository(r, true),
+      }
     )
+    dispatcher.closeFoldout(FoldoutType.Repository)
+  }
 
-    if (commitURL === null) {
-      return
-    }
-
-    this.props.dispatcher.openInBrowser(commitURL)
+  /**
+   * Whether a split may open now: under three panes, and room in the window
+   * for the new pane (the split rule, DESIGN 4.7). The window's width stands in
+   * for the pane area's, which spans it.
+   */
+  private get canOpenInSplit() {
+    return canSplitNow(this.state.workspace.panes.length, window.innerWidth)
   }
 
   private onBranchDeleted = (repository: Repository) => {

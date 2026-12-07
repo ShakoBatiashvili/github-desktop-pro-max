@@ -4,10 +4,14 @@ import * as fsAdmin from 'fs-admin'
 import { mkdir, readlink, symlink, unlink } from 'fs/promises'
 
 /** The path for the installed command line tool. */
-export const InstalledCLIPath = '/usr/local/bin/desktop-plus-cli'
+export const InstalledCLIPath = '/usr/local/bin/github-desktop-pro-max-cli'
 
 /** The path to the packaged CLI. */
-const PackagedPath = Path.resolve(__dirname, 'static', 'desktop-plus-cli.sh')
+const PackagedPath = Path.resolve(
+  __dirname,
+  'static',
+  'github-desktop-pro-max-cli.sh'
+)
 
 /** Install the command line tool on macOS. */
 export async function installCLI(): Promise<void> {
@@ -42,7 +46,7 @@ function removeExistingSymlink(asAdmin: boolean) {
       if (error !== null) {
         reject(
           new Error(
-            `Failed to remove file at ${InstalledCLIPath}. Authorization of Desktop Plus Helper is required.`
+            `Failed to remove file at ${InstalledCLIPath}. Authorization of GitHub Desktop Pro Max Helper is required.`
           )
         )
         return

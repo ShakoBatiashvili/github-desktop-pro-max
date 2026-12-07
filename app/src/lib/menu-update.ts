@@ -14,6 +14,11 @@ import { findContributionTargetDefaultBranch } from './branch'
 import { hasDefaultRemoteUrl } from './repository-remote-url'
 import { isAssistedCommitRepositoryLocked } from '../models/assisted-commit-run'
 import { isRepositoryAffectedByAssistedCommit } from './git/repository-operation'
+import { IWorkspaceState } from './workspace/workspace-state'
+import {
+  getWorkspaceMenuState,
+  isSelectionMovable,
+} from './workspace/workspace-menu-state'
 
 export interface IMenuItemState {
   readonly enabled?: boolean
@@ -149,6 +154,11 @@ const allMenuIds: ReadonlyArray<MenuIDs> = [
   'toggle-stashed-changes',
   'create-worktree',
   'show-worktrees-list',
+  'close-tab',
+  'split-tab-right',
+  'show-next-tab',
+  'show-previous-tab',
+  'move-tab-to-new-window',
 ]
 
 function getAllMenusDisabledBuilder(): MenuStateBuilder {
@@ -448,6 +458,13 @@ function getMenuState(state: IAppState): Map<MenuIDs, IMenuItemState> {
 
   return getAllMenusEnabledBuilder()
     .merge(getRepositoryMenuBuilder(state))
+    .merge(
+      getWorkspaceMenuBuilder(
+        state.workspace,
+        windowWidth(),
+        isSelectionMovable(state.selectedState)
+      )
+    )
     .merge(getAppMenuBuilder(state))
     .merge(getInWelcomeFlowBuilder(state.showWelcomeFlow))
     .merge(getNoRepositoriesBuilder(state)).state
@@ -497,6 +514,34 @@ function getNoRepositoriesBuilder(state: IAppState): MenuStateBuilder {
   }
 
   return menuStateBuilder
+}
+
+/**
+ * The width of the pane area for the split rule: the window's, since the pane
+ * area spans it (DESIGN 4.7). It is current only when the store emits, so the
+ * `split-tab-right` handler checks the rule again.
+ */
+function windowWidth(): number | null {
+  return typeof window === 'undefined' ? null : window.innerWidth
+}
+
+function getWorkspaceMenuBuilder(
+  workspace: IWorkspaceState,
+  containerWidth: number | null,
+  activeTabMovable: boolean
+): MenuStateBuilder {
+  const menuState = getWorkspaceMenuState(
+    workspace,
+    containerWidth,
+    activeTabMovable
+  )
+
+  return new MenuStateBuilder()
+    .setEnabled('close-tab', menuState.closeTab)
+    .setEnabled('split-tab-right', menuState.splitTabRight)
+    .setEnabled('show-next-tab', menuState.showNextTab)
+    .setEnabled('show-previous-tab', menuState.showPreviousTab)
+    .setEnabled('move-tab-to-new-window', menuState.moveTabToNewWindow)
 }
 
 function getAppMenuBuilder(state: IAppState): MenuStateBuilder {

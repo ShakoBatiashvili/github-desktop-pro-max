@@ -68,7 +68,7 @@ GitHub Desktop without either app affecting the other.
   **"the focused pane's repository"**, so upstream and Plus code keeps working unchanged.
 - **Sync recipe** (documented in `docs/pro-max/SYNC.md`): merge `upstream` and `plus` periodically; a failing merge is
   resolved in the hooks, not in the new files.
-- **Hard safety rule (from the review of this plan):** no `yarn start`, `build:dev`, `build:prod` or e2e run, and no `.app` on disk,
+- **Hard safety rule (from the review of this plan):** no `npm start`, `build:dev`, `build:prod` or e2e run, and no `.app` on disk,
   until Phase 1's `script/pro-max/preflight.sh` passes. After that, **every launch is isolated**: a temp `--user-data-dir`, a fake
   `HOME`/`XDG_CONFIG_HOME`, and the importer pointed at a fixture (or disabled). No test or run ever reads the real GitHub Desktop profile.
 
@@ -101,9 +101,9 @@ Each phase ends with a commit tagged `promax-pN`, a push, and its acceptance che
 
 - **T0.1** Create `pro-max/main`; add the `plus` remote; merge `plus/main` (expected fast-forward). Record base SHAs in `docs/pro-max/BASES.md`.
   *Accept*: history of both upstream and Plus is present; the tree equals Plus's tree at that commit.
-- **T0.2** `yarn install` (Node 24.22.2 per `.node-version`), TypeScript compile and lint, `yarn test:unit` (Jest, no Electron). Record the baseline (failing tests are listed, not "fixed" unless related to our work).
+- **T0.2** `npm ci` (Node 24.22.2 per `.node-version`), TypeScript compile and lint, `npm run test:unit` (Node test runner). Record baseline failures and fix regressions introduced by this work.
 - **T0.3** Push `pro-max/main` and make it the fork's default branch. (`.env*` is already git-ignored; see the first commit after this plan.)
-- Phase 0 never runs `yarn start`, `build:dev`, `build:prod` or the e2e suite (see the hard safety rule in section 3).
+- Phase 0 never runs `npm start`, `build:dev`, `build:prod` or the e2e suite (see the hard safety rule in section 3).
 
 ### Phase 1: Identity, isolation and de-Plus (ends with the first safe launch)
 
@@ -158,13 +158,13 @@ Order matters: T1.1 to T1.8 are code changes only; T1.9 is the gate; only then d
 
 - **T5.1** End-to-end tests (Plus's Playwright harness) for the Phase 2 and 3 acceptance scenarios.
 - **T5.2** Performance check with 10 repositories open: idle CPU and file-handle use within sensible bounds; a large-repo fallback test.
-- **T5.3** `yarn build:prod`; ad-hoc sign; install `/Applications/GitHub Desktop Pro Max.app`; run it beside the original; re-run `verify-coexistence.sh` against the packaged app.
+- **T5.3** `npm run build:prod`; ad-hoc sign; install `/Applications/GitHub Desktop Pro Max.app`; run it beside the original; re-run `verify-coexistence.sh` against the packaged app.
 - **T5.4** `SYNC.md`, a "How to use" section in the README, and a dry-run merge of `upstream` and `plus` to prove the recipe.
 - **T5.5** Final review (code review pass over the whole diff) and a push; open a draft PR for `pro-max/main`.
 
 ## 6. Verification strategy
 
-- Unit tests (Jest, existing `script/test.mjs`) for reducers, persistence, refresher logic.
+- Unit tests (Node test runner, via `script/test.mjs`) for reducers, persistence and refresher logic.
 - End-to-end via Plus's Playwright harness: real Electron app, real temp git repos, screenshots.
 - Scripted coexistence proof (Phase 1) re-run at the end against the packaged app, plus the preflight gate before every build.
 - Every launch is isolated (temp user-data dir, fake HOME, fixture import source); the real GitHub Desktop profile is never read by tests.
@@ -185,9 +185,11 @@ Order matters: T1.1 to T1.8 are code changes only; T1.9 is the gate; only then d
 1. **A GitHub OAuth App**, created whenever you like (about 2 minutes): GitHub > Settings > Developer settings > OAuth Apps > New.
    Homepage URL: `https://github.com/ShakoBatiashvili/github-desktop-pro-max`. Authorization callback URL:
    `x-github-desktop-pro-max-auth://oauth` (the **one** callback is used by dev and production builds, so a single app is enough).
-   Leave "Allow wildcard matching" and "Enable Device Flow" unchecked, and leave **"Expire user access tokens" unchecked** for v1:
-   upstream's default path uses long-lived tokens, and the expiring-token path is gated behind a `central.github.com` rollout flag
-   that T1.6 removes. The code can handle refresh tokens, so this can be switched on later once it can be tested against live GitHub.
+   Leave "Allow wildcard matching" and "Enable Device Flow" unchecked, and leave **"Expire user access tokens" unchecked** for v1.
+   (Correction found while writing the task list: in this snapshot `enableBetaFeatures()` returns `true` outside tests, so stock
+   upstream and Plus already request expiring tokens via the `offline_access` scope. Our build instead requests plain long-lived tokens
+   to match the unchecked setting, see Task 5 in `TASKS.md`. The refresh code stays in the tree, so this can be switched on later,
+   together with the checkbox, once it can be tested against live GitHub.)
    Then put `DESKTOP_OAUTH_CLIENT_ID` and `DESKTOP_OAUTH_CLIENT_SECRET` in `github-desktop-pro-max/.env.local`
    (`.env.example` shows the format; `.env*` is git-ignored). Without them everything else is built and tested; only live
    GitHub sign-in is unverified.

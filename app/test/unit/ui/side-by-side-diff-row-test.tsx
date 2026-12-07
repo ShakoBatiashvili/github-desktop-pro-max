@@ -12,7 +12,7 @@ import {
   DiffRowType,
   type IDiffRowData,
 } from '../../../src/ui/diff/diff-helpers'
-import { fireEvent, render, screen } from '../../helpers/ui/render'
+import { fireEvent, render, screen, waitFor } from '../../helpers/ui/render'
 
 type SideBySideDiffRowProps = React.ComponentProps<typeof SideBySideDiffRow>
 
@@ -101,7 +101,8 @@ function createSelectableGroup(
 }
 
 function renderSideBySideDiffRow(
-  options: Partial<SideBySideDiffRowProps> = {}
+  options: Partial<SideBySideDiffRowProps> = {},
+  wrap: (row: JSX.Element) => JSX.Element = row => row
 ) {
   const startedSelections = new Array<IStartedSelection>()
   const lineNumberChanges = new Array<ILineNumberChange>()
@@ -147,7 +148,7 @@ function renderSideBySideDiffRow(
     ...options,
   }
 
-  render(<SideBySideDiffRow {...props} />)
+  render(wrap(<SideBySideDiffRow {...props} />))
 
   return {
     startedSelections,
@@ -317,5 +318,46 @@ describe('SideBySideDiffRow', () => {
     assert.deepEqual(hunkExpansions, [
       { hunkIndex: 2, expansionType: DiffHunkExpansionType.Up },
     ])
+  })
+
+  it('the whitespace hint anchors to the line numbers of its own pane', async t => {
+    // Two panes show a diff with the same row, so the row's line-number id
+    // repeats; the hint of the second pane's row must anchor in that pane.
+    renderSideBySideDiffRow({ hideWhitespaceInDiff: true }, row => (
+      <div>
+        <div className="workspace-pane workspace-pane--inactive">{row}</div>
+        <div className="workspace-pane workspace-pane--active">{row}</div>
+      </div>
+    ))
+    const gutters = screen
+      .getAllByText('10')
+      .map(text => text.closest('.line-number'))
+    assert.strictEqual(gutters.length, 2)
+    assert.deepStrictEqual(
+      gutters.map(gutter => gutter?.id),
+      ['line-numbers-0-after', 'line-numbers-0-after']
+    )
+
+    // The popover measures its anchor to place itself.
+    const measured = new Array<Element>()
+    const original = Element.prototype.getBoundingClientRect
+    t.mock.method(
+      Element.prototype,
+      'getBoundingClientRect',
+      function (this: Element) {
+        measured.push(this)
+        return original.call(this)
+      }
+    )
+
+    fireEvent.mouseDown(gutters[1] as Element, { button: 0, buttons: 1 })
+
+    await waitFor(() =>
+      assert.ok(measured.some(element => gutters.includes(element)))
+    )
+    assert.deepStrictEqual(
+      gutters.map(gutter => measured.includes(gutter as Element)),
+      [false, true]
+    )
   })
 })

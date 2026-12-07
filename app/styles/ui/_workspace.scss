@@ -1,0 +1,1053 @@
+// Workspace geometry and theme tokens. Colour variables resolve on body,
+// where the application also applies its theme palette.
+:root {
+  --workspace-row-height: 36px;
+  --workspace-control-height: 28px;
+  --workspace-tab-strip-height: var(--workspace-row-height);
+  --workspace-tab-height: var(--workspace-control-height);
+  --workspace-tab-min-width: 120px;
+  --workspace-tab-max-width: 220px;
+  --workspace-tab-radius: 8px;
+  --workspace-control-radius: var(--border-radius);
+  --workspace-tab-gap: var(--workspace-space-2);
+  --workspace-tab-padding-inline: var(--workspace-space-4);
+  --workspace-tab-inner-gap: var(--workspace-space-3);
+  --workspace-glyph-size: 16px;
+  --workspace-close-size: 24px;
+  --workspace-fade-width: 16px;
+  --workspace-strip-padding-block: var(--workspace-space-2);
+  --workspace-strip-padding-inline: var(--workspace-space-5);
+  --workspace-strip-overflow-fade: 24px;
+  --workspace-pane-min-width: 480px;
+  --workspace-pane-header-height: var(--workspace-row-height);
+  --workspace-pane-accent-width: 2px;
+  --workspace-divider-line-width: 1px;
+  --workspace-divider-active-line-width: 2px;
+  --workspace-divider-hit-width: 8px;
+  --workspace-divider-grip-width: 4px;
+  --workspace-divider-grip-height: 24px;
+  --workspace-split-zone-width: 64px;
+  --workspace-badge-height: 16px;
+  --workspace-badge-min-width: 16px;
+  --workspace-badge-padding-inline: var(--workspace-space-2);
+  --workspace-dot-size: 8px;
+  --workspace-drag-preview-padding: 16px;
+  --workspace-space-1: 2px;
+  --workspace-space-2: 4px;
+  --workspace-space-3: 6px;
+  --workspace-space-4: 8px;
+  --workspace-space-5: var(--spacing);
+  --workspace-space-6: var(--spacing-double);
+  --workspace-tab-font-size: var(--font-size);
+  --workspace-tab-line-height: 16px;
+  --workspace-tab-font-weight: 400;
+  --workspace-meta-font-size: var(--font-size-sm);
+  --workspace-header-title-weight-active: var(--font-weight-semibold);
+  --workspace-header-title-weight-inactive: 400;
+  --workspace-tab-focus-layer: 1;
+  --workspace-tab-indicator-layer: 2;
+  --workspace-divider-z-index: 12;
+  --workspace-split-preview-z-index: 12;
+  --workspace-split-zone-z-index: 13;
+  --workspace-ease-out: var(--easing-ease-out-quint);
+  --workspace-duration-hover: 100ms;
+  --workspace-duration-card: 100ms;
+  --workspace-duration-crossfade: 120ms;
+  --workspace-duration-close: 120ms;
+  --workspace-duration-reorder: 160ms;
+  --workspace-duration-enter: 160ms;
+  --workspace-duration-badge: 160ms;
+  --workspace-duration-pane: 200ms;
+  --workspace-duration-zone: 120ms;
+  --workspace-duration-reduced: 100ms;
+  --workspace-divider-hover-delay: 100ms;
+  --workspace-tab-outline-width: 1px;
+  --workspace-focus-ring-width: 2px;
+  --workspace-focus-ring-offset: 1px;
+}
+
+body {
+  --workspace-chrome-background: var(--box-alt-background-color);
+  --workspace-card-background: var(--background-color);
+  --workspace-border-color: var(--box-border-color);
+  --workspace-border-strong-color: var(--box-border-contrast-color);
+  --workspace-text-color: var(--text-color);
+  --workspace-text-secondary-color: #{$gray-600};
+  --workspace-hover-overlay: #{rgba($black, 0.06)};
+  --workspace-pressed-overlay: #{rgba($black, 0.1)};
+  --workspace-accent: var(--focus-color);
+  --workspace-accent-blurred: var(--box-border-contrast-color);
+  --workspace-live-color: var(--color-new);
+  --workspace-polling-color: var(--text-secondary-color);
+  --workspace-error-color: var(--error-color);
+  --workspace-error-tint: #{rgba($red-500, 0.12)};
+  --workspace-ci-pending-color: #{$yellow-900};
+  --workspace-ci-failure-color: #{$red-600};
+  --workspace-ci-success-color: #{$green-700};
+  --workspace-badge-background: var(--tab-bar-count-background-color);
+  --workspace-badge-color: var(--tab-bar-count-color);
+  --workspace-split-zone-idle: #{rgba($blue-500, 0.06)};
+  --workspace-split-zone-over: #{rgba($blue-500, 0.12)};
+  --workspace-split-zone-refused: #{rgba($red-500, 0.08)};
+  // rgba($blue-500, 0.06) over $white.
+  --workspace-split-zone-idle-solid: #f0f6fd;
+  // rgba($blue-500, 0.12) over $white.
+  --workspace-split-zone-over-solid: #e1edfa;
+  // rgba($red-500, 0.08) over $white.
+  --workspace-split-zone-refused-solid: #fceff0;
+  --workspace-card-shadow: 0 0 0 1px var(--workspace-border-color), 0 1px 3px var(--shadow-color), inset 0 0 0 0 transparent;
+  --workspace-card-shadow-blurred: 0 0 0 1px var(--workspace-border-color), 0 0 0 0 transparent, inset 0 0 0 0 transparent;
+  --workspace-tab-shadow-flat: 0 0 0 0 transparent, 0 0 0 0 transparent, inset 0 0 0 0 transparent;
+  --workspace-drag-shadow: 0 0 0 1px var(--workspace-border-color), 0 4px 12px var(--shadow-color);
+  --workspace-chrome-bottom-line: inset 0 -1px 0 var(--workspace-border-color);
+  --workspace-pane-accent-bar: inset 0 var(--workspace-pane-accent-width) 0 var(--workspace-accent);
+  --workspace-pane-accent-bar-blurred: inset 0 var(--workspace-pane-accent-width) 0 var(--workspace-accent-blurred);
+  --workspace-pane-accent-bar-none: inset 0 var(--workspace-pane-accent-width) 0 transparent;
+  --workspace-focus-ring-color: var(--workspace-accent);
+}
+
+body.theme-dark {
+  --workspace-chrome-background: var(--box-background-color);
+  --workspace-text-secondary-color: var(--text-secondary-color);
+  --workspace-hover-overlay: #{rgba($white, 0.06)};
+  --workspace-pressed-overlay: #{rgba($white, 0.08)};
+  --workspace-accent: var(--link-button-color);
+  --workspace-error-color: #{$red-400};
+  --workspace-error-tint: #{rgba($red-400, 0.12)};
+  --workspace-ci-pending-color: #{$yellow-700};
+  --workspace-ci-failure-color: #{$red-300};
+  --workspace-ci-success-color: #{$green-400};
+  --workspace-split-zone-idle: #{rgba($blue-400, 0.08)};
+  --workspace-split-zone-over: #{rgba($blue-400, 0.16)};
+  --workspace-split-zone-refused: #{rgba($red-500, 0.12)};
+  // rgba($blue-400, 0.08) over the dark card.
+  --workspace-split-zone-idle-solid: #24313f;
+  // rgba($blue-400, 0.16) over the dark card.
+  --workspace-split-zone-over-solid: #24384f;
+  // rgba($red-500, 0.12) over the dark card.
+  --workspace-split-zone-refused-solid: #392b31;
+  --workspace-card-shadow: 0 0 0 1px var(--workspace-border-color), 0 1px 3px var(--shadow-color), inset 0 1px 0 #{rgba($white, 0.04)};
+}
+
+// Containers (DESIGN 4.1). .workspace takes the place of upstream's
+// #repository in #desktop-app-contents, a flex column.
+.workspace {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.workspace__body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+// The strip's bottom line (one pane) or the pane header's (two or more)
+// already draws the hairline above the repository view.
+.workspace #repository {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+  border-top: none;
+}
+
+.workspace-tab-strip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: var(--workspace-tab-strip-height);
+  background: var(--workspace-chrome-background);
+  box-shadow: var(--workspace-chrome-bottom-line);
+}
+.workspace-tab-strip__tabs {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  gap: var(--workspace-tab-gap);
+  padding: var(--workspace-strip-padding-block) var(--workspace-strip-padding-inline);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  scroll-padding-inline: var(--workspace-strip-overflow-fade);
+}
+.workspace-tab {
+  position: relative; // anchors the close button, the drop bar and the dashed outline
+  display: flex;
+  align-items: center;
+  gap: var(--workspace-tab-inner-gap);
+  flex: 0 1 var(--workspace-tab-max-width);
+  min-width: var(--workspace-tab-min-width);
+  height: var(--workspace-tab-height);
+  padding: 0 var(--workspace-tab-padding-inline);
+  border-radius: var(--workspace-tab-radius);
+  font-size: var(--workspace-tab-font-size);
+  font-weight: var(--workspace-tab-font-weight);
+  line-height: var(--workspace-tab-line-height);
+  color: var(--workspace-text-secondary-color);
+  cursor: default;
+  container: workspace-tab / inline-size;
+}
+
+.workspace-tab-strip[data-overflow='end'] .workspace-tab-strip__tabs {
+  mask-image: linear-gradient(to right, #000 calc(100% - var(--workspace-strip-overflow-fade)), transparent);
+}
+
+.workspace-tab-strip[data-overflow='start'] .workspace-tab-strip__tabs {
+  mask-image: linear-gradient(to left, #000 calc(100% - var(--workspace-strip-overflow-fade)), transparent);
+}
+
+.workspace-tab-strip[data-overflow='both'] .workspace-tab-strip__tabs {
+  mask-image: linear-gradient(to right, transparent, #000 var(--workspace-strip-overflow-fade), #000 calc(100% - var(--workspace-strip-overflow-fade)), transparent);
+}
+
+.workspace-tab {
+  &:hover:not(.workspace-tab--active) {
+    background-color: var(--workspace-hover-overlay);
+  }
+
+  &:active:not(.workspace-tab--active) {
+    background-color: var(--workspace-pressed-overlay);
+  }
+
+  &--active {
+    background-color: var(--workspace-card-background);
+  }
+
+  &--active,
+  &--visible,
+  &--offscreen {
+    color: var(--workspace-text-color);
+  }
+
+  &:focus-visible {
+    z-index: var(--workspace-tab-focus-layer);
+  }
+
+  &--drop-before,
+  &--drop-after {
+    z-index: var(--workspace-tab-indicator-layer);
+  }
+}
+
+.workspace-tab__glyph,
+.workspace-pane-header__glyph {
+  display: inline-flex;
+  flex: none;
+  width: var(--workspace-glyph-size);
+  height: var(--workspace-glyph-size);
+  color: var(--repository-icon-color, var(--workspace-text-secondary-color));
+}
+
+.workspace-tab__close,
+.workspace-tab-strip__overflow,
+.workspace-pane-header__close,
+.workspace-pane-header__hidden {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--workspace-control-radius);
+  background: transparent;
+  color: var(--workspace-text-secondary-color);
+
+  &:hover {
+    background: var(--workspace-hover-overlay);
+    color: var(--workspace-text-color);
+  }
+
+  &:active {
+    background: var(--workspace-pressed-overlay);
+  }
+}
+
+.workspace-tab__close {
+  position: absolute;
+  top: var(--workspace-space-1);
+  left: var(--workspace-space-2);
+  width: var(--workspace-close-size);
+  height: var(--workspace-close-size);
+  visibility: hidden;
+
+  .workspace-tab:hover:not(:active) > &,
+  &:hover,
+  &:active {
+    visibility: visible;
+  }
+}
+
+.workspace-tab:hover:not(:active) > .workspace-tab__glyph,
+.workspace-tab:has(.workspace-tab__close:active) > .workspace-tab__glyph {
+  visibility: hidden;
+}
+
+.workspace-tab-strip__overflow {
+  width: var(--workspace-control-height);
+  height: var(--workspace-control-height);
+  margin: 0 var(--workspace-space-5) 0 var(--workspace-space-2);
+}
+
+.workspace-tab__label,
+.workspace-pane-header__title,
+.workspace-pane-header__summary {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  mask-image: linear-gradient(to right, #000 calc(100% - var(--workspace-fade-width)), transparent);
+}
+
+.workspace-tab__label {
+  flex: 1 1 0;
+}
+
+.workspace-tab__hint {
+  margin-left: var(--workspace-space-3);
+  color: var(--workspace-text-secondary-color);
+  font-size: var(--workspace-meta-font-size);
+}
+
+.workspace-tab__ahead-behind,
+.workspace-pane-header__summary,
+.workspace-pane-header__summary-group {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--workspace-space-2);
+  color: var(--workspace-text-secondary-color);
+  font-size: var(--workspace-meta-font-size);
+  font-variant-numeric: tabular-nums;
+
+  > span:not(.workspace-pane-header__badge) {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--workspace-space-1);
+  }
+}
+
+.workspace-tab__badge,
+.workspace-pane-header__badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: var(--workspace-badge-height);
+  min-width: var(--workspace-badge-min-width);
+  padding: 0 var(--workspace-badge-padding-inline);
+  border-radius: var(--workspace-tab-radius);
+  background: var(--workspace-badge-background);
+  color: var(--workspace-badge-color);
+  font-size: var(--workspace-meta-font-size);
+  font-weight: var(--font-weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.workspace-tab__badge--error {
+  background: var(--workspace-error-tint);
+  color: var(--workspace-error-color);
+}
+
+.workspace-tab__badge--cloning {
+  background: transparent;
+  color: var(--workspace-text-secondary-color);
+}
+@container workspace-tab (max-width: 183px) {
+  .workspace-tab__hint--branch {
+    display: none;
+  }
+}
+@container workspace-tab (max-width: 143px) {
+  .workspace-tab__ahead-behind {
+    display: none;
+  }
+  .workspace-tab__badge--count {
+    width: var(--workspace-dot-size);
+    min-width: 0;
+    height: var(--workspace-dot-size);
+    padding: 0;
+    font-size: 0;
+    background: var(--workspace-text-secondary-color);
+  }
+}
+
+.workspace-tab--offscreen::after,
+.workspace-tab--dragging::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1px dashed var(--workspace-border-strong-color);
+  border-radius: inherit;
+  pointer-events: none;
+}
+// Three shadow slots in every state (2.5): outer ring, outer drop shadow, inset edge.
+.workspace-tab {
+  box-shadow: var(--workspace-tab-shadow-flat);
+}
+.workspace-tab--active {
+  box-shadow: var(--workspace-card-shadow);
+}
+#desktop-app-chrome.blurred .workspace-tab--active {
+  box-shadow: var(--workspace-card-shadow-blurred);
+}
+.workspace-tab--visible:not(.workspace-tab--active) {
+  box-shadow: 0 0 0 0 transparent, 0 0 0 0 transparent, inset 0 0 0 var(--workspace-tab-outline-width) var(--workspace-border-strong-color);
+}
+// Under the pointer the overlays lower the border colour's contrast (2.71 / 2.50 light hover / pressed,
+// 2.96 dark pressed: Appendix A), so the edge switches to the secondary text colour.
+.workspace-tab--visible:not(.workspace-tab--active):hover,
+.workspace-tab--visible:not(.workspace-tab--active):active {
+  box-shadow: 0 0 0 0 transparent, 0 0 0 0 transparent, inset 0 0 0 var(--workspace-tab-outline-width) var(--workspace-text-secondary-color);
+}
+.workspace-tab--offscreen:not(.workspace-tab--active):hover::after,
+.workspace-tab--offscreen:not(.workspace-tab--active):active::after {
+  border-color: var(--workspace-text-secondary-color);
+}
+
+.workspace-tab--dragging,
+#desktop-app-chrome.blurred .workspace-tab--dragging {
+  background: transparent;
+  box-shadow: var(--workspace-tab-shadow-flat);
+
+  > * {
+    visibility: hidden;
+  }
+}
+
+.workspace-tab--drop-before::before,
+.workspace-tab--drop-after::before {
+  content: '';
+  position: absolute;
+  top: var(--workspace-space-2);
+  width: 2px;
+  height: 20px;
+  border-radius: 1px;
+  background: var(--workspace-accent);
+  pointer-events: none;
+}
+
+.workspace-tab--drop-before::before {
+  left: calc(-1 * var(--workspace-tab-gap) / 2 - 1px);
+}
+
+.workspace-tab--drop-after::before {
+  right: calc(-1 * var(--workspace-tab-gap) / 2 - 1px);
+}
+
+.workspace-tab-drag-preview {
+  position: fixed;
+  top: 0;
+  left: -10000px;
+  padding: var(--workspace-drag-preview-padding);
+  pointer-events: none;
+}
+
+.workspace-tab-drag-preview__card {
+  display: flex;
+  align-items: center;
+  gap: var(--workspace-tab-inner-gap);
+  height: var(--workspace-tab-height);
+  padding: 0 var(--workspace-tab-padding-inline);
+  border-radius: var(--workspace-tab-radius);
+  background: var(--workspace-card-background);
+  box-shadow: var(--workspace-drag-shadow);
+  color: var(--workspace-text-color);
+}
+
+.workspace__split-zone,
+.workspace__split-ghost {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  background: var(--workspace-split-zone-idle);
+}
+
+.workspace__split-ghost {
+  box-shadow: inset var(--workspace-space-2) 0 0 var(--workspace-accent);
+  z-index: var(--workspace-split-preview-z-index);
+  pointer-events: none;
+}
+
+.workspace__split-zone {
+  z-index: var(--workspace-split-zone-z-index);
+  width: var(--workspace-split-zone-width);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-left: 1px dashed var(--workspace-accent);
+
+  &--over {
+    background: var(--workspace-split-zone-over);
+    backdrop-filter: blur(8px) saturate(1.4);
+    border-left: 2px solid var(--workspace-accent);
+  }
+
+  &--refused {
+    background: var(--workspace-split-zone-refused);
+    border-left-color: var(--workspace-error-color);
+  }
+}
+
+.workspace__split-zone-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--workspace-space-2);
+  width: 48px;
+  padding: var(--workspace-space-4) 0;
+  border-radius: var(--workspace-tab-radius);
+  background: var(--workspace-card-background);
+  box-shadow: var(--workspace-card-shadow);
+  color: var(--workspace-text-color);
+  font-size: var(--workspace-meta-font-size);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--workspace-tab-line-height);
+  text-align: center;
+  pointer-events: none;
+
+  .octicon {
+    color: var(--workspace-accent);
+  }
+
+  .workspace__split-zone--refused & {
+    width: 56px;
+    padding-inline: var(--workspace-space-2);
+
+    .octicon {
+      color: var(--workspace-error-color);
+    }
+  }
+}
+// Panes
+.workspace-pane-area {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.workspace-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: var(--workspace-pane-min-width);
+  // The width is inline, from computePaneLayout: flexbox must not share it
+  // out again.
+  flex: none;
+  min-height: 0;
+  overflow: hidden;
+  background-color: var(--workspace-chrome-background);
+}
+
+.workspace-pane__body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  background-color: var(--background-color);
+}
+
+// Upstream gives these a fixed 600px width, wider than a 480px pane, and
+// `margin-top: -60px`, which slides the view (it grows to fill the body) up
+// over the pane header, where it takes the header's clicks (DESIGN 4.8).
+.workspace-pane #missing-repository-view,
+.workspace-pane #cloning-repository-view {
+  width: auto;
+  max-width: 600px;
+  padding: var(--workspace-space-6);
+  margin-top: 0;
+}
+
+// Keep the pane and header ancestors free of containment and transforms:
+// the toolbar foldouts are positioned against the window.
+.workspace-pane-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: var(--workspace-pane-header-height);
+  min-width: 0;
+  padding: 0 var(--workspace-space-3) 0 var(--workspace-space-5);
+  box-shadow: var(--workspace-pane-accent-bar-none), var(--workspace-chrome-bottom-line);
+
+  &--active {
+    background: var(--workspace-card-background);
+    box-shadow: var(--workspace-pane-accent-bar), var(--workspace-chrome-bottom-line);
+  }
+
+  &--inactive:hover {
+    background: var(--workspace-hover-overlay);
+  }
+
+  &--inactive:active {
+    background: var(--workspace-pressed-overlay);
+  }
+}
+
+#desktop-app-chrome.blurred .workspace-pane-header--active {
+  box-shadow: var(--workspace-pane-accent-bar-blurred), var(--workspace-chrome-bottom-line);
+}
+
+.workspace-pane-header__glyph,
+.workspace-pane-header__title {
+  margin-left: var(--workspace-space-3);
+}
+
+.workspace-pane-header__live {
+  flex: none;
+  width: var(--workspace-dot-size);
+  height: var(--workspace-dot-size);
+  border-radius: 50%;
+
+  &[data-mode='live'] {
+    background: var(--workspace-live-color);
+  }
+
+  &[data-mode='polling'] {
+    box-shadow: inset 0 0 0 2px var(--workspace-polling-color);
+  }
+
+  &[data-mode='background'] {
+    border: 1px dashed var(--workspace-polling-color);
+  }
+}
+
+.workspace-pane-header__title {
+  flex: 0 1 auto;
+  min-width: 72px;
+  max-width: 20%;
+  color: var(--workspace-text-color);
+  font-size: var(--workspace-tab-font-size);
+  line-height: var(--workspace-tab-line-height);
+  font-weight: var(--workspace-header-title-weight-inactive);
+
+  .workspace-pane-header--active > & {
+    font-weight: var(--workspace-header-title-weight-active);
+  }
+}
+
+.workspace-pane-header__controls,
+.workspace-pane-header__summary {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0 var(--workspace-space-4);
+}
+
+.workspace-pane-header__controls {
+  gap: var(--workspace-space-2);
+}
+
+.workspace-pane-header__summary {
+  gap: var(--workspace-space-3);
+}
+
+.workspace-pane-header__summary--missing > .octicon {
+  color: var(--workspace-error-color);
+}
+
+.workspace-pane-header__close,
+.workspace-pane-header__hidden {
+  height: var(--workspace-close-size);
+}
+
+.workspace-pane-header__close {
+  width: var(--workspace-close-size);
+  margin-left: var(--workspace-space-2);
+}
+
+.workspace-pane-header__hidden {
+  padding-inline: var(--workspace-space-4);
+  border-radius: 12px;
+  background: var(--workspace-badge-background);
+  color: var(--workspace-badge-color);
+  font-size: var(--workspace-meta-font-size);
+  font-weight: var(--font-weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.workspace-tab:focus-visible,
+.workspace-tab-strip__overflow:focus-visible,
+.workspace-pane-header__close:focus-visible,
+.workspace-pane-header__hidden:focus-visible {
+  outline: var(--workspace-focus-ring-width) solid var(--workspace-focus-ring-color);
+  outline-offset: var(--workspace-focus-ring-offset);
+}
+.workspace-pane-header__controls {
+  --toolbar-background-color: var(--workspace-card-background); // the PR badge's fill
+  --toolbar-badge-background-color: var(--workspace-badge-background); // ahead/behind pill, PR badge border
+  --toolbar-text-color: var(--workspace-text-color);
+  --toolbar-text-secondary-color: var(--workspace-text-secondary-color);
+  --toolbar-button-color: var(--workspace-text-color);
+  --toolbar-button-secondary-color: var(--workspace-text-secondary-color);
+  --toolbar-button-background-color: transparent;
+  --toolbar-button-border-color: transparent;
+  --toolbar-button-hover-color: var(--workspace-text-color);
+  --toolbar-button-hover-background-color: var(--workspace-hover-overlay);
+  --toolbar-button-hover-border-color: transparent;
+  --toolbar-button-focus-background-color: var(--workspace-hover-overlay);
+  --toolbar-button-active-color: var(--workspace-text-color);
+  --toolbar-button-active-background-color: var(--workspace-pressed-overlay);
+  --toolbar-button-active-border-color: transparent;
+  --toolbar-button-progress-color: var(--workspace-hover-overlay);
+  --toolbar-button-focus-progress-color: var(--workspace-pressed-overlay);
+  --toolbar-button-hover-progress-color: var(--workspace-pressed-overlay);
+  --toolbar-dropdown-open-progress-color: var(--workspace-pressed-overlay);
+
+  > .resizable-component {
+    flex: 0 0 auto;
+    width: auto !important;
+    min-width: 0 !important;
+    max-width: 160px !important;
+  }
+  > .resizable-component:has(.branch-toolbar-button) {
+    flex: 1 1 0;
+    max-width: 240px !important;
+  }
+  > .resizable-component > .resize-handle {
+    display: none;
+  }
+
+  .toolbar-button {
+    height: var(--workspace-control-height);
+    max-height: var(--workspace-control-height);
+    border-radius: var(--workspace-control-radius);
+  }
+  .toolbar-button > button {
+    height: var(--workspace-control-height);
+    padding: 0 var(--workspace-space-4);
+    border-right: none;
+  }
+  .toolbar-button .icon {
+    width: var(--workspace-glyph-size);
+    margin-right: var(--workspace-space-2);
+  }
+  .toolbar-button .text {
+    margin-right: var(--workspace-space-2);
+  }
+  .toolbar-button .text .title {
+    font-size: var(--workspace-tab-font-size);
+    line-height: var(--workspace-tab-line-height);
+  }
+  // Visually hidden, not display: none, so it stays in the button's accessible name (the declarations of .sr-only, _app.scss ~113)
+  .toolbar-button .text .description {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    white-space: nowrap;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+  }
+  .toolbar-dropdown-arrow-button {
+    width: var(--workspace-close-size);
+  }
+  .ahead-behind {
+    color: var(--workspace-badge-color);
+  }
+
+  // CI glyph in the PR badge (pull-request-badge.tsx ~97 renders <CIStatus> inside .pr-badge). _ci-status.scss and
+  // _pull-request-badge.scss use Sass colours that the --toolbar-* re-scope cannot reach. (0,4,0) beats upstream's
+  // `.toolbar-dropdown.open .ci-status-*` (0,3,0) whatever the import order.
+  .toolbar-dropdown .pr-badge {
+    .ci-status-pending {
+      color: var(--workspace-ci-pending-color);
+    }
+    .ci-status-timed-out,
+    .ci-status-action-required,
+    .ci-status-failure {
+      color: var(--workspace-ci-failure-color);
+    }
+    .ci-status-cancelled,
+    .ci-status-stale,
+    .ci-status-skipped,
+    .ci-status-neutral {
+      color: var(--workspace-text-secondary-color);
+    }
+    .ci-status-success {
+      color: var(--workspace-ci-success-color);
+    }
+  }
+
+  // (0,3,1) beats upstream's `.toolbar-button > button:focus { outline-offset: -4px }` at (0,2,1)
+  .toolbar-button > button:focus-visible {
+    outline: var(--workspace-focus-ring-width) solid var(--workspace-focus-ring-color);
+    outline-offset: calc(-1 * var(--workspace-focus-ring-width));
+  }
+}
+// Compact: the label is visually hidden, not removed, so the accessible name is the same as at full width.
+.workspace-pane-header--compact .worktree-button .text,
+.workspace-pane-header--compact .push-pull-button .text {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+}
+
+// Dividers overlay the pane edges without taking any width from the layout.
+.workspace-pane-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: var(--workspace-divider-hit-width);
+  transform: translateX(-50%);
+  z-index: var(--workspace-divider-z-index);
+  cursor: col-resize;
+
+  &::before,
+  &::after {
+    content: '';
+    position: absolute;
+    pointer-events: none;
+  }
+
+  &::before {
+    inset-block: 0;
+    left: calc(var(--workspace-divider-hit-width) / 2);
+    width: var(--workspace-divider-line-width);
+    background: var(--workspace-border-color);
+  }
+
+  &::after {
+    left: calc((var(--workspace-divider-hit-width) - var(--workspace-divider-grip-width)) / 2);
+    top: 50%;
+    width: var(--workspace-divider-grip-width);
+    height: var(--workspace-divider-grip-height);
+    margin-top: calc(var(--workspace-divider-grip-height) / -2);
+    border-radius: var(--workspace-space-1);
+    background: var(--workspace-border-strong-color);
+    opacity: 0;
+    transition: opacity var(--workspace-duration-hover) ease;
+  }
+
+  &:hover::before {
+    background: var(--workspace-border-strong-color);
+  }
+
+  &:hover::after {
+    opacity: 1;
+    transition-delay: var(--workspace-divider-hover-delay);
+  }
+
+  &:focus-visible,
+  &--dragging {
+    outline: none;
+
+    &::before {
+      left: calc((var(--workspace-divider-hit-width) - var(--workspace-divider-active-line-width)) / 2);
+      width: var(--workspace-divider-active-line-width);
+      background: var(--workspace-accent);
+    }
+
+    &::after {
+      background: var(--workspace-accent);
+      opacity: 1;
+      transition-delay: 0s;
+    }
+  }
+}
+
+.workspace--resizing,
+.workspace--resizing * {
+  cursor: col-resize !important;
+  user-select: none;
+}
+
+// Tabs: colour cross-fades (hover, activation, presence). Pressing is instant.
+.workspace-tab {
+  transition-property: background-color, box-shadow;
+  transition-duration: var(--workspace-duration-card);
+  transition-timing-function: ease;
+}
+.workspace-tab:active {
+  transition-duration: 0s;
+}
+.workspace-tab__title {
+  transition: color var(--workspace-duration-card) ease;
+}
+.workspace-tab::after {
+  transition: border-color var(--workspace-duration-card) ease;
+}
+
+// A tab added after launch (160ms, then the class is removed).
+.workspace-tab--entering {
+  transition-property: background-color, box-shadow, opacity, transform;
+  transition-duration: var(--workspace-duration-card), var(--workspace-duration-card), var(--workspace-duration-enter), var(--workspace-duration-enter);
+  transition-timing-function: ease, ease, var(--workspace-ease-out), var(--workspace-ease-out);
+}
+@starting-style {
+  .workspace-tab--entering {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+// Reorder: tabs slide only while the strip is in slide mode (5.1).
+.workspace-tab-strip__tabs[data-drag='slide'] .workspace-tab {
+  transition-property: background-color, box-shadow, transform;
+  transition-duration: var(--workspace-duration-card), var(--workspace-duration-card), var(--workspace-duration-reorder);
+  transition-timing-function: ease, ease, var(--workspace-ease-out);
+}
+.workspace-tab--shift-left {
+  transform: translateX(calc(-1 * var(--workspace-drag-pitch)));
+}
+.workspace-tab--shift-right {
+  transform: translateX(var(--workspace-drag-pitch));
+}
+.workspace-tab--dragging {
+  transform: translateX(calc(var(--workspace-drag-slots, 0) * var(--workspace-drag-pitch, 0px)));
+}
+
+// Pointer close: fade out, then removal; the tabs after it settle.
+.workspace-tab--closing {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--workspace-duration-close) ease;
+}
+.workspace-tab--settling {
+  transition: transform var(--workspace-duration-reorder) var(--workspace-ease-out);
+}
+
+// Badge bump: two identical keyframes, alternated, restart the animation on every change.
+@keyframes workspace-badge-bump-a {
+  from {
+    transform: scale(1.15);
+  }
+}
+@keyframes workspace-badge-bump-b {
+  from {
+    transform: scale(1.15);
+  }
+}
+.workspace-tab__badge--bump-a,
+.workspace-pane-header__badge--bump-a {
+  animation: workspace-badge-bump-a var(--workspace-duration-badge) var(--workspace-ease-out);
+}
+.workspace-tab__badge--bump-b,
+.workspace-pane-header__badge--bump-b {
+  animation: workspace-badge-bump-b var(--workspace-duration-badge) var(--workspace-ease-out);
+}
+
+// Pane focus: the header's surface and bar cross-fade (same-shape shadow lists, 2.5).
+.workspace-pane-header {
+  transition: background-color var(--workspace-duration-crossfade) ease, box-shadow var(--workspace-duration-crossfade) ease;
+}
+
+// A pane created by a split (200ms, then the class is removed).
+.workspace-pane--entering {
+  transition: opacity var(--workspace-duration-pane) var(--workspace-ease-out);
+}
+@starting-style {
+  .workspace-pane--entering {
+    opacity: 0;
+  }
+}
+
+// The split zone mounts only during an eligible drag, so it needs no gating class.
+.workspace__split-zone {
+  transition: opacity var(--workspace-duration-zone) var(--workspace-ease-out), background-color var(--workspace-duration-hover) ease;
+}
+@starting-style {
+  .workspace__split-zone {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-tab--entering {
+    transition-property: background-color, box-shadow, opacity;
+    transition-duration: var(--workspace-duration-card), var(--workspace-duration-card), var(--workspace-duration-reduced);
+    transition-timing-function: ease, ease, linear;
+  }
+  @starting-style {
+    .workspace-tab--entering {
+      opacity: 0;
+      transform: none;
+    }
+  }
+  .workspace-tab--settling {
+    transition: none;
+  }
+  .workspace-tab__badge--bump-a,
+  .workspace-tab__badge--bump-b,
+  .workspace-pane-header__badge--bump-a,
+  .workspace-pane-header__badge--bump-b {
+    animation: none;
+  }
+  .workspace-pane--entering,
+  .workspace__split-zone {
+    transition-duration: var(--workspace-duration-reduced);
+    transition-timing-function: linear;
+  }
+  .workspace .spin {
+    animation: none;
+  }
+}
+
+body.theme-switching .workspace,
+body.theme-switching .workspace *,
+body.theme-switching .workspace *::after {
+  transition: none !important;
+}
+
+@mixin workspace-solid-split {
+  .workspace__split-zone,
+  .workspace__split-ghost {
+    background: var(--workspace-split-zone-idle-solid);
+  }
+
+  .workspace__split-zone--over {
+    background: var(--workspace-split-zone-over-solid);
+    backdrop-filter: none;
+  }
+
+  .workspace__split-zone--refused {
+    background: var(--workspace-split-zone-refused-solid);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  @include workspace-solid-split;
+}
+
+@media (prefers-contrast: more) {
+  body,
+  body.theme-dark {
+    --workspace-text-secondary-color: var(--text-color);
+    --workspace-border-color: var(--box-border-contrast-color);
+    --workspace-tab-outline-width: 2px;
+    --workspace-card-shadow: 0 0 0 1px var(--workspace-border-strong-color), 0 1px 3px var(--shadow-color), inset 0 0 0 0 transparent;
+  }
+
+  body {
+    --workspace-hover-overlay: #{rgba($black, 0.12)};
+    --workspace-pressed-overlay: #{rgba($black, 0.16)};
+  }
+
+  body.theme-dark {
+    --workspace-hover-overlay: #{rgba($white, 0.12)};
+    --workspace-pressed-overlay: #{rgba($white, 0.16)};
+    --workspace-error-color: #{$red-300};
+    --workspace-ci-failure-color: #{$red-200};
+  }
+
+  .workspace-tab__badge--error {
+    background: var(--workspace-card-background);
+  }
+
+  @include workspace-solid-split;
+}

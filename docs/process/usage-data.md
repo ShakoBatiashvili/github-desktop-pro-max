@@ -1,5 +1,10 @@
 # GitHub Desktop usage reporting
 
+> **GitHub Desktop Pro Max:** this page describes upstream GitHub Desktop. Pro
+> Max never uploads usage data: the stats are only collected into a local
+> database. The example request in [usage-data.json](./usage-data.json) is kept
+> because the code still builds it and a unit test checks that it is current.
+
 GitHub Desktop sends certain optional metrics to our analytics system. We want you to understand what is being sent and why this information is important to our ability to improve the product.
 
 ## Why do we need usage stats?

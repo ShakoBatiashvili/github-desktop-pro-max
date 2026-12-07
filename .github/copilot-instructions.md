@@ -1,6 +1,10 @@
-# GitHub Desktop - Copilot Instructions
+# GitHub Desktop Pro Max - Agent Instructions
 
-This repository contains GitHub Desktop, an open-source Electron-based GitHub application written in TypeScript and React.
+This repository contains GitHub Desktop Pro Max, a personal fork of GitHub Desktop, an open-source Electron-based Git client written in TypeScript and React. See the [README](../README.md) for what exists today and what is planned, and [docs/pro-max/PLAN.md](../docs/pro-max/PLAN.md) for the design.
+
+## Safety rule (read first)
+
+This fork must run beside the real GitHub Desktop without touching its data, URL schemes or keychain items. The preflight guard (`npm run preflight`, run first by every `start`, `build:*`, `package` and `test:e2e*` script) and the isolated-launch tooling were built and verified in Task 11 of [docs/pro-max/TASKS.md](../docs/pro-max/TASKS.md); the results are in [docs/pro-max/PROGRESS.md](../docs/pro-max/PROGRESS.md). Builds run outside the wrapper, behind the preflight guard. Every launch of the app, including e2e runs, goes through `script/pro-max/run-isolated.sh` with a temp `--user-data-dir` (the wrapper's fake `HOME` does not isolate Electron: only `--user-data-dir` isolates the profile, and the app refuses to start under the wrapper without it); see "Build and run on macOS" in the [README](../README.md). Do not run `npm start` or `npm run start:prod` directly, do not `npm run package` or install the app before Task 23, and run `script/pro-max/verify-coexistence.sh` (it inspects the real machine, metadata and attributes only) only when a task says so. Never read OAuth client IDs or secrets (`.env.local`), the contents of `out/` or `dist/` (a build inlines the OAuth secret), or GitHub Desktop's data folder.
 
 ## Agent workflow
 
@@ -101,15 +105,17 @@ The codebase uses comprehensive ESLint rules. Key custom rules:
 # Install dependencies
 npm ci
 
-# Development build
-npm run build:dev
+# Static checks (these never start the app)
+npx tsc --noEmit -p tsconfig.json
+npm run lint:src
+npm run preflight
 ```
 
 ### Testing
 
 ```bash
 # Run all tests
-npm run test:docker
+npm run test:unit
 ```
 
 **Test Conventions**:
@@ -167,7 +173,7 @@ npm run prettier -- --write
   - `docs/process/`: Process documentation
   - `docs/technical/`: Technical documentation
 - **`eslint-rules/`**: Custom ESLint rules
-- **`.github/`**: GitHub-specific files (workflows, issue templates, contributing guide)
+- **`.github/`**: GitHub-specific files (issue templates, pull request template, contributing guide, agent instructions and skills)
 
 ## Development Tips
 
@@ -179,7 +185,6 @@ npm run prettier -- --write
 
 - See [CONTRIBUTING.md](CONTRIBUTING.md) for detailed contribution guidelines
 - Follow the [Engineering Values](../docs/contributing/engineering-values.md)
-- Check [help wanted](https://github.com/desktop/desktop/issues?q=is%3Aissue+is%3Aopen+label%3A%22help%20wanted%22) label for good first issues
 - Review [Style Guide](../docs/contributing/styleguide.md) before submitting code
 - Setup instructions: [../docs/contributing/setup.md](../docs/contributing/setup.md)
 
@@ -189,9 +194,8 @@ This project adheres to the Contributor Covenant [Code of Conduct](../CODE_OF_CO
 
 ## Resources
 
-- [Official website](https://desktop.github.com)
-- [Getting started docs](https://docs.github.com/en/desktop/overview/getting-started-with-github-desktop)
-- [Release notes](https://desktop.github.com/release-notes/)
+- [README](../README.md) and [project plan](../docs/pro-max/PLAN.md)
+- [Upstream GitHub Desktop](https://github.com/desktop/desktop), the project this is forked from
 - [Known issues](../docs/known-issues.md)
 
 ## When Making Changes

@@ -2,38 +2,39 @@
 /** Is the app running in dev mode? */
 declare const __DEV__: boolean
 
-/** Is the app using dev secrets? */
-declare const __DEV_SECRETS__: boolean
+// The OAuth client ids and secrets below are defined at build time from
+// .env.local or the environment (see app/oauth-env.ts). They are the empty
+// string when not configured, which disables that provider's OAuth sign-in.
 
 /** The OAuth client id the app should use */
-declare const __OAUTH_CLIENT_ID__: string | undefined
+declare const __OAUTH_CLIENT_ID__: string
 
 /** The OAuth secret the app should use. */
-declare const __OAUTH_SECRET__: string | undefined
+declare const __OAUTH_SECRET__: string
 
 /** The OAuth client id the app should use for Bitbucket */
-declare const __OAUTH_CLIENT_ID_BITBUCKET__: string | undefined
+declare const __OAUTH_CLIENT_ID_BITBUCKET__: string
 
 /** The OAuth secret the app should use for Bitbucket */
-declare const __OAUTH_SECRET_BITBUCKET__: string | undefined
+declare const __OAUTH_SECRET_BITBUCKET__: string
 
 /** The OAuth client id the app should use for GitLab */
-declare const __OAUTH_CLIENT_ID_GITLAB__: string | undefined
+declare const __OAUTH_CLIENT_ID_GITLAB__: string
 
 /** The OAuth secret the app should use for GitLab */
-declare const __OAUTH_SECRET_GITLAB__: string | undefined
+declare const __OAUTH_SECRET_GITLAB__: string
 
 /** The OAuth client id the app should use for Codeberg */
-declare const __OAUTH_CLIENT_ID_CODEBERG__: string | undefined
+declare const __OAUTH_CLIENT_ID_CODEBERG__: string
 
 /** The OAuth secret the app should use for Codeberg */
-declare const __OAUTH_SECRET_CODEBERG__: string | undefined
+declare const __OAUTH_SECRET_CODEBERG__: string
 
 /** The OAuth client id the app should use for Gitea */
-declare const __OAUTH_CLIENT_ID_GITEA__: string | undefined
+declare const __OAUTH_CLIENT_ID_GITEA__: string
 
 /** The OAuth secret the app should use for Gitea */
-declare const __OAUTH_SECRET_GITEA__: string | undefined
+declare const __OAUTH_SECRET_GITEA__: string
 
 /** Is the app being built to run on Darwin? */
 declare const __DARWIN__: boolean
@@ -73,15 +74,6 @@ declare const __RELEASE_CHANNEL__:
   | 'beta'
   | 'test'
   | 'development'
-
-/** The URL for Squirrel's updates. */
-declare const __UPDATES_URL__: string
-
-/** The URL for fatal exception reports. */
-declare const __ERROR_REPORTING_ENDPOINT__: string | undefined
-
-/** The URL for non-fatal exception reports. */
-declare const __NON_FATAL_ERROR_REPORTING_ENDPOINT__: string | undefined
 
 /**
  * The currently executing process kind, this is specific to desktop

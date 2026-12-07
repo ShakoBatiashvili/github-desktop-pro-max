@@ -7,8 +7,6 @@ import * as octicons from '../octicons/octicons.generated'
 import { Button } from '../lib/button'
 import { Loading } from '../lib/loading'
 import { BrowserRedirectMessage } from '../lib/authentication-form'
-import { ENABLE_TELEMETRY } from '../../lib/telemetry-flag'
-import { SamplesURL } from '../../lib/stats'
 
 /**
  * The URL to the sign-up page on GitHub.com. Used in conjunction
@@ -29,19 +27,19 @@ export class Start extends React.Component<IStartProps, {}> {
     return (
       <section
         id="start"
-        aria-label="Welcome to Desktop Plus"
+        aria-label="Welcome to GitHub Desktop Pro Max"
         aria-describedby="start-description"
       >
         <div className="start-content">
           <h1 className="welcome-title">
-            Welcome to <span>Desktop Plus</span>
+            Welcome to <span>GitHub Desktop Pro Max</span>
           </h1>
           {!this.props.loadingBrowserAuth ? (
             <>
               <p id="start-description" className="welcome-text">
-                Desktop Plus is a seamless way to contribute to projects on
-                GitHub and other platforms. Sign in below to get started with
-                your existing projects.
+                GitHub Desktop Pro Max is a seamless way to contribute to
+                projects on GitHub and other platforms. Sign in below to get
+                started with your existing projects.
               </p>
             </>
           ) : (
@@ -96,15 +94,6 @@ export class Start extends React.Component<IStartProps, {}> {
               GitHub Privacy Statement.
             </LinkButton>
           </p>
-          {ENABLE_TELEMETRY && (
-            <p>
-              GitHub Desktop sends usage metrics to improve the product and
-              inform feature decisions.{' '}
-              <LinkButton uri={SamplesURL}>
-                Learn more about user metrics.
-              </LinkButton>
-            </p>
-          )}
         </div>
       </section>
     )

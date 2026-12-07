@@ -24,13 +24,27 @@ const account = (
 ) =>
   new Account(login, endpoint, apiType, 'token', [], '', id, `Name of ${login}`)
 
+const oauthProviders = ['bitbucket', 'gitlab', 'codeberg', 'gitea']
+
+/**
+ * GitHub Desktop Pro Max has no OAuth app for the other providers' cloud
+ * services, so by default their items are listed as unavailable.
+ */
 const addAccountMenu = [
   'github.com',
   'github enterprise',
-  'bitbucket',
-  'gitlab',
-  'codeberg',
-  'gitea',
+  ...oauthProviders.map(provider => `${provider} (oauth unavailable)`),
+  'separator',
+  'self-hosted gitlab',
+  'self-hosted forgejo',
+  'self-hosted gitea',
+]
+
+/** The menu when OAuth is configured for every provider. */
+const addAccountMenuWithOAuth = [
+  'github.com',
+  'github enterprise',
+  ...oauthProviders,
   'separator',
   'self-hosted gitlab',
   'self-hosted forgejo',
@@ -179,6 +193,7 @@ describe('Accounts preferences with other providers', () => {
       onCodebergSignIn: () => signIns.push('codeberg'),
       onGiteaSignIn: () => signIns.push('gitea'),
       onSelfHostedSignIn: apiType => signIns.push(`self-hosted ${apiType}`),
+      isOAuthAvailable: () => true,
     })
 
     const expected = [
@@ -193,7 +208,7 @@ describe('Accounts preferences with other providers', () => {
       'self-hosted gitea',
     ]
     const add = screen.getByRole('button', { name: /add account/i })
-    for (const [index, label] of addAccountMenu.entries()) {
+    for (const [index, label] of addAccountMenuWithOAuth.entries()) {
       if (label === 'separator') {
         continue
       }
@@ -206,7 +221,7 @@ describe('Accounts preferences with other providers', () => {
     assert.deepStrictEqual(signIns, expected)
     assert.deepStrictEqual(
       menus,
-      expected.map(() => addAccountMenu)
+      expected.map(() => addAccountMenuWithOAuth)
     )
   })
 

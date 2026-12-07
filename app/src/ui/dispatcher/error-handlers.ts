@@ -758,6 +758,10 @@ export async function secretScanningPushProtectionErrorHandler(
   dispatcher.showPopup({
     type: PopupType.PushProtectionError,
     secrets,
+    repository:
+      e.metadata.repository instanceof Repository
+        ? e.metadata.repository
+        : null,
   })
 
   return null

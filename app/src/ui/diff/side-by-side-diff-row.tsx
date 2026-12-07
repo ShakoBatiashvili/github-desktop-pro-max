@@ -19,6 +19,7 @@ import { WhitespaceHintPopover } from './whitespace-hint-popover'
 import { TooltipDirection } from '../lib/tooltip'
 import { Button } from '../lib/button'
 import { diffCheck, diffDash } from '../octicons/diff'
+import { getElementByIdInPane } from '../workspace/pane-activity'
 
 // This is a custom version of the no-newline octicon that's exactly as
 // tall as it needs to be (8px) which helps with aligning it on the line.
@@ -251,6 +252,9 @@ export class SideBySideDiffRow extends React.Component<
   ISideBySideDiffRowProps,
   ISideBySideDiffRowState
 > {
+  /** The row's root element, to find its line numbers in its own pane. */
+  private readonly rowRef = React.createRef<HTMLDivElement>()
+
   public constructor(props: ISideBySideDiffRowProps) {
     super(props)
     this.state = { showWhitespaceHint: undefined }
@@ -276,7 +280,7 @@ export class SideBySideDiffRow extends React.Component<
           'expandable-both': row.expansionType === DiffHunkExpansionType.Both,
         })
         return (
-          <div className={rowClasses} role="cell">
+          <div className={rowClasses} role="cell" ref={this.rowRef}>
             {this.renderHunkHeaderGutter(row.hunkIndex, row.expansionType)}
             {this.renderContentFromString(row.content)}
           </div>
@@ -287,7 +291,7 @@ export class SideBySideDiffRow extends React.Component<
         const { beforeLineNumber, afterLineNumber } = row
         if (!showSideBySideDiff) {
           return (
-            <div className={rowClasses} role="cell">
+            <div className={rowClasses} role="cell" ref={this.rowRef}>
               <div className="before">
                 {this.renderLineNumbers(
                   [beforeLineNumber, afterLineNumber],
@@ -300,7 +304,7 @@ export class SideBySideDiffRow extends React.Component<
         }
 
         return (
-          <div className={rowClasses} role="cell">
+          <div className={rowClasses} role="cell" ref={this.rowRef}>
             <div className="before">
               {this.renderLineNumber(beforeLineNumber, DiffColumn.Before)}
               {this.renderContentFromString(row.content, row.beforeTokens)}
@@ -317,7 +321,7 @@ export class SideBySideDiffRow extends React.Component<
         const rowClasses = classNames('added', baseRowClasses)
         if (!showSideBySideDiff) {
           return (
-            <div className={rowClasses} role="cell">
+            <div className={rowClasses} role="cell" ref={this.rowRef}>
               {this.renderHunkHandle()}
               <div className={afterClasses}>
                 {this.renderLineNumbers(
@@ -333,7 +337,7 @@ export class SideBySideDiffRow extends React.Component<
         }
 
         return (
-          <div className={rowClasses} role="cell">
+          <div className={rowClasses} role="cell" ref={this.rowRef}>
             <div className={beforeClasses}>
               {this.renderLineNumber(undefined, DiffColumn.Before)}
               {this.renderContentFromString('')}
@@ -353,7 +357,7 @@ export class SideBySideDiffRow extends React.Component<
         const rowClasses = classNames('deleted', baseRowClasses)
         if (!showSideBySideDiff) {
           return (
-            <div className={rowClasses} role="cell">
+            <div className={rowClasses} role="cell" ref={this.rowRef}>
               {this.renderHunkHandle()}
               <div className={beforeClasses}>
                 {this.renderLineNumbers(
@@ -369,7 +373,7 @@ export class SideBySideDiffRow extends React.Component<
         }
 
         return (
-          <div className={rowClasses} role="cell">
+          <div className={rowClasses} role="cell" ref={this.rowRef}>
             <div className={beforeClasses}>
               {this.renderLineNumber(lineNumber, DiffColumn.Before, isSelected)}
               {this.renderContent(row.data, DiffRowPrefix.Deleted)}
@@ -388,7 +392,7 @@ export class SideBySideDiffRow extends React.Component<
         const { beforeData: before, afterData: after } = row
         const rowClasses = classNames('modified', baseRowClasses)
         return (
-          <div className={rowClasses} role="cell">
+          <div className={rowClasses} role="cell" ref={this.rowRef}>
             <div className={beforeClasses}>
               {this.renderLineNumber(
                 before.lineNumber,
@@ -838,7 +842,8 @@ export class SideBySideDiffRow extends React.Component<
       return
     }
     const elementID = `line-numbers-${this.props.numRow}-${column}`
-    const anchor = document.getElementById(elementID)
+    // With 2+ panes another pane's diff can have a row with the same id.
+    const anchor = getElementByIdInPane(this.rowRef.current, elementID)
     if (anchor === null) {
       return
     }

@@ -64,17 +64,4 @@ dialog#about {
       height: 64px;
     }
   }
-
-  .update-status {
-    display: flex;
-    flex-direction: row;
-    justify-content: center;
-    text-align: center;
-    margin-bottom: var(--spacing);
-    .octicon.spin {
-      // Make sure the spinner is aligned with the text.
-      align-self: center;
-      margin-right: 3px;
-    }
-  }
 }

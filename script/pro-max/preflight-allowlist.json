@@ -1,0 +1,10 @@
+[
+  "docs/**",
+  "NOTICE.md",
+  "README.md",
+  "LICENSE*",
+  "script/pro-max/preflight-rules.ts",
+  "script/pro-max/preflight-allowlist.json",
+  "app/test/unit/pro-max/**",
+  "script/pro-max/fixtures/**"
+]

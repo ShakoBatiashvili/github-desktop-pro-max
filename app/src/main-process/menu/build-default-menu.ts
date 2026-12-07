@@ -11,6 +11,7 @@ import { mkdir } from 'fs/promises'
 import { buildTestMenu } from './build-test-menu'
 import { assertNever } from '../../lib/fatal-error'
 import { getForgejoName } from '../../lib/forgejo-name'
+import { importRepositoriesFromMenu } from '../profile-import-glue'
 
 const createPullRequestLabel = __DARWIN__
   ? 'Create Pull Request'
@@ -75,10 +76,10 @@ export function buildDefaultMenuTemplate({
 
   if (__DARWIN__) {
     template.push({
-      label: 'Desktop Plus',
+      label: 'GitHub Desktop Pro Max',
       submenu: [
         {
-          label: 'About Desktop Plus',
+          label: 'About GitHub Desktop Pro Max',
           click: emit('show-about'),
           id: 'about',
         },
@@ -131,6 +132,13 @@ export function buildDefaultMenuTemplate({
         click: emit('open-new-window'),
         accelerator: 'CmdOrCtrl+Alt+N',
       },
+      {
+        // With fewer than two tabs it closes the window.
+        label: __DARWIN__ ? 'Close Tab' : 'Close tab',
+        id: 'close-tab',
+        accelerator: 'CmdOrCtrl+W',
+        click: emit('close-tab'),
+      },
       separator,
       {
         label: __DARWIN__ ? 'Add Local Repository…' : 'Add &local repository…',
@@ -145,6 +153,20 @@ export function buildDefaultMenuTemplate({
         click: emit('clone-repository'),
       },
     ],
+  }
+
+  if (__DARWIN__) {
+    // Handled entirely in the main process: the import has to run on the next
+    // startup, before a window opens the repositories database.
+    const fileItems = fileMenu.submenu as Electron.MenuItemConstructorOptions[]
+    fileItems.push(separator, {
+      label: 'Import Repositories from GitHub Desktop…',
+      id: 'import-repositories-from-github-desktop',
+      click: (_, focusedWindow) =>
+        importRepositoriesFromMenu(
+          focusedWindow instanceof BrowserWindow ? focusedWindow : undefined
+        ),
+    })
   }
 
   if (!__DARWIN__) {
@@ -336,6 +358,25 @@ export function buildDefaultMenuTemplate({
             focusedWindow.webContents.toggleDevTools()
           }
         },
+      },
+      separator,
+      {
+        label: __DARWIN__ ? 'Split Tab Right' : 'Split tab right',
+        id: 'split-tab-right',
+        accelerator: 'CmdOrCtrl+\\',
+        click: emit('split-tab-right'),
+      },
+      {
+        label: __DARWIN__ ? 'Show Next Tab' : 'Show next tab',
+        id: 'show-next-tab',
+        accelerator: 'CmdOrCtrl+Shift+]',
+        click: emit('show-next-tab'),
+      },
+      {
+        label: __DARWIN__ ? 'Show Previous Tab' : 'Show previous tab',
+        id: 'show-previous-tab',
+        accelerator: 'CmdOrCtrl+Shift+[',
+        click: emit('show-previous-tab'),
       },
     ],
   })
@@ -578,7 +619,17 @@ export function buildDefaultMenuTemplate({
       submenu: [
         { role: 'minimize' },
         { role: 'zoom' },
-        { role: 'close' },
+        // Cmd+W is File > Close Tab, which closes the window only with fewer
+        // than two tabs.
+        { role: 'close', accelerator: 'CmdOrCtrl+Alt+Shift+W' },
+        separator,
+        // No accelerator: it moves the active tab, and the tab's context menu
+        // has the same action.
+        {
+          label: 'Move Tab to New Window',
+          id: 'move-tab-to-new-window',
+          click: emit('move-tab-to-new-window'),
+        },
         separator,
         { role: 'front' },
       ],
@@ -590,7 +641,7 @@ export function buildDefaultMenuTemplate({
     click() {
       shell
         .openExternal(
-          'https://github.com/desktop-plus/desktop-plus/issues/new/choose'
+          'https://github.com/ShakoBatiashvili/github-desktop-pro-max/issues/new/choose'
         )
         .catch(err => log.error('Failed opening issue creation page', err))
     },
@@ -653,7 +704,7 @@ export function buildDefaultMenuTemplate({
         ...helpItems,
         separator,
         {
-          label: '&About Desktop Plus',
+          label: '&About GitHub Desktop Pro Max',
           click: emit('show-about'),
           id: 'about',
         },

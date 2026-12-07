@@ -39,8 +39,6 @@ export type MenuEvent =
   | 'go-to-commit-message'
   | 'open-pull-request'
   | 'install-darwin-cli'
-  | 'install-windows-cli'
-  | 'uninstall-windows-cli'
   | 'open-external-editor'
   | 'open-in-copilot-app'
   | 'open-with-external-editor'
@@ -55,6 +53,11 @@ export type MenuEvent =
   | 'increase-active-resizable-width'
   | 'toggle-changes-filter'
   | 'toggle-view-mode-switches'
+  | 'close-tab'
+  | 'split-tab-right'
+  | 'show-next-tab'
+  | 'show-previous-tab'
+  | 'move-tab-to-new-window'
   | TestMenuEvent
 
 /**
@@ -64,7 +67,6 @@ export type MenuEvent =
 const TestMenuEvents = [
   'boomtown',
   'test-app-error',
-  'test-arm64-banner',
   'test-confirm-committing-conflicted-files',
   'test-cherry-pick-conflicts-banner',
   'test-copilot-snapshot-card',
@@ -83,10 +85,7 @@ const TestMenuEvents = [
   'test-prune-branches',
   'test-push-rejected',
   'test-re-authorization-required',
-  'test-release-notes-popup',
   'test-reorder-banner',
-  'test-send-stats',
-  'test-showcase-update-banner',
   'test-thank-you-banner',
   'test-thank-you-popup',
   'test-token-expiration',
@@ -94,11 +93,8 @@ const TestMenuEvents = [
   'test-unable-to-open-shell',
   'test-undone-banner',
   'test-untrusted-server',
-  'test-update-banner',
-  'test-prioritized-update-banner',
   'test-update-existing-git-lfs-filters',
   'test-upstream-already-exists',
-  'test-about-dialog',
   'test-cli-action',
 ] as const
 

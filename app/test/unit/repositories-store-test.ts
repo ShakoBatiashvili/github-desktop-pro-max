@@ -4,13 +4,25 @@ import { join } from 'path'
 import { RepositoriesStore } from '../../src/lib/stores/repositories-store'
 import { TestRepositoriesDatabase } from '../helpers/databases'
 import { IAPIFullRepository, getDotComAPIEndpoint } from '../../src/lib/api'
-import { assertIsRepositoryWithGitHubRepository } from '../../src/models/repository'
+import {
+  Repository,
+  assertIsRepositoryWithGitHubRepository,
+} from '../../src/models/repository'
 import {
   registerEndpointApiType,
   resetEndpointApiTypeRegistryForTesting,
 } from '../../src/lib/endpoint-api-type-registry'
 import { Account } from '../../src/models/account'
 import { PullRequestDatabase } from '../../src/lib/databases/pull-request-database'
+
+/** Lets the updates the stores queued be emitted, before their database closes. */
+async function waitForQueuedEmits(...stores: ReadonlyArray<RepositoriesStore>) {
+  for (const store of stores) {
+    while (store['emitQueued']) {
+      await new Promise(resolve => setImmediate(resolve))
+    }
+  }
+}
 
 describe('RepositoriesStore', () => {
   let repoDb = new TestRepositoriesDatabase()
@@ -522,6 +534,24 @@ describe('RepositoriesStore', () => {
       assert.strictEqual(first.dbID, same.dbID)
       assert.notStrictEqual(first.dbID, other.dbID)
     })
+
+    it('upserting unchanged GitHub metadata is not a local change', async () => {
+      let changes = 0
+      repositoriesStore.onDidChangeLocally(() => changes++)
+
+      await repositoriesStore.upsertGitHubRepository(endpoint, apiRepo)
+      assert.strictEqual(changes, 1)
+
+      await repositoriesStore.upsertGitHubRepository(endpoint, apiRepo)
+      assert.strictEqual(changes, 1)
+
+      await repositoriesStore.upsertGitHubRepository(endpoint, {
+        ...apiRepo,
+        archived: true,
+      })
+      assert.strictEqual(changes, 2)
+      await waitForQueuedEmits(repositoriesStore)
+    })
   })
 
   describe('self-hosted provider repositories', () => {
@@ -776,6 +806,150 @@ describe('RepositoriesStore', () => {
       }
 
       assert.deepEqual(emitted, ['second'])
+    })
+  })
+
+  describe('reporting local changes', () => {
+    let changes = 0
+
+    beforeEach(() => {
+      changes = 0
+      repositoriesStore.onDidChangeLocally(() => changes++)
+    })
+
+    it('local changes are reported', async () => {
+      const repository = await repositoriesStore.addRepository(
+        '/some/cool/path',
+        '/some/cool/path/.git'
+      )
+      await repositoriesStore.updateRepositoryAlias(repository, 'alias')
+      await repositoriesStore.removeRepository(repository)
+
+      assert.strictEqual(changes, 3)
+      await waitForQueuedEmits(repositoriesStore)
+    })
+
+    it('reload emits what another store wrote', async () => {
+      // Another window: its own store over the same database.
+      const otherDb = new TestRepositoriesDatabase()
+      const other = new RepositoriesStore(otherDb)
+      try {
+        await other.addRepository('/other/repo', '/other/repo/.git')
+        const next = new Promise<ReadonlyArray<Repository>>(resolve =>
+          repositoriesStore.onDidUpdate(resolve)
+        )
+
+        repositoriesStore.reload()
+
+        const repositories = await next
+        assert.deepStrictEqual(
+          repositories.map(r => r.path),
+          ['/other/repo']
+        )
+      } finally {
+        await waitForQueuedEmits(repositoriesStore, other)
+        otherDb.close()
+      }
+    })
+
+    it('a reload is never a local change', async () => {
+      const next = new Promise<void>(resolve =>
+        repositoriesStore.onDidUpdate(() => resolve())
+      )
+
+      repositoriesStore.reload()
+      await next
+
+      assert.strictEqual(changes, 0)
+      await waitForQueuedEmits(repositoriesStore)
+    })
+
+    it('adding a repository that is already there is not a local change but still emits an update', async () => {
+      await repositoriesStore.addRepository('/some/path', '/some/path/.git')
+      await waitForQueuedEmits(repositoriesStore)
+      assert.strictEqual(changes, 1)
+
+      let updates = 0
+      repositoriesStore.onDidUpdate(() => updates++)
+      await repositoriesStore.addRepository('/some/path', '/some/path/.git')
+      await waitForQueuedEmits(repositoriesStore)
+
+      assert.strictEqual(changes, 1)
+      assert.strictEqual(updates, 1)
+    })
+
+    it('migrating account assignments is a local change only when it migrated a repository', async () => {
+      // A row from before repositories had an account: no `login` at all.
+      await repoDb.repositories.add({
+        path: '/legacy',
+        gitHubRepositoryID: null,
+        alias: null,
+        groupName: null,
+        defaultBranch: null,
+        missing: false,
+      })
+      let updates = 0
+      repositoriesStore.onDidUpdate(() => updates++)
+
+      await repositoriesStore.migrateAccountAssignments([])
+      await waitForQueuedEmits(repositoriesStore)
+      assert.strictEqual(changes, 1)
+      assert.strictEqual(updates, 1)
+
+      await repositoriesStore.migrateAccountAssignments([])
+      await waitForQueuedEmits(repositoriesStore)
+      assert.strictEqual(changes, 1)
+      assert.strictEqual(updates, 2)
+    })
+
+    it('clearing account assignments reports each cleared repository once', async () => {
+      const endpoint = getDotComAPIEndpoint()
+      const github = await repositoriesStore.upsertGitHubRepository(endpoint, {
+        clone_url: 'https://github.com/my-user/my-repo',
+        ssh_url: 'git@github.com:my-user/my-repo.git',
+        html_url: 'https://github.com/my-user/my-repo',
+        name: 'my-repo',
+        owner: {
+          id: 42,
+          html_url: 'https://github.com/my-user',
+          login: 'my-user',
+          avatar_url: 'https://github.com/my-user.png',
+          type: 'User',
+        },
+        private: true,
+        fork: false,
+        default_branch: 'master',
+        pushed_at: '1995-12-17T03:24:00',
+        has_issues: true,
+        archived: false,
+        permissions: { pull: true, push: true, admin: false },
+        parent: undefined,
+      })
+      const added = await repositoriesStore.setGitHubRepository(
+        await repositoriesStore.addRepository('/assigned', undefined),
+        github
+      )
+      await repositoriesStore.updateRepositoryAccount(added, 'alice')
+      const before = changes
+
+      const bob = new Account('bob', endpoint, 'dotcom', 'token', [], '', 2, '')
+      await repositoriesStore.clearAccountAssignments(bob)
+      assert.strictEqual(changes, before)
+
+      const alice = new Account(
+        'alice',
+        endpoint,
+        'dotcom',
+        'token',
+        [],
+        '',
+        1,
+        ''
+      )
+      await repositoriesStore.clearAccountAssignments(alice)
+      assert.strictEqual(changes, before + 1)
+      assert.strictEqual((await repositoriesStore.getAll())[0].login, null)
+      await waitForQueuedEmits(repositoriesStore)
     })
   })
 })

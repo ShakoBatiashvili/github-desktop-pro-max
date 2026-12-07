@@ -45,6 +45,7 @@ import {
 } from '../models/progress'
 
 import { SignInState } from './stores/sign-in-store'
+import type { LiveRefreshMode } from './stores/helpers/repository-live-refresher'
 
 import { WindowState } from './window-state'
 import { Shell } from './shells'
@@ -75,6 +76,7 @@ import type {
 import { Popup } from '../models/popup'
 import { RepoRulesInfo } from '../models/repo-rules'
 import { IAPIRepoRuleset } from './api'
+import type { IWorkspaceState, PaneId } from './workspace/workspace-state'
 import { ICustomIntegration } from './custom-integration'
 import { Emoji } from './emoji'
 import { IUpdateState } from '../ui/lib/update-store'
@@ -123,7 +125,34 @@ export interface IAppState {
    */
   readonly localRepositoryStateLookup: Map<number, ILocalRepositoryState>
 
+  /** What the focused pane shows: the active pane's entry of `workspacePaneSelections`. */
   readonly selectedState: PossibleSelections | null
+
+  /** The tabs and split panes of this window. */
+  readonly workspace: IWorkspaceState
+  /** Whether the initial workspace has been restored. */
+  readonly isWorkspaceRestored: boolean
+
+  /** Per pane, what it shows; built like selectedState. The active pane's entry equals selectedState. */
+  readonly workspacePaneSelections: ReadonlyMap<
+    PaneId,
+    PossibleSelections | null
+  >
+
+  /**
+   * How each repository of a tab is kept fresh, by repository id: `live`
+   * (shown and watched), `polling` (shown, its watcher failed) or
+   * `background` (a hidden tab whose badge is polled). A repository that is
+   * not tracked (missing, cloning, or before the refresher starts) has no
+   * entry. The same object until a mode changes.
+   */
+  readonly workspaceLiveModes: ReadonlyMap<number, LiveRefreshMode>
+
+  /** Whether this window is the first window of the launch (restoreMode 'launch'). */
+  readonly isLaunchWindow: boolean
+
+  /** Open app windows, as told by the main process; 1 until told. */
+  readonly windowCount: number
 
   /**
    * The state of the ongoing (if any) sign in process. See SignInState
@@ -239,12 +268,6 @@ export interface IAppState {
    * Alt key is pressed. Only applicable on non-macOS platforms.
    */
   readonly highlightAccessKeys: boolean
-
-  /** Whether we should show the update banner */
-  readonly isUpdateAvailableBannerVisible: boolean
-
-  /** Whether there is an update to showcase */
-  readonly isUpdateShowcaseVisible: boolean
 
   /** Whether we should ask the user to move the app to /Applications */
   readonly askToMoveToApplicationsFolderSetting: boolean

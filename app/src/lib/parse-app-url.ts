@@ -1,5 +1,6 @@
 import * as URL from 'url'
 import { testForInvalidChars } from './sanitize-ref-name'
+import { AllProtocols } from './pro-max/protocols'
 
 export interface IOAuthAction {
   readonly name: 'oauth'
@@ -68,6 +69,12 @@ export function parseAppURL(url: string): URLActionType {
   const hostname = parsedURL.hostname
   const unknown: IUnknownAction = { name: 'unknown', url }
   if (!hostname) {
+    return unknown
+  }
+
+  // Only act on links using one of this app's own schemes, never on those of
+  // GitHub Desktop or any other app.
+  if (!AllProtocols.some(protocol => `${protocol}:` === parsedURL.protocol)) {
     return unknown
   }
 

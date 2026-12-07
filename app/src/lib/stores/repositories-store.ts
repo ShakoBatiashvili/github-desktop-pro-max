@@ -25,6 +25,7 @@ import {
   GitHubAccountType,
   deriveApiType,
 } from '../api'
+import { Disposable } from 'event-kit'
 import { TypedBaseStore } from './base-store'
 import { WorkflowPreferences } from '../../models/workflow-preferences'
 import { clearTagsToPush } from './helpers/tags-to-push-storage'
@@ -74,7 +75,7 @@ export class RepositoriesStore extends TypedBaseStore<
 
   private emitQueued = false
 
-  /** Incremented whenever an update is requested, see `emitUpdatedRepositories`. */
+  /** Incremented whenever an update is requested, see `queueEmit`. */
   private updateVersion = 0
 
   public constructor(private readonly db: RepositoriesDatabase) {
@@ -301,6 +302,7 @@ export class RepositoriesStore extends TypedBaseStore<
   public async migrateAccountAssignments(
     accounts: ReadonlyArray<IAccountIdentity>
   ) {
+    let migrated = false
     await this.db.transaction(
       'rw',
       this.db.repositories,
@@ -328,10 +330,17 @@ export class RepositoriesStore extends TypedBaseStore<
             login,
             gitHubRepositoryID: ghRepo?.dbID ?? null,
           })
+          migrated = true
         }
       }
     )
-    this.emitUpdatedRepositories()
+    // Every window runs this at startup and finds nothing to migrate, which is
+    // not a change the other windows need to hear about.
+    if (migrated) {
+      this.emitUpdatedRepositories()
+    } else {
+      this.queueEmit()
+    }
   }
 
   /** Persist an explicit assignment and return the current repository. */
@@ -404,7 +413,8 @@ export class RepositoriesStore extends TypedBaseStore<
         }
       }
     )
-    this.emitUpdatedRepositories()
+    // Each cleared repository reported itself in `updateRepositoryAccount`.
+    this.queueEmit()
   }
 
   /**
@@ -475,7 +485,7 @@ export class RepositoriesStore extends TypedBaseStore<
     gitDir: string | undefined,
     opts?: AddRepositoryOptions
   ): Promise<Repository> {
-    const repository = await this.db.transaction(
+    const { repository, added } = await this.db.transaction(
       'rw',
       this.db.repositories,
       this.db.gitHubRepositories,
@@ -484,7 +494,7 @@ export class RepositoriesStore extends TypedBaseStore<
         const existing = await this.db.repositories.get({ path })
 
         if (existing !== undefined) {
-          return await this.toRepository(existing)
+          return { repository: await this.toRepository(existing), added: false }
         }
 
         const dbRepo: IDatabaseRepository = {
@@ -499,11 +509,20 @@ export class RepositoriesStore extends TypedBaseStore<
           gitDir,
         }
         const id = await this.db.repositories.add(dbRepo)
-        return this.toRepository({ id, ...dbRepo })
+        return {
+          repository: await this.toRepository({ id, ...dbRepo }),
+          added: true,
+        }
       }
     )
 
-    this.emitUpdatedRepositories()
+    // An update follows either way, for callers that wait for the repository to
+    // show up in one. Only an added repository is news to other windows.
+    if (added) {
+      this.emitUpdatedRepositories()
+    } else {
+      this.queueEmit()
+    }
 
     return repository
   }
@@ -1069,7 +1088,9 @@ export class RepositoriesStore extends TypedBaseStore<
     if (existingRepo !== undefined) {
       // If nothing has changed since the last time we persisted the API info
       // we can skip writing to the database and (more importantly) avoid
-      // telling store consumers that the repo store has changed.
+      // telling store consumers that the repo store has changed. That includes
+      // `onDidChangeLocally`: every window refreshes its GitHub metadata, and
+      // each unchanged refresh reported to the others would keep them busy.
       if (shallowEquals(existingRepo, updatedGitHubRepo)) {
         return this.toGitHubRepository(existingRepo, owner, parent)
       }
@@ -1200,6 +1221,35 @@ export class RepositoriesStore extends TypedBaseStore<
   }
 
   /**
+   * Re-reads every repository and emits them, because another window changed
+   * the repositories database. This is not a local change: it is never
+   * reported through `onDidChangeLocally`, so a window never tells the others
+   * about a change that it only learned from them.
+   */
+  public reload() {
+    this.queueEmit()
+  }
+
+  /**
+   * Register a function to be called after this window changed the
+   * repositories database (at every place that calls `emitUpdatedRepositories`)
+   * and never for `reload`.
+   */
+  public onDidChangeLocally(fn: () => void): Disposable {
+    return this.emitter.on('did-change-locally', fn)
+  }
+
+  /**
+   * Call after this window changed the repositories database: emits the
+   * repositories and reports the change to `onDidChangeLocally` listeners.
+   * Call `queueEmit` instead when the database did not change.
+   */
+  private emitUpdatedRepositories() {
+    this.queueEmit()
+    this.emitter.emit('did-change-locally')
+  }
+
+  /**
    * Helper method to emit updates consistently
    * (This is the only way we emit updates from this store.)
    *
@@ -1207,7 +1257,7 @@ export class RepositoriesStore extends TypedBaseStore<
    * while they're being read. The read is retried in that case, so listeners
    * never receive repositories older than ones a caller already got back.
    */
-  private emitUpdatedRepositories() {
+  private queueEmit() {
     this.updateVersion++
     if (!this.emitQueued) {
       this.emitQueued = true

@@ -43,7 +43,11 @@ import { readdir } from 'fs/promises'
 import { isTopMostDialog } from '../dialog/is-top-most'
 import memoizeOne from 'memoize-one'
 import { groupAccountsByHost } from '../../lib/group-accounts-by-host'
-import { SignInResult } from '../../lib/stores/sign-in-store'
+import {
+  getOAuthUnavailableMessage,
+  SignInResult,
+} from '../../lib/stores/sign-in-store'
+import { RegisteredApiType } from '../../lib/endpoint-api-type-registry'
 import { LinkButton } from '../lib/link-button'
 import { Row } from '../lib/row'
 import {
@@ -840,14 +844,18 @@ export class CloneRepository extends React.Component<
       return null
     }
     if (tab !== CloneRepositoryTab.GitHub) {
+      const unavailable = getOAuthUnavailableMessage(this.getTabApiType(tab))
       return (
         <CallToAction
           actionTitle={signInTitle}
           onAction={this.getSignInAction(tab)}
+          disabled={unavailable !== null}
         >
           <div>
-            Sign in to your {this.getTabName(tab)} account to access your
-            repositories.
+            {unavailable ??
+              `Sign in to your ${this.getTabName(
+                tab
+              )} account to access your repositories.`}
           </div>
         </CallToAction>
       )
@@ -879,6 +887,22 @@ export class CloneRepository extends React.Component<
       this.onGitHubAccountChanged(result.account)
     } else {
       this.props.dispatcher.changeCloneRepositoriesAccount(result.account)
+    }
+  }
+
+  private getTabApiType(
+    tab: Exclude<NonGenericCloneRepositoryTab, CloneRepositoryTab.GitHub>
+  ): RegisteredApiType {
+    if (tab === CloneRepositoryTab.Bitbucket) {
+      return 'bitbucket'
+    } else if (tab === CloneRepositoryTab.GitLab) {
+      return 'gitlab'
+    } else if (tab === CloneRepositoryTab.Forgejo) {
+      return 'forgejo'
+    } else if (tab === CloneRepositoryTab.Gitea) {
+      return 'gitea'
+    } else {
+      return assertNever(tab, `Unknown sign in tab: ${tab}`)
     }
   }
 

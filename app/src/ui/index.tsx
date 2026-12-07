@@ -49,7 +49,19 @@ import {
 } from '../lib/databases'
 import { shellNeedsPatching, updateEnvironmentForProcess } from '../lib/shell'
 import { installDevGlobals } from './install-globals'
-import { reportUncaughtException, sendErrorReport } from './main-process-proxy'
+import {
+  acknowledgeImportStateReset,
+  isImportStateResetPendingSync,
+  notifySharedStateChanged,
+  reportUncaughtException,
+  sendAdoptedTab,
+  sendErrorReport,
+} from './main-process-proxy'
+import {
+  SharedStateNotifyDelayMs,
+  createCoalescedNotifier,
+} from '../lib/workspace/shared-state-sync'
+import { resetRepositoryKeyedStateAfterImport } from '../lib/pro-max/repository-keyed-state'
 import { getOS } from '../lib/get-os'
 import {
   enableSourceMaps,
@@ -84,6 +96,10 @@ import { trampolineServer } from '../lib/trampoline/trampoline-server'
 import { TrampolineCommandIdentifier } from '../lib/trampoline/trampoline-command'
 import { createAskpassTrampolineHandler } from '../lib/trampoline/trampoline-askpass-handler'
 import { createCredentialHelperTrampolineHandler } from '../lib/trampoline/trampoline-credential-helper'
+import {
+  parseWindowLaunchOptions,
+  staleWorkspaceKeys,
+} from '../lib/workspace/window-slot'
 
 if (__DEV__) {
   installDevGlobals()
@@ -243,6 +259,51 @@ window.addEventListener('unhandledrejection', ev => {
   }
 })
 
+// If an import just replaced the repositories database, forget the Local
+// Storage state that was keyed by the old database's repository ids. This has
+// to happen before any store below reads Local Storage.
+try {
+  resetRepositoryKeyedStateAfterImport({
+    isPending: isImportStateResetPendingSync,
+    acknowledge: acknowledgeImportStateReset,
+    storage: localStorage,
+  })
+} catch (e) {
+  log.error('Could not reset repository-keyed state after an import', e)
+}
+
+// The main process tells the window how to start in the hash: its workspace
+// slot (`ws=`), its launch mode (`wsmode=`) and, for the launch window only,
+// the slots whose saved workspaces survive (`keep=`).
+const windowLaunch = parseWindowLaunchOptions(location.hash)
+
+// The launch window removes the saved workspaces of the windows that do not
+// come back, before the store below reads its own.
+if (windowLaunch.keepSlots !== null) {
+  try {
+    const keys = staleWorkspaceKeys(
+      Object.keys(localStorage),
+      windowLaunch.keepSlots
+    )
+    for (const key of keys) {
+      localStorage.removeItem(key)
+    }
+  } catch (e) {
+    log.error('Could not remove stale workspace keys', e)
+  }
+}
+
+// Keep this mount's startup options above. Future reloads should restore the
+// current workspace and leave the other windows' saved layouts alone.
+if (windowLaunch.keepSlots !== null || windowLaunch.mode === 'empty') {
+  const params = new URLSearchParams(location.hash.slice(1))
+  params.delete('keep')
+  if (windowLaunch.mode === 'empty') {
+    params.set('wsmode', 'restore')
+  }
+  history.replaceState(history.state, '', `#${params}`)
+}
+
 const gitHubUserStore = new GitHubUserStore(
   new GitHubUserDatabase('GitHubUserDatabase')
 )
@@ -325,7 +386,9 @@ const appStore = new AppStore(
   repositoryStateManager,
   apiRepositoriesStore,
   notificationsStore,
-  copilotStore
+  copilotStore,
+  windowLaunch.slot,
+  windowLaunch.mode
 )
 
 setCommitIdentityProvider(path =>
@@ -371,15 +434,10 @@ initializeRendererNotificationHandler(notificationsStore)
 trampolineUIHelper.setDispatcher(dispatcher)
 
 ipcRenderer.on('focus', () => {
-  const { selectedState } = appStore.getState()
-
-  // Refresh the currently selected repository on focus (if
-  // we have a selected repository, that is not cloning).
-  if (
-    selectedState &&
-    !(selectedState.type === SelectionType.CloningRepository)
-  ) {
-    dispatcher.refreshRepository(selectedState.repository)
+  // Refresh every repository shown in a pane on focus (not a clone; a missing
+  // one is checked again, which is how it recovers).
+  for (const repository of appStore.getVisibleRepositories()) {
+    dispatcher.refreshRepository(repository)
   }
 
   dispatcher.setAppFocusState(true)
@@ -403,6 +461,57 @@ ipcRenderer.on('cli-action', (_, action) =>
   dispatcher
     .dispatchCLIAction(action)
     .catch(e => log.error(`CLI action ${action.kind} failed`, e))
+)
+
+// The windows share the repositories database and the accounts (the `users`
+// entry and secure storage). Tell the others when this window changed them (not
+// when it only learned of a change from another one, see `reload` and
+// `reloadFromStorage`), and read them again when another window did.
+const sharedStateNotifier = createCoalescedNotifier(
+  notifySharedStateChanged,
+  SharedStateNotifyDelayMs,
+  {
+    setTimeout: (fn, ms) => window.setTimeout(fn, ms),
+    clearTimeout: handle => window.clearTimeout(handle),
+  }
+)
+
+repositoriesStore.onDidChangeLocally(() =>
+  sharedStateNotifier.notify('repositories')
+)
+accountsStore.onDidPersist(() => sharedStateNotifier.notify('accounts'))
+
+ipcRenderer.on('shared-state-changed', (_, kind) => {
+  if (kind === 'repositories') {
+    repositoriesStore.reload()
+  } else if (kind === 'accounts') {
+    accountsStore
+      .reloadFromStorage()
+      .catch(e =>
+        log.error('Could not reload the accounts changed in another window', e)
+      )
+  }
+})
+
+// Another window moves a tab here (see tab-move-coordinator.ts): take it and
+// answer with the same request id. An error answers 'failed', so that the
+// other window keeps its tab.
+ipcRenderer.on('adopt-tab', (_, requestId, repositoryId, path) => {
+  dispatcher
+    .adoptTab(repositoryId, path)
+    .catch(e => {
+      log.error('Could not adopt a tab from another window', e)
+      return 'failed' as const
+    })
+    .then(result => sendAdoptedTab(requestId, result))
+})
+
+// The main process says how many windows are open: when this window has loaded
+// and whenever one closes. Registered before App renders (and before it tells
+// the main process that it is ready), so the first count is not missed. The
+// store ignores a count that is not a whole number of at least 1.
+ipcRenderer.on('window-count-changed', (_, count) =>
+  dispatcher.setWindowCount(count)
 )
 
 // react-virtualized will use the literal string "grid" as the 'aria-label'

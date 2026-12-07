@@ -1,10 +1,12 @@
 import { join } from 'path'
 import { spawn, SpawnOptions } from 'child_process'
 import * as Fs from 'fs'
+import { getProductName } from '../app/package-info'
 import { getDistPath, getExecutableName } from './dist-info'
 
 const distPath = getDistPath()
-const productName = getExecutableName()
+const productName = getProductName()
+const executableName = getExecutableName()
 
 let binaryPath = ''
 if (process.platform === 'darwin') {
@@ -13,12 +15,12 @@ if (process.platform === 'darwin') {
     `${productName}.app`,
     'Contents',
     'MacOS',
-    `${productName}`
+    executableName
   )
 } else if (process.platform === 'win32') {
-  binaryPath = join(distPath, `${productName}.exe`)
+  binaryPath = join(distPath, `${executableName}.exe`)
 } else if (process.platform === 'linux') {
-  binaryPath = join(distPath, productName)
+  binaryPath = join(distPath, executableName)
 } else {
   console.error(`I dunno how to run on ${process.platform} ${process.arch} :(`)
   process.exit(1)

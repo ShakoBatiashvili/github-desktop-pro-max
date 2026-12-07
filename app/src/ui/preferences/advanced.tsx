@@ -1,28 +1,21 @@
 import * as React from 'react'
-import { ENABLE_TELEMETRY } from '../../lib/telemetry-flag'
 import { DialogContent } from '../dialog'
 import { Checkbox, CheckboxValue } from '../lib/checkbox'
 import { LinkButton } from '../lib/link-button'
-import { SamplesURL } from '../../lib/stats'
 import { isWindowsOpenSSHAvailable } from '../../lib/ssh/ssh'
 
 interface IAdvancedPreferencesProps {
   readonly useWindowsOpenSSH: boolean
-  readonly optOutOfUsageTracking: boolean
   readonly useExternalCredentialHelper: boolean
   readonly repositoryIndicatorsEnabled: boolean
   readonly hideWindowOnQuit: boolean
-  readonly autoInstallUpdates: boolean
   readonly onUseWindowsOpenSSHChanged: (checked: boolean) => void
-  readonly onOptOutofReportingChanged: (checked: boolean) => void
   readonly onUseExternalCredentialHelperChanged: (checked: boolean) => void
   readonly onRepositoryIndicatorsEnabledChanged: (enabled: boolean) => void
   readonly onHideWindowOnQuitChanged: (enabled: boolean) => void
-  readonly onAutoInstallUpdatesChanged: (enabled: boolean) => void
 }
 
 interface IAdvancedPreferencesState {
-  readonly optOutOfUsageTracking: boolean
   readonly canUseWindowsSSH: boolean
   readonly useExternalCredentialHelper: boolean
 }
@@ -35,7 +28,6 @@ export class Advanced extends React.Component<
     super(props)
 
     this.state = {
-      optOutOfUsageTracking: this.props.optOutOfUsageTracking,
       canUseWindowsSSH: false,
       useExternalCredentialHelper: this.props.useExternalCredentialHelper,
     }
@@ -47,15 +39,6 @@ export class Advanced extends React.Component<
 
   private async checkSSHAvailability() {
     this.setState({ canUseWindowsSSH: await isWindowsOpenSSHAvailable() })
-  }
-
-  private onReportingOptOutChanged = (
-    event: React.FormEvent<HTMLInputElement>
-  ) => {
-    const value = !event.currentTarget.checked
-
-    this.setState({ optOutOfUsageTracking: value })
-    this.props.onOptOutofReportingChanged(value)
   }
 
   private onUseExternalCredentialHelperChanged = (
@@ -83,21 +66,6 @@ export class Advanced extends React.Component<
     event: React.FormEvent<HTMLInputElement>
   ) => {
     this.props.onHideWindowOnQuitChanged(event.currentTarget.checked)
-  }
-
-  private onAutoInstallUpdatesChanged = (
-    event: React.FormEvent<HTMLInputElement>
-  ) => {
-    this.props.onAutoInstallUpdatesChanged(event.currentTarget.checked)
-  }
-
-  private reportDesktopUsageLabel() {
-    return (
-      <span>
-        Help Desktop Plus improve by submitting{' '}
-        <LinkButton uri={SamplesURL}>usage stats</LinkButton>
-      </span>
-    )
   }
 
   public render() {
@@ -129,20 +97,6 @@ export class Advanced extends React.Component<
             </p>
           </div>
         </div>
-        {ENABLE_TELEMETRY && (
-          <div className="advanced-section">
-            <h2>Usage</h2>
-            <Checkbox
-              label={this.reportDesktopUsageLabel()}
-              value={
-                this.state.optOutOfUsageTracking
-                  ? CheckboxValue.Off
-                  : CheckboxValue.On
-              }
-              onChange={this.onReportingOptOutChanged}
-            />
-          </div>
-        )}
         <h2>Network and credentials</h2>
         {this.renderSSHSettings()}
         <div className="advanced-section">
@@ -210,7 +164,6 @@ export class Advanced extends React.Component<
             app.
           </p>
         </div>
-        {__WIN32__ && this.renderAutoInstallUpdates()}
       </div>
     )
   }
@@ -223,30 +176,5 @@ export class Advanced extends React.Component<
       return 'Alt+F4'
     }
     return 'Ctrl+Q'
-  }
-
-  private renderAutoInstallUpdates() {
-    return (
-      <>
-        <Checkbox
-          label="Automatically download and install updates"
-          value={
-            this.props.autoInstallUpdates ? CheckboxValue.On : CheckboxValue.Off
-          }
-          onChange={this.onAutoInstallUpdatesChanged}
-          ariaDescribedBy="auto-install-updates-description"
-        />
-        <div
-          id="auto-install-updates-description"
-          className="settings-description"
-        >
-          <p>
-            Updates are downloaded in the background and installed the next time
-            the app restarts. You can check for updates manually from the About
-            dialog.
-          </p>
-        </div>
-      </>
-    )
   }
 }

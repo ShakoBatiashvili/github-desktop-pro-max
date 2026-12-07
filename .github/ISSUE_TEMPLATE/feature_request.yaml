@@ -1,35 +1,24 @@
-name: ⭐ Feature Request
-description: Submit a feature request
-type: feature
+name: Feature request
+description: Suggest a feature
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for submitting a feature request! This issue tracker is for [Desktop Plus](https://github.com/desktop-plus/desktop-plus). Please search the issue tracker to see if there is an existing issue for the feature you are requesting.
-  - type: checkboxes
-    id: ai-policy-acknowledgement
-    attributes:
-      label: AI Policy Acknowledgement
-      description: |
-        #### **Important:** Make sure you have read our [AI policy](https://desktop-plus.org/ai-policy) before submitting this feature request. Any submissions that violate it may be closed without further discussion.
-      options:
-        - label: I have read and understood the AI policy.
-          required: true
-    validations:
-      required: true
+        Thanks for suggesting a feature for GitHub Desktop Pro Max. This is a personal fork maintained in spare time, so replies are not guaranteed. Please search the existing issues first, and have a look at the plan in `docs/pro-max/PLAN.md`.
   - type: textarea
     id: the-feature-request
     attributes:
       label: The feature request
       description:
-        Write a clear and concise description of what the feature or problem is.
+        Write a clear and concise description of the feature or the problem it
+        solves.
     validations:
       required: true
   - type: textarea
     id: proposed-solution
     attributes:
       label: Proposed solution
-      description: Share how this will benefit Desktop Plus and its users.
+      description: Share how this would work and who it would help.
     validations:
       required: true
   - type: textarea

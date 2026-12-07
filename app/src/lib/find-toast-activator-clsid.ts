@@ -16,10 +16,10 @@ export function findToastActivatorClsid() {
       'Windows',
       'Start Menu',
       'Programs',
-      'Desktop Plus',
-      'Desktop Plus.lnk'
+      'GitHub Desktop Pro Max',
+      'GitHub Desktop Pro Max.lnk'
     ),
-    path.join(os.homedir(), 'Desktop', 'Desktop Plus.lnk'),
+    path.join(os.homedir(), 'Desktop', 'GitHub Desktop Pro Max.lnk'),
   ]
 
   for (const shortcutPath of shortcutPaths) {

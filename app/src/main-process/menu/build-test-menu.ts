@@ -9,22 +9,6 @@ export function buildTestMenu() {
 
   const testMenuItems: MenuItemConstructorOptions[] = []
 
-  if (__WIN32__) {
-    testMenuItems.push(separator, {
-      label: 'Command Line Tool',
-      submenu: [
-        {
-          label: 'Install',
-          click: emit('install-windows-cli'),
-        },
-        {
-          label: 'Uninstall',
-          click: emit('uninstall-windows-cli'),
-        },
-      ],
-    })
-  }
-
   const errorDialogsSubmenu: MenuItemConstructorOptions[] = [
     {
       label: 'Confirm Committing Conflicted Files',
@@ -123,16 +107,8 @@ export function buildTestMenu() {
       click: emit('test-cli-action'),
     },
     {
-      label: 'Send stats',
-      click: emit('test-send-stats'),
-    },
-    {
       label: 'Show popup',
       submenu: [
-        {
-          label: 'Release notes',
-          click: emit('test-release-notes-popup'),
-        },
         {
           label: 'Thank you',
           click: emit('test-thank-you-popup'),
@@ -144,10 +120,6 @@ export function buildTestMenu() {
         {
           label: 'Octicons',
           click: emit('test-icons'),
-        },
-        {
-          label: 'About dialog (test mode)',
-          click: emit('test-about-dialog'),
         },
         {
           label: 'Copilot snapshot card',
@@ -162,22 +134,6 @@ export function buildTestMenu() {
     {
       label: 'Show banner',
       submenu: [
-        {
-          label: 'Update banner',
-          click: emit('test-update-banner'),
-        },
-        {
-          label: 'Update banner (priority)',
-          click: emit('test-prioritized-update-banner'),
-        },
-        {
-          label: `Showcase Update banner`,
-          click: emit('test-showcase-update-banner'),
-        },
-        {
-          label: `${__DARWIN__ ? 'Apple silicon' : 'Arm64'} banner`,
-          click: emit('test-arm64-banner'),
-        },
         {
           label: 'Thank you',
           click: emit('test-thank-you-banner'),

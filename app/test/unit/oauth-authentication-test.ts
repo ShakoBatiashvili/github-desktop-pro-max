@@ -44,7 +44,6 @@ function deferred<T>() {
 }
 
 interface IAuthenticationResponses {
-  readonly featureFlag?: () => Promise<Response>
   readonly exchange?: () => Promise<Response>
   readonly user?: () => Promise<Response>
   readonly revoke?: (init?: RequestInit) => Promise<Response>
@@ -61,7 +60,7 @@ async function createAuthentication(
   const accountsStore = new AccountsStore(dataStore, secureStore)
   await accountsStore.getAll()
   t.after(API.setTokenProvider(accountsStore.resolveToken))
-  const signInStore = new SignInStore(accountsStore)
+  const signInStore = new SignInStore(accountsStore, true)
   const results: SignInResult[] = []
   const authenticated: Account[] = []
   const stateSnapshots: string[] = []
@@ -84,9 +83,6 @@ async function createAuthentication(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       assert.ok(typeof input === 'string')
       const url = new URL(input)
-      if (url.hostname === 'central.github.com') {
-        return responses.featureFlag?.() ?? Response.json({ enabled: true })
-      }
       if (url.pathname === '/login/oauth/access_token') {
         return responses.exchange?.() ?? Response.json(oauthResponse)
       }
@@ -144,6 +140,9 @@ async function createAuthentication(
     )
   }
   await signInStore.authenticateWithBrowser()
+  const startRequests = fetchMock.mock.calls.map(call =>
+    String(call.arguments[0])
+  )
   fetchMock.mock.resetCalls()
   const state = signInStore.getState()
   assert.ok(state?.kind === SignInStep.Authentication)
@@ -165,6 +164,7 @@ async function createAuthentication(
     action,
     fetchMock,
     openExternal,
+    startRequests,
   }
 }
 
@@ -425,27 +425,8 @@ describe('OAuth API integration', () => {
 })
 
 describe('OAuth sign-in integration', { timeout: 10_000 }, () => {
-  for (const enabled of [false, true]) {
-    it(`requests offline_access only when Central enables it (${enabled})`, async t => {
-      const harness = await createAuthentication(t, {
-        featureFlag: async () => Response.json({ enabled }),
-      })
-      const path = harness.openExternal.mock.calls[0].arguments[0]
-      assert.ok(path)
-      const url = new URL(path)
-      assert.strictEqual(
-        url.searchParams.get('scope')?.split(' ').includes('offline_access'),
-        enabled
-      )
-    })
-  }
-
-  it('opens legacy sign-in when Central is unavailable', async t => {
-    const harness = await createAuthentication(t, {
-      featureFlag: async () => {
-        throw new Error('Central unavailable')
-      },
-    })
+  it('requests plain long-lived tokens and makes no request to start sign-in', async t => {
+    const harness = await createAuthentication(t)
     const path = harness.openExternal.mock.calls[0].arguments[0]
     assert.ok(path)
     const url = new URL(path)
@@ -454,23 +435,23 @@ describe('OAuth sign-in integration', { timeout: 10_000 }, () => {
       'user',
       'workflow',
     ])
+    assert.deepStrictEqual(harness.startRequests, [])
   })
 
   for (const restart of [false, true]) {
     it(`does not open a stale browser after ${
       restart ? 'restarting' : 'cancelling'
-    } during the rollout check`, async t => {
+    } while the sign-in checks are pending`, async t => {
       const accounts = new AccountsStore(
         new InMemoryStore(),
         new AsyncInMemoryStore()
       )
-      const store = new SignInStore(accounts)
+      const store = new SignInStore(accounts, true)
       t.after(() => store.reset())
-      const response = deferred<Response>()
-      const started = deferred<void>()
-      t.mock.method(globalThis, 'fetch', async () => {
-        started.resolve()
-        return response.promise
+      const conflict = deferred<Error | null>()
+      t.mock.method(accounts, 'findApiTypeConflict', () => conflict.promise)
+      const fetchMock = t.mock.method(globalThis, 'fetch', async () => {
+        throw new Error('Unexpected request')
       })
       const openExternal = t.mock.method(
         shell,
@@ -479,17 +460,17 @@ describe('OAuth sign-in integration', { timeout: 10_000 }, () => {
       )
       store.beginDotComSignIn()
       const pending = store.authenticateWithBrowser()
-      await started.promise
       if (restart) {
         store.beginDotComSignIn()
       } else {
         store.reset()
       }
       const state = store.getState()
-      response.resolve(Response.json({ enabled: true }))
+      conflict.resolve(null)
       await pending
       assert.strictEqual(store.getState(), state)
       assert.strictEqual(openExternal.mock.callCount(), 0)
+      assert.strictEqual(fetchMock.mock.callCount(), 0)
     })
   }
 

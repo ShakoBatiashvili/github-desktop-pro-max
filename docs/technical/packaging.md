@@ -1,7 +1,8 @@
 # Building and Packaging Desktop
 
-This document outlines how Desktop is currently packaged for all platforms -
-there are some parts in common but then each platform has it's own quirks.
+This document outlines how Desktop is built and packaged. GitHub Desktop Pro
+Max builds for macOS on Apple Silicon only, and has no release or publishing
+step; the Windows and Linux packaging of upstream GitHub Desktop was removed.
 
 ## `webpack`
 
@@ -50,9 +51,9 @@ the version number you see in the **About** view of GitHub Desktop.
 
 ## `changelog.json`
 
-This file is used to track user-facing changes associated with each Desktop
-release. This can include new features, bug fixes, improvements or even removed
-features.
+In upstream GitHub Desktop this file tracks the user-facing changes of each
+release. GitHub Desktop Pro Max has no release notes, so it only holds the
+minimal structure that `script/validate-changelog.ts` and the app accept.
 
 ## `script/build.ts`
 
@@ -78,8 +79,10 @@ Packaging app for platform darwin x64 using electron v2.0.9
 WARNING: Code sign failed; please retry manually. Error: No identity found for signing.
 ```
 
-This is fine for development purposes, but code-signing is highly recommended
-when distributing Desktop to end users.
+This is fine for development purposes. GitHub Desktop Pro Max always signs
+ad hoc (identity `-`), for development and production builds alike, so no
+signing certificate is needed; it is meant to be built and installed locally,
+not distributed.
 
 ## `script/package.ts`
 
@@ -93,33 +96,3 @@ application bundle and performed the required code-signing.
 
 The generated app is compressed into a `.zip` archive, reducing the download
 size by ~60%.
-
-### Windows
-
-Desktop uses `electron-winstaller` to generate two installers:
-
- - a [Squirrel](https://github.com/Squirrel/Squirrel.Windows)-based `.exe` that
-   does not require elevated permissions to install
- - an installer based on [Windows Installer](https://docs.microsoft.com/en-us/windows/desktop/msi/windows-installer-portal)
-   that supports being installed by administrators. Please note that this is a
-   partial solution and this still leverages `%LOCALAPPDATA%` when each users
-   runs the app for the first time. See [#1086](https://github.com/desktop/desktop/issues/1086)
-   for an ongoing discussion about alternatives.
-
-Other things to note about the Windows packaging process:
-
- - `electron-winstaller` is responsible for signing these installers
- - Squirrel supports generating delta packages (representing the difference
-   between this version and the previous version) to avoid downloading bytes
-   that haven't changed. This has been enabled for Desktop, and requires
-   downloading the previous version from Central to generate the delta package.
-
-### Linux
-
-Refer to the [`shiftkey/desktop`](https://github.com/shiftkey/desktop) fork
-for packaging details about Linux.
-
-## `script/publish.ts`
-
-This script uploads the packaging artifacts to our S3 bucket, which is then
-verified before the build is made available to users.

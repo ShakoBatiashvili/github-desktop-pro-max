@@ -1,47 +1,31 @@
-name: 🐛 Bug Report
+name: Bug report
 description: File a bug report
-type: bug
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for submitting a bug report! This issue tracker is for [Desktop Plus](https://github.com/desktop-plus/desktop-plus). Please search the issue tracker to see if there is an existing issue for the bug you are reporting.
-  - type: checkboxes
-    id: ai-policy-acknowledgement
-    attributes:
-      label: AI Policy Acknowledgement
-      description: |
-        #### **Important:** Make sure you have read our [AI policy](https://desktop-plus.org/ai-policy) before submitting this feature request. Any submissions that violate it may be closed without further discussion.
-      options:
-        - label: I have read and understood the AI policy.
-          required: true
-    validations:
-      required: true
+        Thanks for reporting a bug in GitHub Desktop Pro Max. This is a personal fork maintained in spare time, so replies are not guaranteed. Please search the existing issues first.
   - type: textarea
     id: the-problem
     attributes:
       label: The problem
       description:
-        Describe the issue you are experiencing with Desktop Plus. Provide a
-        clear and concise description of what you were trying to do and what
-        happened, along with any error messages you encountered.
+        Describe what you were trying to do and what happened, along with any
+        error messages you saw.
     validations:
       required: true
   - type: input
     id: version
     attributes:
-      label: Release version
-      description:
-        Open 'Help' -> 'About Desktop Plus' menu item to see the app version.
+      label: App version
+      description: Open the About window from the app menu to see the version.
     validations:
       required: true
   - type: input
     id: operating-system
     attributes:
-      label: Operating system and distro
-      description:
-        'Enter the specific operating system version you are running (example:
-        Windows 10, Ubuntu 20.04)'
+      label: macOS version
+      description: 'For example: macOS 15.1 on Apple Silicon'
     validations:
       required: true
   - type: textarea
@@ -55,22 +39,20 @@ body:
         3. Scroll down to '....'
         4. See error
   - type: input
-    id: specific-to-desktop-plus
+    id: also-in-official-app
     attributes:
-      label: Specific to Desktop Plus?
+      label: Does it also happen in the official GitHub Desktop?
       description:
-        Download the [official GitHub Desktop app](https://desktop.github.com).
-        Does the issue also occur there, or is it specific to Desktop Plus?
+        If you have the official app installed, does the same problem occur
+        there, or only here?
   - type: textarea
     id: logs
     attributes:
       label: Log files
       description:
-        Please upload a log file from a day you experienced the issue. To access
-        the log files go to the menu and select `Help` > `Show Logs`.
-      placeholder:
-        You can attach log files by clicking this area to highlight it and then
-        dragging the files in.
+        Attach a log file from a day you experienced the issue. To open the log
+        folder, choose `Help` > `Show Logs in Finder`. Remove tokens and other
+        secrets first.
   - type: textarea
     id: screenshots
     attributes:
@@ -80,5 +62,4 @@ body:
     id: additional-context
     attributes:
       label: Additional context
-      description:
-        Add any other context about the problem you are experiencing here.
+      description: Add any other context about the problem here.

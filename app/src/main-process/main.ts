@@ -1,3 +1,4 @@
+import './enforce-isolation'
 import '../lib/logging/main/install'
 
 import {
@@ -10,8 +11,8 @@ import {
   session,
   systemPreferences,
   nativeTheme,
+  screen,
   WebContents,
-  autoUpdater,
 } from 'electron'
 import * as Fs from 'fs'
 import * as Path from 'path'
@@ -20,11 +21,8 @@ import { AppWindow } from './app-window'
 import { buildDefaultMenu, getAllMenuItems } from './menu'
 import { shellNeedsPatching, updateEnvironmentForProcess } from '../lib/shell'
 import { parseAppURL } from '../lib/parse-app-url'
-import {
-  handleSquirrelEvent,
-  installWindowsCLI,
-  uninstallWindowsCLI,
-} from './squirrel-updater'
+import { AllProtocols, shouldRegisterProtocols } from '../lib/pro-max/protocols'
+import { withProductToken } from '../lib/pro-max/user-agent'
 import { fatalError } from '../lib/fatal-error'
 
 import { log as writeLog } from './log'
@@ -40,14 +38,12 @@ import { buildContextMenu } from './menu/build-context-menu'
 import { OrderedWebRequest } from './ordered-webrequest'
 import { installAuthenticatedImageFilter } from './authenticated-image-filter'
 import { createAuthenticatedImageTokenResolver } from './authenticated-image-token-resolver'
+import { createTabMoveCoordinator } from './tab-move-coordinator'
 import { installAliveOriginFilter } from './alive-origin-filter'
 import { installSameOriginFilter } from './same-origin-filter'
 import * as ipcMain from './ipc-main'
 import * as ipcWebContents from './ipc-webcontents'
-import {
-  getArchitecture,
-  isAppRunningUnderARM64Translation,
-} from '../lib/get-architecture'
+import { getArchitecture } from '../lib/get-architecture'
 import { buildSpellCheckMenu } from './menu/build-spell-check-menu'
 import { getMainGUID, saveGUIDFile } from '../lib/get-main-guid'
 import {
@@ -66,14 +62,38 @@ import {
 } from './notifications'
 import parseCommandLineArgs from 'minimist'
 import { CLIAction } from '../lib/cli-action'
+import { MaxWorkspaceSlot } from '../lib/workspace/window-slot'
+import { isSharedStateKind } from '../lib/workspace/shared-state-sync'
 import {
-  getConfigMigrationResult,
-  migrateLegacyConfigDir,
-} from './migrate-config-dir'
-
-// Migrate the config directory from a previous app name (if needed) before
-// anything touches the userData directory.
-migrateLegacyConfigDir()
+  parseWindowWorkspaceSummary,
+  pickWindowForRepositoryPath,
+} from '../lib/workspace/window-routing'
+import {
+  emptyWindowSession,
+  IWindowSession,
+  planWindowRestore,
+  withFocusedSlot,
+  withWindowClosed,
+  withWindowOpened,
+} from '../lib/workspace/window-session'
+import { IRect, placeNewWindow } from '../lib/workspace/window-placement'
+import { TabDropTarget, tabDropTarget } from '../lib/workspace/tab-move'
+import {
+  ICreateWindowOptions,
+  nextWindowSlot,
+  restoreWindows,
+} from './window-restore'
+import { readWindowSession, writeWindowSession } from './window-session-file'
+import {
+  freezeWindowSession,
+  isWindowSessionFrozen,
+  unfreezeWindowSession,
+} from './window-session-freeze'
+import {
+  acknowledgeImportStateResetDone,
+  importRepositoriesAtStartup,
+  isImportStateResetPending,
+} from './profile-import-glue'
 
 app.setAppLogsPath()
 enableSourceMaps()
@@ -85,13 +105,51 @@ if (__LINUX__) {
   app.commandLine.appendSwitch('use-system-ca')
 }
 
-app.userAgentFallback = app.userAgentFallback.replace(
-  'DesktopPlus',
-  'GitHubDesktop'
-)
+// Every request names this app, in line with getUserAgent() in lib/http.ts.
+// Electron's default token comes from the app name, so it is
+// `GitHubDesktopProMax-dev` in a development build and missing altogether when
+// the app runs unpackaged (as the first isolated launch showed); set it.
+app.userAgentFallback = withProductToken(app.userAgentFallback, __APP_VERSION__)
 
 const windows = new Map<number, AppWindow>()
 let lastFocusedWindowId: number | null = null
+
+/**
+ * The ids of the windows that have had the focus, the most recently focused
+ * first: 'browser-window-focus' moves an id to the front and a closed window's
+ * id is removed. A window that never had the focus is not in it (see
+ * windowsByFocus).
+ */
+const focusOrder = new Array<number>()
+
+// The slots of the open windows, saved for the next launch to open again (see
+// window-session.ts). Declared before anything can call handleUncaughtException.
+let windowSession: IWindowSession = emptyWindowSession
+
+/** Slots of the last session whose windows are not created yet (see restoreWindows). */
+const reservedSlots = new Set<number>()
+
+/**
+ * Saves the window session, unless it is frozen (see window-session-freeze.ts:
+ * set by before-quit, handleUncaughtException, restart-app and the import's
+ * relaunch; cleared by cancel-quitting) or nothing changed.
+ */
+function saveWindowSession(next: IWindowSession): void {
+  if (isWindowSessionFrozen() || next === windowSession) {
+    return
+  }
+  windowSession = next
+  writeWindowSession(app.getPath('userData'), next)
+}
+
+/** Saves which window had the focus last, for the next launch to focus it. */
+function saveFocusedWindowSlot(): void {
+  const focusedWindow =
+    lastFocusedWindowId === null ? undefined : windows.get(lastFocusedWindowId)
+  saveWindowSession(
+    withFocusedSlot(windowSession, focusedWindow?.workspaceSlot ?? null)
+  )
+}
 
 const launchTime = now()
 
@@ -103,6 +161,10 @@ const pendingOnDidLoadFns = new Array<OnDidLoadFn>()
 
 function handleUncaughtException(error: Error) {
   preventQuit = true
+
+  // The windows are destroyed below, not closed by the user: the next launch
+  // opens them all again.
+  freezeWindowSession()
 
   // If we haven't got a window we'll assume it's because
   // we've just launched and haven't created it yet.
@@ -137,23 +199,15 @@ function getExtraErrorContext(): Record<string, string> {
 /** Extra argument for the protocol launcher on Windows */
 const protocolLauncherArg = '--protocol-launcher'
 
-const possibleProtocols = new Set(['x-github-client'])
-if (__DEV_SECRETS__) {
-  possibleProtocols.add('x-github-desktop-dev-auth')
-} else {
-  possibleProtocols.add('x-github-desktop-auth')
-}
-// Also support Desktop Classic's protocols.
-if (__DARWIN__) {
-  possibleProtocols.add('github-mac')
-} else if (__WIN32__) {
-  possibleProtocols.add('github-windows')
-}
+// The only URL schemes this app registers, for development and production
+// builds alike. They differ from GitHub Desktop's own so both apps can be
+// installed side by side; never register (or unregister) any other scheme.
+const possibleProtocols = new Set<string>(AllProtocols)
 
 // On Windows, in order to get notifications properly working for dev builds,
 // we'll want to set the right App User Model ID from production builds.
 if (__WIN32__ && __DEV__) {
-  app.setAppUserModelId('com.squirrel.DesktopPlus.DesktopPlus')
+  app.setAppUserModelId('com.squirrel.GitHubDesktopProMax.GitHubDesktopProMax')
 }
 
 app.on('window-all-closed', () => {
@@ -172,22 +226,7 @@ process.on('uncaughtException', (error: Error) => {
   handleUncaughtException(error)
 })
 
-let handlingSquirrelEvent = false
-if (__WIN32__ && process.argv.length > 1) {
-  const arg = process.argv[1]
-  const promise = handleSquirrelEvent(arg)
-
-  if (promise) {
-    handlingSquirrelEvent = true
-    promise
-      .catch(e => log.error(`Failed handling Squirrel event: ${arg}`, e))
-      .then(() => app.quit())
-  }
-}
-
-if (!handlingSquirrelEvent) {
-  handleCommandLineArguments(process.argv)
-}
+handleCommandLineArguments(process.argv)
 
 initializeDesktopNotifications()
 app.on('before-quit', () => terminateDesktopNotifications())
@@ -226,24 +265,64 @@ function normalizeRepositoryPath(path: string) {
   return __WIN32__ ? normalized.toLowerCase() : normalized
 }
 
-function findWindowForRepositoryPath(rawTargetPath: string): AppWindow | null {
-  const targetPath = normalizeRepositoryPath(rawTargetPath)
-  const allWindows = getAppWindows().filter(w => w.hasSelectedRepositoryPath())
-  const windowsSortedFromMostSpecificToLeast = allWindows.toSorted(
-    (a, b) => b.selectedRepositoryPath.length - a.selectedRepositoryPath.length
-  )
+/**
+ * The loaded windows that are not destroyed: those that have had the focus
+ * first, the most recently focused first, then the others in creation order.
+ */
+function windowsByFocus(): ReadonlyArray<AppWindow> {
+  const loaded = getAppWindows().filter(w => !w.isDestroyed() && w.isLoaded)
 
-  for (const window of windowsSortedFromMostSpecificToLeast) {
-    const candidatePath = normalizeRepositoryPath(window.selectedRepositoryPath)
-    if (
-      targetPath === candidatePath ||
-      targetPath.startsWith(candidatePath + Path.sep)
-    ) {
-      return window
+  const focused = new Array<AppWindow>()
+  for (const id of focusOrder) {
+    const window = loaded.find(w => w.id === id)
+    if (window !== undefined) {
+      focused.push(window)
     }
   }
 
-  return null // fallback to getLoadedTargetWindow()
+  return [...focused, ...loaded.filter(w => !focusOrder.includes(w.id))]
+}
+
+/**
+ * The window that has the repository at (or containing) the path: as its
+ * focused repository, or else in a tab. The most recently focused window wins
+ * a tie (see pickWindowForRepositoryPath). Null when none has it, then the
+ * caller falls back to getLoadedTargetWindow().
+ */
+function findWindowForRepositoryPath(rawTargetPath: string): AppWindow | null {
+  const windowId = pickWindowForRepositoryPath(
+    windowsByFocus().map(window => ({
+      windowId: window.id,
+      activePath: window.selectedRepositoryPath,
+      tabPaths: window.workspaceSummary.tabRepositoryPaths,
+    })),
+    rawTargetPath,
+    normalizeRepositoryPath,
+    Path.sep
+  )
+
+  return windowId === null ? null : windows.get(windowId) ?? null
+}
+
+/** Tells a loaded window how many windows are open. */
+function sendWindowCount(window: AppWindow): void {
+  if (window.isLoaded && !window.isDestroyed()) {
+    ipcWebContents.send(
+      window.webContents,
+      'window-count-changed',
+      windows.size
+    )
+  }
+}
+
+/**
+ * Tells every loaded window how many windows are open. Called when a window has
+ * loaded and when one has closed (which has left `windows` by then).
+ */
+function broadcastWindowCount(): void {
+  for (const window of getAppWindows()) {
+    sendWindowCount(window)
+  }
 }
 
 function getLoadedTargetWindow() {
@@ -280,7 +359,21 @@ function getMenuOwnerWindowId(): number | null {
 app.on('browser-window-focus', (_, browserWindow) => {
   if (windows.has(browserWindow.id)) {
     lastFocusedWindowId = browserWindow.id
+
+    // This window is now the most recently focused.
+    const index = focusOrder.indexOf(browserWindow.id)
+    if (index !== -1) {
+      focusOrder.splice(index, 1)
+    }
+    focusOrder.unshift(browserWindow.id)
   }
+})
+
+// A quit closes every window, which must not be saved as the user closing
+// them: record which one had the focus, then freeze the session.
+app.on('before-quit', () => {
+  saveFocusedWindowSlot()
+  freezeWindowSession()
 })
 
 function sendAppMenuToAllWindows() {
@@ -313,36 +406,37 @@ function broadcastOAuthAction(action: ReturnType<typeof parseAppURL>) {
   }
 }
 
-let isDuplicateInstance = false
-// If we're handling a Squirrel event we don't want to enforce single instance.
-// We want to let the updated instance launch and do its work. It will then quit
-// once it's done.
-if (!handlingSquirrelEvent) {
-  const gotSingleInstanceLock = app.requestSingleInstanceLock()
-  isDuplicateInstance = !gotSingleInstanceLock
+const gotSingleInstanceLock = app.requestSingleInstanceLock()
+const isDuplicateInstance = !gotSingleInstanceLock
 
-  app.on('second-instance', async (event, args, workingDirectory) => {
-    const handledAction = await handleCommandLineArguments(args)
-    if (handledAction) {
-      return
-    }
-    const mainWindow = getTargetWindow()
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) {
-        mainWindow.restore()
-      }
+// The one-time, restricted import of the repository list from GitHub Desktop.
+// It must run before any window opens the database, and never in a duplicate
+// instance, whose database may be in use by the instance that owns the lock.
+if (!isDuplicateInstance) {
+  importRepositoriesAtStartup()
+}
 
-      if (!mainWindow.isVisible()) {
-        mainWindow.show()
-      }
-
-      mainWindow.focus()
-    }
-  })
-
-  if (isDuplicateInstance) {
-    app.quit()
+app.on('second-instance', async (event, args, workingDirectory) => {
+  const handledAction = await handleCommandLineArguments(args)
+  if (handledAction) {
+    return
   }
+  const mainWindow = getTargetWindow()
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) {
+      mainWindow.restore()
+    }
+
+    if (!mainWindow.isVisible()) {
+      mainWindow.show()
+    }
+
+    mainWindow.focus()
+  }
+})
+
+if (isDuplicateInstance) {
+  app.quit()
 }
 
 if (shellNeedsPatching(process)) {
@@ -405,9 +499,9 @@ async function handleCommandLineArguments(argv: string[]): Promise<boolean> {
 
   if (isWindowsProtocolLaunch || isLinuxProtocolLaunch) {
     // On Windows we'll end up getting called with something like
-    // `--protocol-launcher --allow-file-access-from-files x-github-client://..`
+    // `--protocol-launcher --allow-file-access-from-files x-github-desktop-pro-max-client://..`
     // which minimist naturally interprets as
-    // `--allow-file-access-from-files=x:/github-client`. This is due to
+    // `--allow-file-access-from-files=x:/github-desktop-pro-max-client`. This is due to
     // Chromium's hot take on parsing command line arguments, see:
     // https://github.com/electron/electron/issues/20322#issuecomment-534137321
     // So while we could add '--allow-file...' as a boolean we can't know for
@@ -469,7 +563,7 @@ function handleCLIAction(action: CLIAction, forceNewWindow = false) {
   // action up from the pending queue, so creating another one here would just
   // leave a redundant blank window behind.
   if (forceNewWindow && app.isReady()) {
-    createWindow(window => {
+    createWindow({ mode: 'empty' }, window => {
       window.focus()
       window.sendCLIAction(action)
     })
@@ -515,15 +609,32 @@ if (process.env.GITHUB_DESKTOP_DISABLE_HARDWARE_ACCELERATION) {
 }
 
 app.on('ready', () => {
-  if (isDuplicateInstance || handlingSquirrelEvent) {
+  if (isDuplicateInstance) {
     return
   }
 
   readyTime = now() - launchTime
 
-  possibleProtocols.forEach(protocol => setAsDefaultProtocolClient(protocol))
+  if (
+    shouldRegisterProtocols({
+      hasUserDataDirSwitch: app.commandLine.hasSwitch('user-data-dir'),
+    })
+  ) {
+    possibleProtocols.forEach(protocol => setAsDefaultProtocolClient(protocol))
+  } else {
+    log.info('Not registering the URL schemes in a --user-data-dir launch')
+  }
 
-  createWindow()
+  // Open the windows of the last session: the launch window now, the others
+  // once it has loaded. The plan is saved first, so that a crash before they
+  // have all opened still leaves them in the session.
+  // Not `session`: that is Electron's, used below.
+  const lastSession = readWindowSession(app.getPath('userData'))
+  const plan = planWindowRestore(lastSession, {
+    importPending: isImportStateResetPending(),
+  })
+  saveWindowSession({ openSlots: plan.slots, focusedSlot: null })
+  restoreWindows(plan, { createWindow: o => createWindow(o), reservedSlots })
 
   const orderedWebRequest = new OrderedWebRequest(
     session.defaultSession.webRequest
@@ -567,6 +678,22 @@ app.on('ready', () => {
   })
   ipcMain.on('resolved-image-token', (event, requestId, token) => {
     imageTokenResolver.acceptResponse(event.sender, requestId, token)
+  })
+
+  // A window changed shared state: tell every other window which kind it was
+  // (never the data), so that it reads the database again.
+  ipcMain.on('notify-shared-state-changed', (event, kind) => {
+    const sender = getAppWindowFromWebContents(event.sender)
+    // The kind comes from a renderer: pass on nothing but a known one.
+    if (sender === null || !isSharedStateKind(kind)) {
+      return
+    }
+
+    for (const window of getAppWindows()) {
+      if (window.id !== sender.id && !window.webContents.isDestroyed()) {
+        ipcWebContents.send(window.webContents, 'shared-state-changed', kind)
+      }
+    }
   })
 
   ipcMain.on('update-preferred-app-menu-item-labels', (event, labels) => {
@@ -729,48 +856,11 @@ app.on('ready', () => {
     clipboard.writeText(text)
   )
 
-  // Each window checks for updates on its own schedule, but they share the
-  // same autoUpdater, which fails if Update.exe is already running with other
-  // arguments. Every window receives the outcome of the check in progress.
-  let isCheckingForUpdates = false
-  let isUpdateDownloaded = false
-  const onUpdateCheckFinished = () => {
-    isCheckingForUpdates = false
-  }
-  autoUpdater.on('error', onUpdateCheckFinished)
-  autoUpdater.on('update-not-available', onUpdateCheckFinished)
-  autoUpdater.on('update-downloaded', () => {
-    isCheckingForUpdates = false
-    isUpdateDownloaded = true
-  })
-
-  ipcMain.handle('check-for-updates', async (event, url) => {
-    // Checking again once an update is staged would make Squirrel report that
-    // no update is available (or download a second one), so windows opened
-    // later just learn about the pending update instead.
-    if (isUpdateDownloaded) {
-      ipcWebContents.send(event.sender, 'auto-updater-update-downloaded')
-      return undefined
-    }
-
-    const appWindow = getAppWindowFromWebContents(event.sender)
-    if (isCheckingForUpdates || appWindow === null) {
-      return undefined
-    }
-
-    isCheckingForUpdates = true
-    const error = await appWindow.checkForUpdates(url)
-    if (error !== undefined) {
-      isCheckingForUpdates = false
-    }
-    return error
-  })
-
-  ipcMain.on('quit-and-install-updates', event =>
-    getAppWindowFromWebContents(event.sender)?.quitAndInstallUpdate()
-  )
-
   ipcMain.on('restart-app', () => {
+    // app.exit() closes the windows without before-quit: record the focus
+    // and keep them in the session, so that the relaunch opens them again.
+    saveFocusedWindowSlot()
+    freezeWindowSession()
     app.relaunch()
     app.exit()
   })
@@ -778,7 +868,7 @@ app.on('ready', () => {
   ipcMain.on('quit-app', () => app.quit())
 
   ipcMain.on('open-repository-in-new-window', (_, path: string) => {
-    createWindow(window => {
+    createWindow({ mode: 'empty' }, window => {
       window.sendCLIAction({
         kind: 'open-repository',
         path,
@@ -793,6 +883,136 @@ app.on('ready', () => {
 
   ipcMain.on('set-window-selected-repository', (event, path: string | null) =>
     getAppWindowFromWebContents(event.sender)?.setSelectedRepositoryPath(path)
+  )
+
+  // The tabs of a window, for routing `open-repository` actions and for the
+  // "Move to Window" menu of the other windows.
+  ipcMain.on('set-window-workspace-summary', (event, summary) => {
+    // The summary comes from a renderer: store nothing but a well-formed one.
+    const parsed = parseWindowWorkspaceSummary(summary)
+    if (parsed === null) {
+      log.warn('Ignored a malformed window workspace summary')
+      return
+    }
+
+    getAppWindowFromWebContents(event.sender)?.setWorkspaceSummary(parsed)
+  })
+
+  // The other loaded, visible windows, by ascending slot.
+  ipcMain.handle('get-move-tab-targets', async event => {
+    const askingWindow = getAppWindowFromWebContents(event.sender)
+    if (askingWindow === null) {
+      return []
+    }
+
+    return windowsByFocus()
+      .filter(
+        // A minimized window is still open and can take a tab.
+        w => w.id !== askingWindow.id && (w.isVisible() || w.isMinimized())
+      )
+      .map(w => ({
+        windowId: w.id,
+        slot: w.workspaceSlot,
+        activeRepositoryName: w.workspaceSummary.activeRepositoryName,
+        tabCount: w.workspaceSummary.tabRepositoryPaths.length,
+      }))
+      .sort((a, b) => a.slot - b.slot)
+  })
+
+  // Where the drag of a tab that has just ended was released, from the cursor:
+  // a dragend carries no usable position once the drag leaves the window. The
+  // window may have closed while the drag ended, and nothing here may reject
+  // into the renderer: 'source' asks for no move.
+  ipcMain.handle('resolve-tab-drop', async (event): Promise<TabDropTarget> => {
+    try {
+      const source = getAppWindowFromWebContents(event.sender)
+      if (source === null || source.isDestroyed()) {
+        return { kind: 'source' }
+      }
+
+      return tabDropTarget(
+        screen.getCursorScreenPoint(),
+        source.id,
+        windowsByFocus().map(w => ({
+          windowId: w.id,
+          bounds: w.getBounds(),
+          isVisible: w.isVisible() && !w.isMinimized(),
+        }))
+      )
+    } catch (e) {
+      log.error('Could not find where a tab was dropped', e)
+      return { kind: 'source' }
+    }
+  })
+
+  // Moving a tab to another window (see tab-move-coordinator.ts): the target
+  // takes it first; the source closes its tab only once the target has.
+  const tabMoveCoordinator = createTabMoveCoordinator({
+    findWindow: id => {
+      const window = windows.get(id)
+      return window !== undefined && window.isLoaded && !window.isDestroyed()
+        ? window
+        : null
+    },
+    openWindow: (source, at, signal) =>
+      new Promise(resolve => {
+        // With every slot in use createWindow hands back an open window (see
+        // reuseWindowAtSlotLimit), maybe the source itself: open none.
+        const slot = nextWindowSlot([
+          ...getAppWindows().map(w => w.workspaceSlot),
+          ...reservedSlots,
+        ])
+        if (slot === null || signal.aborted) {
+          resolve(null)
+          return
+        }
+
+        const window = createWindow({
+          mode: 'empty',
+          slot,
+          placement: tabWindowPlacement(source, at),
+        })
+        // The move gave up on the window before it loaded: close it.
+        const onAbort = () => {
+          if (!window.isDestroyed()) {
+            window.closeWindow()
+          }
+          resolve(null)
+        }
+        signal.addEventListener('abort', onAbort, { once: true })
+        window.onDidLoad(() => {
+          signal.removeEventListener('abort', onAbort)
+          resolve(window)
+        })
+        window.onClosed(() => {
+          signal.removeEventListener('abort', onAbort)
+          resolve(null)
+        })
+      }),
+    closeWindow: w => {
+      const window = windows.get(w.id)
+      if (window !== undefined && !window.isDestroyed()) {
+        window.closeWindow()
+      }
+    },
+    // The user sees where the tab went.
+    revealWindow: w => {
+      const window = windows.get(w.id)
+      if (window !== undefined && !window.isDestroyed()) {
+        window.revealAndFocus()
+      }
+    },
+  })
+
+  // The request comes from a renderer: the coordinator checks its shape.
+  ipcMain.handle('move-tab-to-window', async (event, request) =>
+    getAppWindowFromWebContents(event.sender) === null
+      ? 'failed'
+      : tabMoveCoordinator.move(event.sender, request)
+  )
+
+  ipcMain.on('adopted-tab', (event, requestId, result) =>
+    tabMoveCoordinator.acceptAdoptResult(event.sender, requestId, result)
   )
 
   ipcMain.on('minimize-window', event =>
@@ -836,11 +1056,6 @@ app.on('ready', () => {
   ipcMain.on('set-window-zoom-factor', (event, zoomFactor: number) =>
     getAppWindowFromWebContents(event.sender)?.setWindowZoomFactor(zoomFactor)
   )
-
-  if (__WIN32__) {
-    ipcMain.on('install-windows-cli', installWindowsCLI)
-    ipcMain.on('uninstall-windows-cli', uninstallWindowsCLI)
-  }
 
   /**
    * An event sent by the renderer asking for a copy of the current
@@ -909,14 +1124,6 @@ app.on('ready', () => {
    * An event sent by the renderer asking for the executable path
    */
   ipcMain.handle('get-exec-path', async () => process.execPath)
-
-  /**
-   * An event sent by the renderer asking for whether the app is running under
-   * rosetta translation
-   */
-  ipcMain.handle('is-running-under-arm64-translation', async () =>
-    isAppRunningUnderARM64Translation(app)
-  )
 
   /**
    * An event sent by the renderer asking to move the app to the application
@@ -1033,10 +1240,6 @@ app.on('ready', () => {
 
   ipcMain.handle('get-main-process-config', async () => readMainProcessConfig())
 
-  ipcMain.handle('get-config-migration-result', async () =>
-    getConfigMigrationResult()
-  )
-
   ipcMain.handle(
     'update-main-process-config',
     async (_, configDiff) => await updateMainProcessConfig(configDiff)
@@ -1075,16 +1278,26 @@ app.on('ready', () => {
   })
 
   ipcMain.on('cancel-quitting', event => {
+    unfreezeWindowSession()
     for (const window of getAppWindows()) {
       window.cancelQuitting()
     }
     event.returnValue = true
   })
+
+  ipcMain.on('is-import-state-reset-pending', event => {
+    event.returnValue = isImportStateResetPending()
+  })
+
+  ipcMain.on('acknowledge-import-state-reset', () =>
+    acknowledgeImportStateResetDone()
+  )
 })
 
 app.on('activate', () => {
   if (windows.size === 0) {
-    createWindow()
+    // No keepSlots: no saved workspace is removed.
+    createWindow({ mode: 'launch' })
     return
   }
 
@@ -1116,9 +1329,28 @@ app.on(
   }
 )
 
-function createWindow(onWindowDidLoad?: OnDidLoadFn) {
-  const window = new AppWindow()
+function createWindow(
+  options: ICreateWindowOptions,
+  onWindowDidLoad?: OnDidLoadFn
+): AppWindow {
+  // Each open window has its own workspace slot: by default the lowest one
+  // that no open window uses and no window of the last session still waits for.
+  const slot =
+    options.slot ??
+    nextWindowSlot([
+      ...getAppWindows().map(w => w.workspaceSlot),
+      ...reservedSlots,
+    ])
+  if (slot === null) {
+    return reuseWindowAtSlotLimit(onWindowDidLoad)
+  }
+
+  const window = new AppWindow(
+    { slot, mode: options.mode, keepSlots: options.keepSlots ?? null },
+    options.placement ?? cascadedPlacement(options)
+  )
   windows.set(window.id, window)
+  saveWindowSession(withWindowOpened(windowSession, slot))
 
   if (__DEV__) {
     const {
@@ -1144,6 +1376,13 @@ function createWindow(onWindowDidLoad?: OnDidLoadFn) {
 
   window.onClosed(() => {
     windows.delete(window.id)
+    const focusIndex = focusOrder.indexOf(window.id)
+    if (focusIndex !== -1) {
+      focusOrder.splice(focusIndex, 1)
+    }
+    saveWindowSession(withWindowClosed(windowSession, slot))
+    // The closed window is out of `windows` now: the others learn the new count.
+    broadcastWindowCount()
     if (!__DARWIN__ && windows.size === 0 && !preventQuit) {
       app.quit()
     }
@@ -1156,6 +1395,8 @@ function createWindow(onWindowDidLoad?: OnDidLoadFn) {
       loadTime: window.loadTime!,
       rendererReadyTime: window.rendererReadyTime!,
     })
+    // This window and every loaded one learn how many windows are open.
+    broadcastWindowCount()
 
     const fns = pendingOnDidLoadFns.splice(0, pendingOnDidLoadFns.length)
     for (const fn of fns) {
@@ -1167,8 +1408,98 @@ function createWindow(onWindowDidLoad?: OnDidLoadFn) {
     window.onDidLoad(() => onWindowDidLoad(window))
   }
 
+  // `onDidLoad` fires for the first load only. A renderer that reloads starts
+  // over with one window, and would keep that until a window opened or closed:
+  // tell this window the count again. The first load is skipped (the window is
+  // not loaded yet, and the broadcast above tells it).
+  window.webContents.on('did-finish-load', () => sendWindowCount(window))
+
   window.load()
 
+  return window
+}
+
+/**
+ * Where an 'empty' window without explicit bounds opens: next to the window it
+ * was opened from, inside that window's display. Other windows, and an 'empty'
+ * one with no window to open it from, use their slot's saved bounds (null).
+ */
+function cascadedPlacement(options: ICreateWindowOptions): IRect | null {
+  const opener = options.mode === 'empty' ? getTargetWindow() : null
+  if (opener === null) {
+    return null
+  }
+
+  const openerBounds = opener.getBounds()
+  return placeNewWindow(
+    openerBounds,
+    null,
+    screen.getDisplayMatching(openerBounds).workArea
+  )
+}
+
+/**
+ * Where the window for a moved tab opens: with its tab strip under the drop
+ * point `at` (inside the display nearest to it), or else next to the source
+ * window. Undefined when the source window is gone: createWindow then places
+ * it next to the focused window.
+ */
+function tabWindowPlacement(
+  source: WebContents,
+  at: { readonly x: number; readonly y: number } | null
+): IRect | undefined {
+  const sourceWindow = getAppWindowFromWebContents(source)
+  if (sourceWindow === null || sourceWindow.isDestroyed()) {
+    return undefined
+  }
+
+  const bounds = sourceWindow.getBounds()
+  if (at === null) {
+    return placeNewWindow(
+      bounds,
+      null,
+      screen.getDisplayMatching(bounds).workArea
+    )
+  }
+
+  // Window bounds are whole pixels.
+  const point = { x: Math.round(at.x), y: Math.round(at.y) }
+  return placeNewWindow(
+    bounds,
+    point,
+    screen.getDisplayNearestPoint(point).workArea
+  )
+}
+
+/**
+ * Every window slot is in use (see nextWindowSlot), so no window can open.
+ * Reveals and focuses the window that had the focus last and gives it what was
+ * meant for the new window, so that no action is lost.
+ */
+function reuseWindowAtSlotLimit(onWindowDidLoad?: OnDidLoadFn): AppWindow {
+  log.warn(
+    `All ${MaxWorkspaceSlot + 1} window slots are in use: not opening a window`
+  )
+
+  const window =
+    (lastFocusedWindowId === null
+      ? undefined
+      : windows.get(lastFocusedWindowId)) ?? getTargetWindow()
+  if (window === null) {
+    // Cannot happen: a launch reserves at most MaxWorkspaceSlot slots, so
+    // when every slot is in use at least one window is open.
+    throw new Error('Every window slot is in use, but no window is open')
+  }
+
+  window.revealAndFocus()
+  if (onWindowDidLoad !== undefined) {
+    // `did-load` is emitted once, so a window that has loaded runs it now.
+    if (window.isLoaded) {
+      onWindowDidLoad(window)
+    } else {
+      window.onDidLoad(() => onWindowDidLoad(window))
+    }
+  }
   return window
 }
 

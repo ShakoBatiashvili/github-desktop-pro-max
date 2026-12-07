@@ -30,10 +30,11 @@ export async function migrateLegacyCredential(
   readonly pending: boolean
 }> {
   const { refreshToken, tokenExpiresAt } = legacy
-  // Versioned credentials already hold their refresh token, and GitHub
-  // accounts and personal access tokens never had one.
+  // A generation belongs to a newer sign-in. Its access-only credential
+  // must not acquire refresh metadata left in `users` by an older build.
   if (
     credential === null ||
+    credential.signInId !== undefined ||
     credential.refreshToken !== undefined ||
     !isToken(refreshToken) ||
     !isThirdPartyOAuthAccount(account)

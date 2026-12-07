@@ -232,6 +232,126 @@ describe('main-process menu', () => {
       )
     })
 
+    const submenuOf = (
+      template: ReadonlyArray<Electron.MenuItemConstructorOptions>,
+      find: (item: Electron.MenuItemConstructorOptions) => boolean
+    ) => {
+      const submenu = template.find(find)?.submenu
+      assert.ok(Array.isArray(submenu))
+      return submenu as ReadonlyArray<Electron.MenuItemConstructorOptions>
+    }
+
+    /** Every accelerator in the template, submenus included. */
+    const acceleratorsOf = (
+      items: ReadonlyArray<Electron.MenuItemConstructorOptions>
+    ): ReadonlyArray<string> =>
+      items.flatMap(item => [
+        ...(typeof item.accelerator === 'string' ? [item.accelerator] : []),
+        ...(Array.isArray(item.submenu) ? acceleratorsOf(item.submenu) : []),
+      ])
+
+    // The labels below and the Window menu are the macOS ones.
+    const macOnly = { skip: process.platform !== 'darwin' }
+
+    it('the File menu has Close Tab on CmdOrCtrl+W', macOnly, () => {
+      const template = buildDefaultMenuTemplate(baseParams)
+      const file = submenuOf(template, item => item.label === 'File')
+      const ids = file.map(item => item.id)
+
+      const closeTab = file.find(item => item.id === 'close-tab')
+      assert.ok(closeTab !== undefined)
+      assert.strictEqual(closeTab.label, 'Close Tab')
+      assert.strictEqual(closeTab.accelerator, 'CmdOrCtrl+W')
+      assert.strictEqual(typeof closeTab.click, 'function')
+      assert.strictEqual(
+        ids.indexOf('close-tab'),
+        ids.indexOf('new-window') + 1
+      )
+    })
+
+    it('the window close item is on CmdOrCtrl+Alt+Shift+W', macOnly, () => {
+      const template = buildDefaultMenuTemplate(baseParams)
+      const windowMenu = submenuOf(template, item => item.role === 'window')
+      const close = windowMenu.find(item => item.role === 'close')
+
+      assert.ok(close !== undefined)
+      assert.strictEqual(close.accelerator, 'CmdOrCtrl+Alt+Shift+W')
+    })
+
+    it(
+      'the Window menu has Move Tab to New Window without an accelerator',
+      macOnly,
+      () => {
+        const template = buildDefaultMenuTemplate(baseParams)
+        const windowMenu = submenuOf(template, item => item.role === 'window')
+        const move = windowMenu.find(
+          item => item.id === 'move-tab-to-new-window'
+        )
+
+        assert.ok(move !== undefined)
+        assert.strictEqual(move.label, 'Move Tab to New Window')
+        assert.strictEqual(move.accelerator, undefined)
+        assert.strictEqual(typeof move.click, 'function')
+
+        // After the close item, set off by a separator on each side.
+        assert.deepStrictEqual(
+          windowMenu.map(item =>
+            item.type === 'separator' ? 'separator' : item.role ?? item.id
+          ),
+          [
+            'minimize',
+            'zoom',
+            'close',
+            'separator',
+            'move-tab-to-new-window',
+            'separator',
+            'front',
+          ]
+        )
+      }
+    )
+
+    it(
+      'the View menu has Split Tab Right, Show Next Tab and Show Previous Tab',
+      macOnly,
+      () => {
+        const template = buildDefaultMenuTemplate(baseParams)
+        const view = submenuOf(template, item => item.label === 'View')
+        const tail = view.slice(-4)
+
+        assert.strictEqual(tail[0].type, 'separator')
+        assert.deepStrictEqual(
+          tail.slice(1).map(item => [item.id, item.label, item.accelerator]),
+          [
+            ['split-tab-right', 'Split Tab Right', 'CmdOrCtrl+\\'],
+            ['show-next-tab', 'Show Next Tab', 'CmdOrCtrl+Shift+]'],
+            ['show-previous-tab', 'Show Previous Tab', 'CmdOrCtrl+Shift+['],
+          ]
+        )
+        for (const item of tail.slice(1)) {
+          assert.strictEqual(typeof item.click, 'function')
+        }
+      }
+    )
+
+    it('each workspace accelerator is used exactly once', macOnly, () => {
+      const accelerators = acceleratorsOf(buildDefaultMenuTemplate(baseParams))
+
+      for (const accelerator of [
+        'CmdOrCtrl+W',
+        'CmdOrCtrl+\\',
+        'CmdOrCtrl+Shift+]',
+        'CmdOrCtrl+Shift+[',
+        'CmdOrCtrl+Alt+Shift+W',
+      ]) {
+        assert.strictEqual(
+          accelerators.filter(a => a === accelerator).length,
+          1,
+          accelerator
+        )
+      }
+    })
+
     it('has no duplicate access keys for any combination of label-affecting parameters', () => {
       const combinationCount = 1 << variantKeys.length
 

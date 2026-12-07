@@ -71,6 +71,12 @@ import { Branch, IAheadBehind } from '../../models/branch'
 import { BranchesTab } from '../../models/branches-tab'
 import { CloneRepositoryTab } from '../../models/clone-repository-tab'
 import { CloningRepository } from '../../models/cloning-repository'
+import { PaneId, TabId } from '../../lib/workspace/workspace-state'
+import {
+  AdoptTabResult,
+  MoveTabResult,
+  MoveTabTarget,
+} from '../../lib/workspace/tab-move'
 import { Commit, ICommitContext, CommitOneLine } from '../../models/commit'
 import { ICommitMessage } from '../../models/commit-message'
 import { CommitMode } from '../../models/commit-mode'
@@ -452,6 +458,89 @@ export class Dispatcher {
     persistSelection: boolean = true
   ): Promise<Repository | null> {
     return this.appStore._selectRepository(repository, persistSelection)
+  }
+
+  /**
+   * Open the repository in a tab: focus it if it is visible, else show it in
+   * the active pane. The same as `selectRepository`.
+   */
+  public openRepositoryInTab(
+    repository: Repository | CloningRepository
+  ): Promise<Repository | null> {
+    return this.selectRepository(repository)
+  }
+
+  /** Open the repository in a new pane right of the active one. */
+  public openRepositoryInSplit(
+    repository: Repository | CloningRepository
+  ): Promise<Repository | null> {
+    return this.appStore._openRepositoryInSplit(repository)
+  }
+
+  /** Show the workspace tab in the active pane. */
+  public activateTab(tabId: TabId): Promise<void> {
+    return this.appStore._activateWorkspaceTab(tabId)
+  }
+
+  /** Close the workspace tab (never the only one). */
+  public closeTab(tabId: TabId): Promise<void> {
+    return this.appStore._closeWorkspaceTab(tabId)
+  }
+
+  /**
+   * Move the workspace tab to another window or a new one. The tab leaves this
+   * window only once the target has taken it ('opened' or 'focused'); the only
+   * tab leaving closes this window.
+   */
+  public moveTabToWindow(
+    tabId: TabId,
+    target: MoveTabTarget
+  ): Promise<MoveTabResult> {
+    return this.appStore._moveWorkspaceTab(tabId, target)
+  }
+
+  /** Record how many app windows are open (ignores an invalid count). */
+  public setWindowCount(count: number): void {
+    this.appStore._setWindowCount(count)
+  }
+
+  /**
+   * Take a tab of another window: open the repository with the id, if it is
+   * at `path`, in a tab of the active pane (or focus its tab).
+   */
+  public adoptTab(repositoryId: number, path: string): Promise<AdoptTabResult> {
+    return this.appStore._adoptWorkspaceTab(repositoryId, path)
+  }
+
+  /** Move the workspace tab to `toIndex` in the tab strip. */
+  public reorderTab(tabId: TabId, toIndex: number): Promise<void> {
+    return this.appStore._reorderWorkspaceTab(tabId, toIndex)
+  }
+
+  /**
+   * Show the workspace tab in a new pane right of the active one, or after the
+   * last pane with `placement: 'end'`.
+   */
+  public splitTab(
+    tabId: TabId,
+    options?: { readonly placement?: 'active' | 'end' }
+  ): Promise<void> {
+    return this.appStore._splitWorkspaceTab(tabId, options)
+  }
+
+  /** Focus the pane (and select its repository). */
+  public focusPane(paneId: PaneId): Promise<void> {
+    return this.appStore._focusWorkspacePane(paneId)
+  }
+
+  /** Close the pane; its tab stays in the tab strip. */
+  public closePane(paneId: PaneId): Promise<void> {
+    return this.appStore._closeWorkspacePane(paneId)
+  }
+
+  /** Set the pane widths, as fractions of the pane area. */
+  public resizePanes(widths: ReadonlyArray<number>): Promise<void> {
+    return this.appStore._resizeWorkspacePanes(widths)
   }
 
   /** Change the selected section in the repository. */
@@ -1419,20 +1508,6 @@ export class Dispatcher {
   }
 
   /**
-   * Set the update banner's visibility
-   */
-  public setUpdateBannerVisibility(isVisible: boolean) {
-    return this.appStore._setUpdateBannerVisibility(isVisible)
-  }
-
-  /**
-   * Set the update show case visibility
-   */
-  public setUpdateShowCaseVisibility(isVisible: boolean) {
-    return this.appStore._setUpdateShowCaseVisibility(isVisible)
-  }
-
-  /**
    * Set the banner state for the application
    */
   public setBanner(state: Banner) {
@@ -1979,11 +2054,6 @@ export class Dispatcher {
   /** Report any stats if needed. */
   public reportStats(): Promise<void> {
     return this.appStore._reportStats()
-  }
-
-  /** Send the current stats without affecting the daily reporting schedule. */
-  public sendStats(): Promise<boolean> {
-    return this.appStore._sendStats()
   }
 
   /** Changes the URL for the remote that matches the given name  */
@@ -3672,10 +3742,6 @@ export class Dispatcher {
     this.appStore._setHideWindowOnQuit(hideWindowOnQuit)
   }
 
-  public setAutoInstallUpdates(autoInstallUpdates: boolean) {
-    this.appStore._setAutoInstallUpdates(autoInstallUpdates)
-  }
-
   public setCommitSpellcheckEnabled(commitSpellcheckEnabled: boolean) {
     this.appStore._setCommitSpellcheckEnabled(commitSpellcheckEnabled)
   }
@@ -5043,13 +5109,17 @@ export class Dispatcher {
     this.statsStore.recordPullRequestReviewDialogSwitchToPullRequest(reviewType)
   }
 
-  public showUnreachableCommits(selectedTab: UnreachableCommitsTab) {
+  public showUnreachableCommits(
+    repository: Repository,
+    selectedTab: UnreachableCommitsTab
+  ) {
     this.statsStore.increment(
       'multiCommitDiffUnreachableCommitsDialogOpenedCount'
     )
 
     this.showPopup({
       type: PopupType.UnreachableCommits,
+      repository,
       selectedTab,
     })
   }
@@ -5240,11 +5310,13 @@ export class Dispatcher {
   }
 
   public async createPushProtectionBypass(
+    repository: Repository | null,
     reason: BypassReasonType,
     placeholderId: string,
     bypassURL: string
   ): Promise<IAPICreatePushProtectionBypassResponse | null> {
     return this.appStore._createPushProtectionBypass(
+      repository,
       reason,
       placeholderId,
       bypassURL
