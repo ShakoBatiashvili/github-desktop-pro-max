@@ -33,10 +33,10 @@ The owner approved the Phase 4 visual review. Tag `promax-p4` was pushed and ver
 | 0 Base | Desktop Plus merged onto GitHub Desktop 3.7.1, baseline recorded (`BASES.md`) | done |
 | 1 Identity and isolation | own name, schemes, keychain, OAuth, icon, no update/telemetry, restricted importer, isolation tooling, coexistence checks | done; pushed; tag `promax-p1` |
 | 2 Workspace core | tabs, panes, dividers, live refresh, menus, popups, e2e 11 of 11 | done; pushed; tag `promax-p2` |
-| 3 Multiple windows | window lifecycle and restore, shared repository list and accounts, routing, tab moves, menu moves, drag-out, e2e (11 of 11, plus the Phase 2 and stock specs still green) | done (Tasks 19a to 19k, all reviewed); tag `promax-p3`; real cross-window dragging needs the owner's manual check |
+| 3 Multiple windows | window lifecycle and restore, shared repository list and accounts, routing, tab moves, menu moves, drag-out, e2e (11 of 11, plus the Phase 2 and stock specs still green) | done (Tasks 19a to 19k, all reviewed); tag `promax-p3`; native dragging was part of the owner's manual acceptance |
 | 4 Design pass | Task 20 design and Task 21 implementation and [captures](screenshots/) complete | Owner approved visuals and `promax-p4` was published. |
-| 5 Hardening and install | tasks 22a to 25c, 23a to 23c | Packaged checks and install passed. Manual repository import passed. Live sign-in succeeded. Private fetch awaits organization approval, and the remaining owner checks are open. |
-| Website | GitHub Pages refresh published with current status, screenshots and guides. Owner visual review open. | live |
+| 5 Hardening and install | tasks 22a to 25c, 23a to 23c | Complete. Packaged checks, install, import and sign-in passed. The owner accepted private fetch and manual checks. `promax-p5` is published. |
+| Website | GitHub Pages refresh published and accepted, with screenshots, guides and the completed roadmap. | live |
 
 Live demo site: <https://shakobatiashvili.github.io/github-desktop-pro-max/> (orphan `gh-pages` branch, kept in a
 separate git worktree next to the repository, `../github-desktop-pro-max-site`; plain HTML, CSS and JS).
@@ -206,9 +206,9 @@ The measurements and the published `promax-p4` tag are recorded in [PROGRESS.md]
 | 25a | Complete. Two local read-only reviewers, 36 ledger rulings, four Important findings assigned to 25b. |
 | 25b | Complete. Scoped re-review and full verification passed at `44a58229d`. |
 | 23b | Complete. Signed production build and isolated packaged checks passed from `44a58229d`. |
-| 23c | Install and the owner's first launch: **one continuous owner session**, an owner checklist, never an agent step |
-| 25c | Scan, push, draft PR into the frozen `pro-max/review-base`, final report (controller) |
-| S3 | The website has real screenshots and feature guides. Owner visual review remains open. |
+| 23c | Complete. Signed install, import, sign-in and owner acceptance recorded. |
+| 25c | Complete. Publication scan, tag, [draft PR #1](https://github.com/ShakoBatiashvili/github-desktop-pro-max/pull/1) and local closeout report recorded. |
+| S3 | Complete. Live screenshots, guides and Phase 5 roadmap accepted. |
 
 Phase 5 decisions D1 to D10 (in `TASKS.md`) fix the details, for example: the draft PR is created with
 `--repo ShakoBatiashvili/github-desktop-pro-max` explicit and base != head verified, never into `desktop/desktop`;
@@ -232,15 +232,12 @@ Things only the owner can do or confirm (list them again in the final report):
 - Enable private vulnerability reporting for `SECURITY.md`; supply a real contact for `CODE_OF_CONDUCT.md`.
 - Optionally change the repository description (still upstream's text). The site is linked in the README.
 - **Never distribute a built app** (it contains the OAuth secret).
-- Visual review of Phase 4 (Task 21) and the website refresh (S3).
-- The first launch of the installed app (Task 23c) and the decision whether to quit the real GitHub Desktop for the
-  first import.
-- A correction owed to the owner: the app requests **long-lived tokens** (the OAuth App has expiring tokens off).
+- The app requests **long-lived tokens**. Keep expiring tokens off in the OAuth app used to build it.
 
-Still open in the owner session: authenticated private fetch after organization approval, simultaneous installed operation
-with the original GitHub Desktop, Dock and Finder icon appearances, and real cross-window tab dragging.
-The installed manual import and relaunch passed with an unchanged original profile fingerprint. The packaged
-suite recorded the user agent and background network requests. See `PROGRESS.md` for the evidence.
+The owner accepted the manual session, private fetch and the website review for closeout.
+The last observed private fetch met an organization OAuth restriction. The installed manual
+import preserved the original profile fingerprint. The packaged suite recorded the user agent
+and network requests. See `PROGRESS.md` for the evidence limits and ongoing owner actions.
 
 Known product limits, by decision: drag from the repository-list row to split is **not** in v1 (tab drag and
 Cmd+click are); unsaved commit drafts do not move with a tab; a repository open in two windows does double

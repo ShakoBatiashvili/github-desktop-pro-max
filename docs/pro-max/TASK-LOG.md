@@ -13,9 +13,9 @@ rulings or incidents. Rulings are in `RULINGS.md`; open findings are in `DEFERRE
 | 2 Workspace core | 12, 13, 14, 15a, 15b, 15c, 16a, 16b, 17, 18 | 10 | complete; gate passed, `promax-p2` pushed |
 | 3 Multiple windows | 19a to 19k | 11 | 11 of 11 complete; gate passed (tsc x2, lint, 5240 of 5242 unit tests with 2 pre-existing skips, preflight 0, e2e 11/11 + 11/11 + 3/3); tag `promax-p3` |
 | 4 Design pass | 20, 21 | 2 | 2 complete. Owner approved the visuals and `promax-p4` is published. |
-| 5 Hardening and install | 22a to 25c | 12 | 10 complete. Packaged checks passed. |
-| Website track | S1, S2, S3 | 3 | 2 complete (S1, S2). S3 is deployed and awaits owner visual review. |
-| **Total** | | **50** | **47 complete, 2 in progress, 1 not started** |
+| 5 Hardening and install | 22a to 25c | 12 | 12 complete. Owner accepted installation and manual checks. `promax-p5` published. |
+| Website track | S1, S2, S3 | 3 | 3 complete. The refreshed website was accepted and the Phase 5 roadmap was published. |
+| **Total** | | **50** | **50 complete** |
 
 Unit-test counts are written as total / pass / skipped from the last full `npm run test:unit` run before the task
 was marked complete (0 failures wherever a full run is recorded). A full run is not recorded for Task 1; Tasks 19e and
@@ -101,7 +101,8 @@ Phase 3 is complete (19a to 19k). Gate: tsc (both configs), lint, the full unit 
 | 25a | Final review and deferred triage | complete | Reviewed `53ac66ebe` | Two independent read-only reviews found four Important issues and zero Critical issues. | Static review | 36 controller rulings in the local ledger. |
 | 25b | Fix wave | complete | `53ac66ebe..44a58229d` | One follow-up closed the remaining Important findings. Scoped re-review passed. | 5296 / 5294 / 2; 40 script tests | 31 isolated e2e tests passed, 13 opt-in skips. Reviewed source head `44a58229d`. |
 | 23b | Production build and packaged checks | complete | Built `44a58229d`; Task record | Signature, bundle identity, process coexistence and scheme handlers verified. | See 25b | 31 packaged tests passed with 13 opt-in skips. All seven performance scenarios passed. |
-| 23c | Install and the owner's first launch | in progress | Pending | Install signature, identity and manual import passed. | Owner session | Legacy handlers, keychain attributes and the original profile fingerprint were unchanged across the import. The owner confirmed splitting and Pro Max logged a successful sign-in. Organization approval is needed for private fetch. Concurrent operation and other owner checks remain open. |
+| 23c | Install and the owner's first launch | complete | `ee02c3a23` | Signed install, real import, sign-in and split panes recorded. | Owner session | Owner accepted private fetch and the remaining manual checks. A successful private fetch retry and a side-by-side sign-in comparison have no recorded result. |
+| 25c | Scan, push, draft PR and final report | complete | `promax-p5` at `ee02c3a23` | [draft PR #1](https://github.com/ShakoBatiashvili/github-desktop-pro-max/pull/1) against frozen `pro-max/review-base`. | Preflight passed | Full publication scan and local Phase 5 report recorded. |
 
 ## Website track
 
@@ -109,11 +110,7 @@ Phase 3 is complete (19a to 19k). Gate: tsc (both configs), lint, the full unit 
 | --- | --- | --- | --- | --- | --- | --- |
 | S1 | Design brief and the page (opus) | complete | `gh-pages` branch 2685176be..5a2bab3ed (2685176be; fixes 4ed635611, b9062806c, 8ec903028, 32b486f62, 5a2bab3ed) | needs fixes (0 Critical, 2 Important: an unverified sign-in claim, a broken 404 favicon); 1 round, 13 findings addressed, re-review clean | not applicable | Original interactive mock labelled illustrative; Lighthouse accessibility, best-practices and SEO at 100. |
 | S2 | Publish and verify (controller) | complete | `gh-pages` pushed; roadmap refreshed in 9371a86d3 | not applicable | not applicable | Controller scan clean. Pages auto-enabled by the push, the live page was verified, and README links to it. |
-| S3 | Refresh after the app exists (after Tasks 21 and 23) | published, owner review open | `gh-pages` `d3aef56a1` | Live HTTPS verified. | Isolated app capture and browser checks passed. | Current status, eight app screenshots and guides for Pro Max and inherited Desktop Plus workflows. |
-
-## Not started
-
-25c: Scan, push, draft PR and the final report (controller)
+| S3 | Refresh after the app exists (after Tasks 21 and 23) | complete | `gh-pages` `df49cdc44` | Owner accepted the refreshed site. | Isolated app capture and browser checks passed. | Eight app screenshots, feature guides and the completed Phase 5 roadmap. |
 
 Phase 5 runs in the order 22a, 22b, 22c, 22d, 23a, 24a, 24b, 25a, 25b, 23b, 23c, 25c (review and fixes come before
 the production build).

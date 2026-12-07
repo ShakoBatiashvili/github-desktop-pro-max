@@ -49,8 +49,8 @@ app/test/e2e/README.md, script/pro-max/README.md.
   (multiple windows, Tasks 19a-19k) passed its gate: both tsc configs, lint, preflight (0 hits), unit tests 5242 run /
   5240 pass / 0 fail / 2 skipped (pre-existing), and real isolated launches: windows.e2e 11/11, workspace.e2e 11/11,
   app-launch.e2e 3/3.
-- 47 of the plan's 50 task units are done (94%). The owner approved the 36 light and dark captures and
-  the `promax-p4` tag was published and verified on December 7.
+- All 50 task units are complete. The owner approved the 36 light and dark captures, the website
+  refresh and the Phase 5 manual checklist. Tags `promax-p4` and `promax-p5` are published.
 - Task 22b is complete. Adding a repository through a symlink reuses the existing tab. All five hardening
   scenarios and the full isolated suite passed (30 passed, two opt-in capture tests skipped). Unit tests passed
   5,252 of 5,254 with two existing skips. PROGRESS.md contains the acceptance matrix and regression evidence.
@@ -65,24 +65,19 @@ app/test/e2e/README.md, script/pro-max/README.md.
 - Task 25a reviewed the complete branch and recorded all 36 ledger rulings. Task 25b closed the findings and the
   scoped re-review passed at `44a58229d`. Task 23b signed and verified the production bundle from that head.
 - Task 23c installed and verified Pro Max 3.7.1 in Applications. The owner's manual import passed, with an
-  unchanged original profile fingerprint, legacy URL handlers and keychain attributes. Live sign-in and splitting
-  succeeded. Private fetch is blocked by the organization's OAuth app access policy.
+  unchanged original profile fingerprint, legacy URL handlers and Keychain attributes. Live sign-in and splitting
+  succeeded. The owner accepted private fetch for closeout. The last observed fetch met the organization’s OAuth policy.
 - The 480 px compact header shows the worktree, branch and push/pull buttons with their full accessible names.
   Workspace e2e uses toBeInViewport for branch and push/pull.
-- The first packaged smoke launch verified the network token and coexistence while GitHub Desktop ran. The live
-  owner session still covers Dock and Finder appearance, an authenticated private fetch and native cross-window
-  dragging. The import needed a manual relaunch because GitHub Desktop was running at the initial launch.
+- The packaged smoke launch verified the network token and coexistence while GitHub Desktop ran.
+  The owner accepted the manual checks. Measured results and evidence limits are recorded in PROGRESS.md.
 
-# 3. NEXT, IN THIS ORDER (details: HANDOVER.md section 9; full text: TASKS.md)
+# 3. RELEASE CLOSEOUT
 
- A. Phase 4 is approved and tagged `promax-p4`.
- B. Finish the owner acceptance in Task 23c with an authenticated fetch and the coexistence checks, then run
-    Task 25c to scan, tag promax-p5, open the draft PR and prepare the final report.
- C. Task S3 is deployed at `d3aef56a1` with current status, app screenshots and feature guides. Owner visual
-    review remains open. The HTTPS page and automated browser checks passed.
- D. The draft PR (25c) goes into `pro-max/review-base`, a frozen branch that DOES NOT EXIST YET: Task 25c creates it
-    (`git push origin <sha>:refs/heads/pro-max/review-base`, see TASKS.md Task 25c). Use `--repo
-    ShakoBatiashvili/github-desktop-pro-max` explicitly, verify base != head, never target desktop/desktop.
+- `promax-p5` points to `ee02c3a23`. The installed source was `44a58229d`. Later trunk changes are Markdown only.
+- [draft PR #1](https://github.com/ShakoBatiashvili/github-desktop-pro-max/pull/1) preserves the complete fork review against `pro-max/review-base` at `6cba9e984`.
+- The approved GitHub Pages roadmap is published at `df49cdc44`.
+- The local final report is `.superpowers/sdd/TASKS/phase5-report.md`. The owner actions are listed in PROGRESS.md.
 
 # 4. HARD SAFETY RULES (never break; the owner's real GitHub Desktop and sign-ins live on this machine)
 
@@ -138,7 +133,7 @@ app/test/e2e/README.md, script/pro-max/README.md.
 Contact the owner only when all phases are done, on a real blocker, or for the single short note after Task 21. The
 owner-only items you must list in the final report: enable private vulnerability reporting for SECURITY.md; give a
 real contact for CODE_OF_CONDUCT.md; optionally change the repository description (still upstream's text);
-never distribute a built app; finish the installed acceptance checks (Task 23c) and review the refreshed website; the app requests long-lived tokens (the OAuth App has expiring tokens off).
+never distribute a built app; the installed acceptance and website review are complete; the app requests long-lived tokens (the OAuth App has expiring tokens off).
 Known product limits by decision: dragging a repository-list row to split is NOT in v1 (tab drag and Cmd+click are);
 Cmd+W is Close Tab, Close Window is Cmd+Opt+Shift+W. Report progress as "N of 50 units (P%)", only at a phase gate or
 when blocked.

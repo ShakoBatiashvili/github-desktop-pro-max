@@ -733,3 +733,17 @@ The owner accepted the refreshed website for Phase 5 closeout.
 6. Optional maintenance includes installing the CLI shim, assigning `DISABLE`
    push URLs to `upstream` and `plus`, and closing the draft review PR once
    its review purpose has been served.
+
+
+## Phase 5 closeout
+
+The owner accepted private fetch and the manual checklist for closeout. The
+release scan passed, and `promax-p5` was published at `ee02c3a23`. The
+installed build came from reviewed source `44a58229d`. The post-build trunk
+changes are Markdown only.
+
+[draft PR #1](https://github.com/ShakoBatiashvili/github-desktop-pro-max/pull/1) compares
+`pro-max/main` with the frozen fork baseline `pro-max/review-base` at
+`6cba9e984`. The approved website roadmap is published from `gh-pages` at
+`df49cdc44`. The local Phase 5 report contains the verification and owner
+acceptance records, benchmark totals, evidence limits and maintenance actions.
