@@ -212,7 +212,6 @@ main:focus { outline: none; }
 }
 .status .icon { width: 14px; height: 14px; stroke-width: 2.4; }
 .status-done { background: var(--done-bg); color: var(--done); border: 1px solid var(--done-line); }
-.status-current { background: var(--plan-bg); color: var(--plan); border: 1px dashed var(--plan-line); }
 
 /* ---------- Navigation ---------- */
 .nav {
@@ -510,7 +509,6 @@ button.file { cursor: pointer; }
 }
 .phase-node .icon { width: 18px; height: 18px; stroke-width: 2.6; }
 .is-done .phase-node { background: var(--accent); border: 0; color: var(--on-accent); box-shadow: 0 6px 16px -6px rgb(47 79 224 / .7); }
-.is-current .phase-node { border-style: solid; border-color: var(--accent-line); color: var(--accent-text); background: var(--accent-soft); }
 .phase-num { font-size: .8125rem; font-weight: 650; color: var(--ink-3); }
 .phase-step h3 { font-size: 1.125rem; line-height: 1.3; font-weight: 650; margin: 2px 0 10px; }
 .phase-state { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
