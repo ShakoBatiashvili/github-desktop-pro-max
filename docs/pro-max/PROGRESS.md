@@ -682,12 +682,17 @@ attributes, and an identical metadata fingerprint for the original profile
 The concurrent-process comparison was skipped during this import because the
 original app was closed.
 
-A fetch from an imported private repository returned GitHub's repository
-access error. An authenticated GitHub API metadata request from the existing
-CLI session confirmed that the exact configured remote exists and is private.
-The imported list carries no sign-in credentials. Pro Max's live sign-in,
-authenticated fetch, side-by-side app check and remaining owner checks are
-still pending.
+The owner confirmed that split panes work. The installed app recorded a
+successful GitHub sign-in, and both Pro Max URL schemes resolve to the
+installed bundle. The side-by-side sign-in comparison remains open.
+
+GitHub returned a generic repository access error when fetching imported
+private repositories. For the second report, an authenticated GitHub API
+lookup and read-only HTTPS Git check confirmed that the exact remote exists
+and is accessible through the same user's existing CLI authorization. Pro Max
+logs record organization OAuth app access restrictions for that repository
+after sign-in. Private fetch in Pro Max awaits an organization owner's
+approval of the app. Remaining owner checks are open.
 
 ## Website refresh
 

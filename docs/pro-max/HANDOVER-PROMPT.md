@@ -65,11 +65,12 @@ app/test/e2e/README.md, script/pro-max/README.md.
 - Task 25a reviewed the complete branch and recorded all 36 ledger rulings. Task 25b closed the findings and the
   scoped re-review passed at `44a58229d`. Task 23b signed and verified the production bundle from that head.
 - Task 23c installed and verified Pro Max 3.7.1 in Applications. The owner's manual import passed, with an
-  unchanged original profile fingerprint, legacy URL handlers and keychain attributes. Live sign-in is open.
+  unchanged original profile fingerprint, legacy URL handlers and keychain attributes. Live sign-in and splitting
+  succeeded. Private fetch is blocked by the organization's OAuth app access policy.
 - The 480 px compact header shows the worktree, branch and push/pull buttons with their full accessible names.
   Workspace e2e uses toBeInViewport for branch and push/pull.
 - The first packaged smoke launch verified the network token and coexistence while GitHub Desktop ran. The live
-  owner session still covers sign-in, Dock and Finder appearance, an authenticated fetch and native cross-window
+  owner session still covers Dock and Finder appearance, an authenticated private fetch and native cross-window
   dragging. The import needed a manual relaunch because GitHub Desktop was running at the initial launch.
 
 # 3. NEXT, IN THIS ORDER (details: HANDOVER.md section 9; full text: TASKS.md)

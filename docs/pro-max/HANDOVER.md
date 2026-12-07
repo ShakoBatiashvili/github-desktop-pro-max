@@ -35,7 +35,7 @@ The owner approved the Phase 4 visual review. Tag `promax-p4` was pushed and ver
 | 2 Workspace core | tabs, panes, dividers, live refresh, menus, popups, e2e 11 of 11 | done; pushed; tag `promax-p2` |
 | 3 Multiple windows | window lifecycle and restore, shared repository list and accounts, routing, tab moves, menu moves, drag-out, e2e (11 of 11, plus the Phase 2 and stock specs still green) | done (Tasks 19a to 19k, all reviewed); tag `promax-p3`; real cross-window dragging needs the owner's manual check |
 | 4 Design pass | Task 20 design and Task 21 implementation and [captures](screenshots/) complete | Owner approved visuals and `promax-p4` was published. |
-| 5 Hardening and install | tasks 22a to 25c, 23a to 23c | Packaged checks and install passed. Manual repository import passed. Live OAuth and owner acceptance remain open. |
+| 5 Hardening and install | tasks 22a to 25c, 23a to 23c | Packaged checks and install passed. Manual repository import passed. Live sign-in succeeded. Private fetch awaits organization approval, and the remaining owner checks are open. |
 | Website | GitHub Pages refresh published with current status, screenshots and guides. Owner visual review open. | live |
 
 Live demo site: <https://shakobatiashvili.github.io/github-desktop-pro-max/> (orphan `gh-pages` branch, kept in a
@@ -237,7 +237,7 @@ Things only the owner can do or confirm (list them again in the final report):
   first import.
 - A correction owed to the owner: the app requests **long-lived tokens** (the OAuth App has expiring tokens off).
 
-Still open in the owner session: live GitHub sign-in and authenticated fetch, simultaneous installed operation
+Still open in the owner session: authenticated private fetch after organization approval, simultaneous installed operation
 with the original GitHub Desktop, Dock and Finder icon appearances, and real cross-window tab dragging.
 The installed manual import and relaunch passed with an unchanged original profile fingerprint. The packaged
 suite recorded the user agent and background network requests. See `PROGRESS.md` for the evidence.

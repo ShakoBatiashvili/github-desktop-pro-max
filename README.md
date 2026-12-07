@@ -273,7 +273,10 @@ GitHub sign-in uses an OAuth App that you register yourself; no client ID or sec
 > built from this tree. They are git-ignored and must stay on your machine. If a build ever leaves
 > your machine, delete the OAuth App's secret on GitHub and generate a new one.
 
-Live sign-in against GitHub has not been tried yet.
+Live GitHub sign-in passed in the installed app. For an organization that restricts OAuth
+apps, ask an organization owner to approve your OAuth app before fetching private
+repositories. GitHub can report a repository as unavailable when the signed-in app
+lacks organization approval. [GitHub's approval instructions](https://docs.github.com/en/account-and-profile/how-tos/organization-membership/requesting-organization-approval-for-oauth-apps)
 
 ## How to use
 

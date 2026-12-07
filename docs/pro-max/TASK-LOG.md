@@ -101,7 +101,7 @@ Phase 3 is complete (19a to 19k). Gate: tsc (both configs), lint, the full unit 
 | 25a | Final review and deferred triage | complete | Reviewed `53ac66ebe` | Two independent read-only reviews found four Important issues and zero Critical issues. | Static review | 36 controller rulings in the local ledger. |
 | 25b | Fix wave | complete | `53ac66ebe..44a58229d` | One follow-up closed the remaining Important findings. Scoped re-review passed. | 5296 / 5294 / 2; 40 script tests | 31 isolated e2e tests passed, 13 opt-in skips. Reviewed source head `44a58229d`. |
 | 23b | Production build and packaged checks | complete | Built `44a58229d`; Task record | Signature, bundle identity, process coexistence and scheme handlers verified. | See 25b | 31 packaged tests passed with 13 opt-in skips. All seven performance scenarios passed. |
-| 23c | Install and the owner's first launch | in progress | Pending | Install signature, identity and manual import passed. | Owner session | Legacy handlers, keychain attributes and the original profile fingerprint were unchanged across the import. Live sign-in and fetch are pending. |
+| 23c | Install and the owner's first launch | in progress | Pending | Install signature, identity and manual import passed. | Owner session | Legacy handlers, keychain attributes and the original profile fingerprint were unchanged across the import. The owner confirmed splitting and Pro Max logged a successful sign-in. Organization approval is needed for private fetch. Concurrent operation and other owner checks remain open. |
 
 ## Website track
 
