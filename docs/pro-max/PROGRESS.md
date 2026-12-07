@@ -660,3 +660,49 @@ The installer dry run verified the source bundle and approved destination.
 It reported that it would copy the build to
 `/Applications/GitHub Desktop Pro Max.app` and verify the installed signature,
 CDHash and quarantine state.
+
+## Installed app
+
+On 2026-12-07 the owner approved installing GitHub Desktop Pro Max 3.7.1 in
+`/Applications`. Strict signature verification passed, the CDHash matched the
+production bundle, and the installed bundle had no quarantine attribute. The
+temporary packaged copy left the worktree via macOS Trash after the command
+runner declined permanent deletion.
+
+The owner first opened the installed app while the original GitHub Desktop
+was running. Pro Max's first-launch marker records that the automatic import
+was deferred. The verification baseline was captured after that initial
+launch, with GitHub Desktop closed and before the manual import. The owner
+then used the import menu and Pro Max relaunched with the `imported` marker.
+
+The before and after checks confirmed identical legacy LaunchServices
+registrations and handler choices, no changes to non-Pro-Max GitHub Keychain
+attributes, and an identical metadata fingerprint for the original profile
+(1,297 files). The two Pro Max URL schemes resolve to the installed bundle.
+The concurrent-process comparison was skipped during this import because the
+original app was closed.
+
+A fetch from an imported private repository returned GitHub's repository
+access error. An authenticated GitHub API metadata request from the existing
+CLI session confirmed that the exact configured remote exists and is private.
+The imported list carries no sign-in credentials. Pro Max's live sign-in,
+authenticated fetch, side-by-side app check and remaining owner checks are
+still pending.
+
+## Website refresh
+
+GitHub Pages deployed the refresh from `gh-pages` at `d3aef56a1` on
+2026-12-07. The HTML served over HTTPS matched the branch byte for byte, and
+HTTP redirected to HTTPS. The site includes the current Phase 4 and Phase 5
+status, eight app screenshots and short tutorials for Pro Max and inherited
+Desktop Plus features. The commit graph and named-stash captures came from
+a fresh isolated launch with sample Git history. The browser demo remains
+interactive.
+
+Local browser checks passed at widths of 320, 390, 860, 960 and 1280 pixels
+in both color schemes. They covered mobile navigation, keyboard operation,
+guide deep links, no-JavaScript fallbacks, and all images. There were zero
+console errors and off-site requests. Lighthouse desktop scored 100 in each
+category. Mobile scored 98 for performance and 100 for accessibility,
+best practices and SEO. The published files total 396,302 bytes.
+Owner visual review is pending.

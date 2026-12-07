@@ -35,8 +35,8 @@ The owner approved the Phase 4 visual review. Tag `promax-p4` was pushed and ver
 | 2 Workspace core | tabs, panes, dividers, live refresh, menus, popups, e2e 11 of 11 | done; pushed; tag `promax-p2` |
 | 3 Multiple windows | window lifecycle and restore, shared repository list and accounts, routing, tab moves, menu moves, drag-out, e2e (11 of 11, plus the Phase 2 and stock specs still green) | done (Tasks 19a to 19k, all reviewed); tag `promax-p3`; real cross-window dragging needs the owner's manual check |
 | 4 Design pass | Task 20 design and Task 21 implementation and [captures](screenshots/) complete | Owner approved visuals and `promax-p4` was published. |
-| 5 Hardening and install | tasks 22a to 25c, 23a to 23c | Packaged checks complete. Installer dry run passed and awaits approval. |
-| Website | GitHub Pages demo site live; S3 waits for Task 23 | live |
+| 5 Hardening and install | tasks 22a to 25c, 23a to 23c | Packaged checks and install passed. Manual repository import passed. Live OAuth and owner acceptance remain open. |
+| Website | GitHub Pages refresh published with current status, screenshots and guides. Owner visual review open. | live |
 
 Live demo site: <https://shakobatiashvili.github.io/github-desktop-pro-max/> (orphan `gh-pages` branch, kept in a
 separate git worktree next to the repository, `../github-desktop-pro-max-site`; plain HTML, CSS and JS).
@@ -208,7 +208,7 @@ The measurements and the published `promax-p4` tag are recorded in [PROGRESS.md]
 | 23b | Complete. Signed production build and isolated packaged checks passed from `44a58229d`. |
 | 23c | Install and the owner's first launch: **one continuous owner session**, an owner checklist, never an agent step |
 | 25c | Scan, push, draft PR into the frozen `pro-max/review-base`, final report (controller) |
-| S3 | Refresh the website with real screenshots (after Tasks 21 and 23) |
+| S3 | The website has real screenshots and feature guides. Owner visual review remains open. |
 
 Phase 5 decisions D1 to D10 (in `TASKS.md`) fix the details, for example: the draft PR is created with
 `--repo ShakoBatiashvili/github-desktop-pro-max` explicit and base != head verified, never into `desktop/desktop`;
@@ -230,19 +230,17 @@ phase's e2e green through the wrapper; a record in `PROGRESS.md`. Then:
 Things only the owner can do or confirm (list them again in the final report):
 
 - Enable private vulnerability reporting for `SECURITY.md`; supply a real contact for `CODE_OF_CONDUCT.md`.
-- Optionally change the repository description (still upstream's text) and add the site link to the README
-  (Task S2's last step is open).
+- Optionally change the repository description (still upstream's text). The site is linked in the README.
 - **Never distribute a built app** (it contains the OAuth secret).
 - Visual review of Phase 4 (Task 21) and the website refresh (S3).
 - The first launch of the installed app (Task 23c) and the decision whether to quit the real GitHub Desktop for the
   first import.
 - A correction owed to the owner: the app requests **long-lived tokens** (the OAuth App has expiring tokens off).
 
-Not verified so far (also in `PROGRESS.md` and `DEFERRED.md`): live GitHub sign-in; a packaged-app launch and its
-user agent, Dock icon and dark/tinted icons; a real `app.relaunch()`; the import from the real GitHub Desktop
-folder; the profile fingerprint check (f) of the coexistence script (skipped because GitHub Desktop was running);
-the app's own background network traffic (never measured with a net-log in the e2e runs); real cross-window tab
-dragging (not automatable); Cmd+` window cycling.
+Still open in the owner session: live GitHub sign-in and authenticated fetch, simultaneous installed operation
+with the original GitHub Desktop, Dock and Finder icon appearances, and real cross-window tab dragging.
+The installed manual import and relaunch passed with an unchanged original profile fingerprint. The packaged
+suite recorded the user agent and background network requests. See `PROGRESS.md` for the evidence.
 
 Known product limits, by decision: drag from the repository-list row to split is **not** in v1 (tab drag and
 Cmd+click are); unsaved commit drafts do not move with a tab; a repository open in two windows does double

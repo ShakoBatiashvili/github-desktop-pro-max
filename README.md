@@ -4,11 +4,12 @@ A personal fork of [GitHub Desktop](https://github.com/desktop/desktop), merged 
 [Desktop Plus](https://github.com/desktop-plus/desktop-plus), for people who work in
 **several repositories at the same time**.
 
+[Website, screenshots and feature guides](https://shakobatiashvili.github.io/github-desktop-pro-max/)
+
 > [!IMPORTANT]
-> This is an unofficial, personal project. It is **not** affiliated with, endorsed by or
-> supported by GitHub, and it is not an official release of GitHub Desktop. It has only been built
-> and started in isolated test launches (see [Status](#status)); there is nothing to download or
-> install.
+> This unofficial personal project is distributed as source. Build and install it locally on
+> an Apple Silicon Mac. Keep the resulting bundle private because it embeds the OAuth
+> client secret configured for that build.
 
 ## Why
 
@@ -21,11 +22,11 @@ touching the other's links, sign-ins or data.
 ## Status
 
 The workspace, multiple windows, hardening and performance checks passed in isolated
-unpackaged and packaged launches. The packaged version preserved the running GitHub
-Desktop process, its keychain attributes and URL scheme handlers. The profile
-fingerprint and live sign-in are part of the owner's first installed launch.
-The [approved workspace captures](docs/pro-max/screenshots/) and
-[verification record](docs/pro-max/PROGRESS.md) show what was checked.
+unpackaged and packaged launches. The signed build was installed and imported the
+repository list from the owner's GitHub Desktop profile. Its file metadata,
+keychain attributes and URL scheme handlers matched the baseline taken before
+that import. See the [approved workspace captures](docs/pro-max/screenshots/) and
+[verification record](docs/pro-max/PROGRESS.md#installed-app) for the checks still open.
 
 The detailed, always-current record is in `docs/pro-max/`: [`HANDOVER.md`](docs/pro-max/HANDOVER.md)
 (start here), [`TASK-LOG.md`](docs/pro-max/TASK-LOG.md) (status of every task),
@@ -35,11 +36,11 @@ The detailed, always-current record is in `docs/pro-max/`: [`HANDOVER.md`](docs/
 | Phase | What | Status |
 | --- | --- | --- |
 | 0. Base | Desktop Plus merged onto GitHub Desktop 3.7.1; type checks, lint and unit tests recorded in [`docs/pro-max/BASES.md`](docs/pro-max/BASES.md) | Merged and baseline recorded |
-| 1. Identity and isolation | Own name, bundle ID, URL schemes, keychain names, OAuth App, original icon, no auto-update or telemetry, restricted repository import, macOS only | Done; first build and isolated unpackaged launches checked (Task 11): GitHub Desktop's URL scheme registrations and keychain items unchanged, no request to its update host. GitHub Desktop's profile fingerprint was skipped (it was running) |
+| 1. Identity and isolation | Own name, bundle ID, URL schemes, keychain names, OAuth App, original icon, no auto-update or telemetry, restricted repository import, macOS only | Done; first build and isolated unpackaged launches checked (Task 11): GitHub Desktop's URL scheme registrations and keychain items unchanged, no request to its update host. the original profile fingerprint later passed across the manual import |
 | 2. Workspace | Tabs, one to three split panes, live refresh of visible repositories, background badges | Done; end-to-end 11 of 11 in isolated launches (`promax-p2`) |
 | 3. Multi-window | A repository open in several windows, session restore, shared repository list and accounts, moving tabs between windows (context menu, Window menu, drag out) | Done; end-to-end 11 of 11 in isolated launches. Real cross-window dragging is best-effort and needs the owner's manual check |
 | 4. Design pass | Visual design of the new surfaces (tab bar, pane header), checked against reference apps | Captured in both themes, reviewed by the owner and tagged `promax-p4`. |
-| 5. Verification and install | Hardening end-to-end tests, performance checks, final review, ad-hoc signed install in `/Applications` next to GitHub Desktop | Final review and packaged checks passed. The installer dry run passed. The owner session is next. |
+| 5. Verification and install | Hardening end-to-end tests, performance checks, final review, ad-hoc signed install in `/Applications` next to GitHub Desktop | Final review and packaged checks passed. The signed app is installed and the manual import is verified. Owner acceptance is in progress. |
 
 ### What Pro Max adds
 
@@ -53,8 +54,8 @@ The detailed, always-current record is in `docs/pro-max/`: [`HANDOVER.md`](docs/
   with its tabs and panes at the next launch. A tab can be moved to another or a new window from
   its context menu, from Window > Move Tab to New Window, or by dragging it out of the strip. The
   repository list and the signed-in accounts follow along between windows.
-- **Design (not yet implemented).** New surfaces are to be designed after Fork and Arc / Safari
-  tabs; everything else keeps GitHub Desktop's look.
+- **Workspace design.** The tab strip, pane headers and controls have light and dark
+  themes, compact layouts and keyboard navigation. See the approved workspace captures.
 
 The full decision table, architecture and phase list are in
 [`docs/pro-max/PLAN.md`](docs/pro-max/PLAN.md), which is the original plan: where it differs from
@@ -65,8 +66,8 @@ this README, TASKS.md and this README win.
 
 The tree is GitHub Desktop 3.7.1 with Desktop Plus's changes merged in (Desktop Plus is itself
 GitHub Desktop plus a patch set, for example sign-in to several Git hosts and a commit graph; see
-its repository for its feature list). That inherited code has not been run in this fork. On top of
-it, Phase 1 changed:
+its repository and the website's guides for the inherited workflows). The inherited
+integrations have varying levels of verification in Pro Max. On top of that base, Phase 1 changed:
 
 - the identity (name, bundle ID, executable and CLI shim names), see
   [Coexisting with GitHub Desktop](#coexisting-with-github-desktop);

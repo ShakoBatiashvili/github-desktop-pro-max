@@ -64,21 +64,21 @@ app/test/e2e/README.md, script/pro-max/README.md.
   The trunk fingerprint stayed the same. SYNC.md and the README document the sync process and app use.
 - Task 25a reviewed the complete branch and recorded all 36 ledger rulings. Task 25b closed the findings and the
   scoped re-review passed at `44a58229d`. Task 23b signed and verified the production bundle from that head.
-- Task 23c has a passing install dry run. The owner's approval to write to Applications comes next.
+- Task 23c installed and verified Pro Max 3.7.1 in Applications. The owner's manual import passed, with an
+  unchanged original profile fingerprint, legacy URL handlers and keychain attributes. Live sign-in is open.
 - The 480 px compact header shows the worktree, branch and push/pull buttons with their full accessible names.
   Workspace e2e uses toBeInViewport for branch and push/pull.
-- The first packaged smoke launch verified the network token and coexistence while GitHub Desktop ran. The owner
-  session still covers live GitHub sign-in, Dock and Finder appearance, the real-profile import and coexistence
-  fingerprint, and native cross-window dragging. A real import relaunch is optional during the owner session.
+- The first packaged smoke launch verified the network token and coexistence while GitHub Desktop ran. The live
+  owner session still covers sign-in, Dock and Finder appearance, an authenticated fetch and native cross-window
+  dragging. The import needed a manual relaunch because GitHub Desktop was running at the initial launch.
 
 # 3. NEXT, IN THIS ORDER (details: HANDOVER.md section 9; full text: TASKS.md)
 
  A. Phase 4 is approved and tagged `promax-p4`.
- B. The final review, fix wave and packaged checks passed. Next: Task 23c, install and the owner's first launch
-    (ONE continuous OWNER session,
-    never an agent step); 25c scan, push, tag promax-p5, draft PR, final report.
- C. Task S3 (website refresh with real screenshots) after Tasks 21 and 23. Site pushes are controller-only after review
-    and a secret + identity scan.
+ B. Finish the owner acceptance in Task 23c with an authenticated fetch and the coexistence checks, then run
+    Task 25c to scan, tag promax-p5, open the draft PR and prepare the final report.
+ C. Task S3 is deployed at `d3aef56a1` with current status, app screenshots and feature guides. Owner visual
+    review remains open. The HTTPS page and automated browser checks passed.
  D. The draft PR (25c) goes into `pro-max/review-base`, a frozen branch that DOES NOT EXIST YET: Task 25c creates it
     (`git push origin <sha>:refs/heads/pro-max/review-base`, see TASKS.md Task 25c). Use `--repo
     ShakoBatiashvili/github-desktop-pro-max` explicitly, verify base != head, never target desktop/desktop.
@@ -136,9 +136,8 @@ app/test/e2e/README.md, script/pro-max/README.md.
 
 Contact the owner only when all phases are done, on a real blocker, or for the single short note after Task 21. The
 owner-only items you must list in the final report: enable private vulnerability reporting for SECURITY.md; give a
-real contact for CODE_OF_CONDUCT.md; optionally change the repository description (still upstream's text) and add the
-site link to the README; never distribute a built app; the first launch of the installed app (Task 23c); visual review
-of Phase 4 and of the website refresh; the app requests long-lived tokens (the OAuth App has expiring tokens off).
+real contact for CODE_OF_CONDUCT.md; optionally change the repository description (still upstream's text);
+never distribute a built app; finish the installed acceptance checks (Task 23c) and review the refreshed website; the app requests long-lived tokens (the OAuth App has expiring tokens off).
 Known product limits by decision: dragging a repository-list row to split is NOT in v1 (tab drag and Cmd+click are);
 Cmd+W is Close Tab, Close Window is Cmd+Opt+Shift+W. Report progress as "N of 50 units (P%)", only at a phase gate or
 when blocked.
